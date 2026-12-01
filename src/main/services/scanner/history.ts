@@ -1,4 +1,3 @@
-import { app } from 'electron'
 import { existsSync } from 'node:fs'
 import {
   mkdir,
@@ -13,6 +12,7 @@ import { join } from 'node:path'
 
 import type {
   ScanBranch,
+  ScanCategory,
   ScanHistoryItem,
   ScanTask,
   ScanTaskParams,
@@ -20,6 +20,7 @@ import type {
   ScannedImage,
 } from '../../../shared/ipc'
 import { isSettledScanStatus } from '../../../shared/ipc'
+import { normalizeScanCategory } from '../../../shared/scanCategories'
 
 import {
   normalizeHistoryLimit,
@@ -44,6 +45,9 @@ interface HistoryRecord {
     path: string
     absolutePath: string
     name: string
+    ext?: string
+    size?: number
+    mtimeMs?: number
     machine?: string
   }[]
   progress: ScanTask['progress']
@@ -87,8 +91,8 @@ const toItem = (record: HistoryRecord): ScanHistoryItem => ({
   id: record.id,
   status: record.status,
   params: record.params,
-  // 既有记录可能没有 category，它们全是 EL 扫出来的，按 el 补齐即可
-  category: record.params.category ?? 'el',
+  // 既有记录可能没有 category，它们全是 EL 扫出来的，统一在这里补齐
+  category: normalizeScanCategory(record.params.category),
   totalImages: record.images.length,
   hitMachines: record.branches.filter((branch) => branch.images > 0).length,
   machineCount: record.branches.length,
@@ -105,7 +109,11 @@ const toItem = (record: HistoryRecord): ScanHistoryItem => ({
 export const toTask = (record: HistoryRecord): ScanTask => ({
   id: record.id,
   status: record.status,
-  params: record.params,
+  // 历史读取入口补齐 category，恢复出来的任务与实时任务结构一致
+  params: {
+    ...record.params,
+    category: normalizeScanCategory(record.params.category),
+  },
   progress: record.progress,
   branches: record.branches,
   pauseReason: null,
@@ -121,16 +129,17 @@ export const toTask = (record: HistoryRecord): ScanTask => ({
 })
 
 export interface HistoryStore {
+  /** 是否真的写了盘；未到终态或没有可存内容时返回 false */
   saveRecord: (
     task: ScanTask,
     images: ScannedImage[],
     options?: { interrupted?: boolean },
-  ) => Promise<void>
+  ) => Promise<boolean>
   listRecords: () => Promise<HistoryRecord[]>
   listHistory: () => Promise<ScanHistoryItem[]>
   readRecord: (id: string) => Promise<HistoryRecord | null>
   deleteRecord: (id: string) => Promise<void>
-  clearRecords: () => Promise<void>
+  clearRecords: (category?: ScanCategory) => Promise<void>
   trimRecords: (limit: number) => Promise<void>
 }
 
@@ -195,29 +204,35 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     task: ScanTask,
     images: ScannedImage[],
     options?: { interrupted?: boolean },
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     const interrupted = options?.interrupted === true && !isSettled(task.status)
 
     if (!interrupted) {
-      if (task.status === 'pending' || task.status === 'running') return
-      if (task.status === 'paused') return
+      if (task.status === 'pending' || task.status === 'running') return false
+      if (task.status === 'paused') return false
     }
 
     // 「有诊断」只认真正读过目录的分支：断链会给 missing/unreachable，
-    // 读到了内容会给 empty/hit。仍是 skipped 说明这个机台根本没轮到，
-    // 不能算作有效结论，否则取消瞬间的空任务也会被当成有信息存下来。
+    // 读到了内容会给 empty/hit。仍是 skipped/scanning 说明这台还没出结论。
     const diagnosed = task.branches.some(
-      (branch) => branch.status !== 'skipped',
+      (branch) => branch.status !== 'skipped' && branch.status !== 'scanning',
     )
 
-    if (!images.length && !diagnosed && !interrupted) return
+    if (!images.length && !diagnosed && !interrupted) return false
+
+    // 落盘时把仍处于 scanning 的分支收敛为 skipped，避免恢复历史时一直转圈
+    const branches = task.branches.map((branch) =>
+      branch.status === 'scanning'
+        ? { ...branch, status: 'skipped' as const }
+        : branch,
+    )
 
     const record: HistoryRecord = {
       version: RECORD_VERSION,
       id: task.id,
       status: interrupted ? 'interrupted' : task.status,
       params: task.params,
-      branches: task.branches,
+      branches,
       // 必须存全量：历史任务的再次复制要能读到每一张图，
       // 只存预览的话恢复出来的任务会把 200 条之后的结果静默丢掉
       // machine 必须一起存：力禧特/利珀的 path 第 0 段是厂区，
@@ -226,6 +241,9 @@ export const createHistoryStore = (dir: string): HistoryStore => {
         path: image.path,
         absolutePath: image.absolutePath,
         name: image.name,
+        ...(image.ext !== undefined ? { ext: image.ext } : {}),
+        ...(image.size !== undefined ? { size: image.size } : {}),
+        ...(image.mtimeMs !== undefined ? { mtimeMs: image.mtimeMs } : {}),
         machine: image.machine,
       })),
       progress: task.progress,
@@ -260,6 +278,8 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     } catch {
       // 列表回落到完整记录
     }
+
+    return true
   }
 
   const listRecords = async (): Promise<HistoryRecord[]> => {
@@ -350,7 +370,14 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     await rm(toFsPath(`${recordPath(id)}.tmp`), { force: true })
   }
 
-  const clearRecords = async (): Promise<void> => {
+  const clearRecords = async (category?: ScanCategory): Promise<void> => {
+    if (category) {
+      const items = await listHistory()
+      const targets = items.filter((item) => item.category === category)
+      await Promise.all(targets.map((item) => deleteRecord(item.id)))
+      return
+    }
+
     let names: string[]
 
     try {
@@ -387,34 +414,5 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     trimRecords,
   }
 }
-
-let defaultStore: HistoryStore | null = null
-
-const store = (): HistoryStore => {
-  defaultStore ??= createHistoryStore(join(app.getPath('userData'), 'history'))
-
-  return defaultStore
-}
-
-// 生产路径：默认 store 延迟到第一次访问才解析 userData，便于测试注入临时目录
-export const saveRecord = (
-  ...args: Parameters<HistoryStore['saveRecord']>
-): Promise<void> => store().saveRecord(...args)
-
-export const listRecords = (): Promise<HistoryRecord[]> => store().listRecords()
-
-export const listHistory = (): Promise<ScanHistoryItem[]> =>
-  store().listHistory()
-
-export const readRecord = (id: string): Promise<HistoryRecord | null> =>
-  store().readRecord(id)
-
-export const deleteRecord = (id: string): Promise<void> =>
-  store().deleteRecord(id)
-
-export const clearRecords = (): Promise<void> => store().clearRecords()
-
-export const trimRecords = (limit: number): Promise<void> =>
-  store().trimRecords(limit)
 
 export type { HistoryRecord }

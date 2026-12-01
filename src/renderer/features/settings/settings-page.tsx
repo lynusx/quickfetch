@@ -1,21 +1,36 @@
-import { useEffect, useState } from 'react'
-import { ExclamationTriangleIcon } from '@radix-ui/react-icons'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
 import {
+  FolderOpen,
+  Monitor,
+  Moon,
+  RotateCcw,
+  Sun,
+  TriangleAlert,
+} from 'lucide-react'
+import {
+  Alert,
   Box,
   Button,
-  Callout,
   Code,
-  Flex,
-  Heading,
-  RadioCards,
+  Group,
+  RollingNumber,
+  SegmentedControl,
   Slider,
+  Stack,
   Switch,
   Text,
-} from '@radix-ui/themes'
+} from '@mantine/core'
+import type { SegmentedControlProps } from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
 
-import { PageHeader } from '@/components/page-header/page-header'
-import { Panel, PanelBody } from '@/components/panel'
+import { ConfirmModal } from '@/components/confirm-modal'
+import { PageShell } from '@/components/page-shell/page-shell'
+import { SettingsGroup } from './components/settings-group'
+import { SettingsRow } from './components/settings-row'
 import { useToast } from '@/hooks/useToast'
+import { UpdateSettingsSection } from '@/features/update'
 import { toErrorMessage } from '@/utils/error'
 import {
   selectEnvOverrides,
@@ -26,43 +41,92 @@ import type {
   AppPreferences,
   CopyConflictPolicy,
   CopyLayout,
-  LogInfo,
+  PerformanceProfile,
   PreferenceKey,
+  ThemeAppearance,
+  UiDensity,
+  UiScale,
 } from '@shared/ipc'
 import {
-  COPY_CONFLICT_LABEL,
-  COPY_LAYOUT_LABEL,
   DEFAULT_PREFERENCES,
+  PERFORMANCE_PROFILES,
+  PERFORMANCE_PROFILE_LABEL,
   PREFERENCE_ENV,
   PREFERENCE_RANGE,
+  THEME_APPEARANCES,
+  THEME_APPEARANCE_LABEL,
+  UI_DENSITIES,
+  UI_DENSITY_LABEL,
+  UI_SCALES,
 } from '@shared/ipc'
 import {
   DEFAULT_HISTORY_LIMIT,
   HISTORY_LIMIT_RANGE,
 } from '@shared/historyLimit'
-import './settings.css'
-
-/** 分组方式的实际目录形态，光看名字不知道会建几层 */
-const LAYOUT_SAMPLE: Record<CopyLayout, string> = {
-  flat: '目标目录/img.jpg',
-  machine: '目标目录/A01-A/img.jpg',
-  type: '目标目录/NG_脏污_B/img.jpg',
-  'machine-type': '目标目录/A01-A/NG_脏污_B/img.jpg',
-}
-
-const CONFLICT_HINT: Record<CopyConflictPolicy, string> = {
-  rename: '目标占用的名字自动编号，一张不少',
-  skip: '只有同名的那一张跳过，其余照常复制',
-  overwrite: '顶掉目标文件，无法撤销',
-}
 
 const LAYOUTS: CopyLayout[] = ['flat', 'machine', 'type', 'machine-type']
 const CONFLICTS: CopyConflictPolicy[] = ['rename', 'skip', 'overwrite']
 
+const APPEARANCE_ICON: Record<ThemeAppearance, ReactNode> = {
+  system: <Monitor size={14} strokeWidth={1.75} aria-hidden="true" />,
+  light: <Sun size={14} strokeWidth={1.75} aria-hidden="true" />,
+  dark: <Moon size={14} strokeWidth={1.75} aria-hidden="true" />,
+}
+
+const LAYOUT_SHORT_LABEL: Record<CopyLayout, string> = {
+  flat: '平铺',
+  machine: '机台',
+  type: '类型',
+  'machine-type': '机台·类型',
+}
+
+const CONFLICT_SHORT_LABEL: Record<CopyConflictPolicy, string> = {
+  rename: '重命名',
+  skip: '跳过',
+  overwrite: '覆盖',
+}
+
+const PROFILE_HINT: Record<PerformanceProfile, string> = {
+  low: '共享盘波动或电脑吃紧时选此档',
+  standard: '日常默认推荐',
+  high: '内网稳定且电脑空闲时选此档',
+}
+
+const PROFILE_KEYS: readonly PreferenceKey[] = [
+  'scanConcurrency',
+  'scanBatchSize',
+  'copyConcurrency',
+]
+
+const PROFILE_HELP = PERFORMANCE_PROFILES.map((value, index) => (
+  <Fragment key={value}>
+    {index > 0 ? <br /> : null}
+    {PERFORMANCE_PROFILE_LABEL[value]} → {PROFILE_HINT[value]}
+  </Fragment>
+))
+
+/** 设置页分段控件：同控件内各选项按最宽项自动等宽（下限 56px），切换时滑块纯平移不伸缩且不截断长文案 */
+const SettingsSegmentedControl = (props: SegmentedControlProps) => (
+  <SegmentedControl
+    size="xs"
+    maw="100%"
+    styles={{
+      root: {
+        display: 'inline-grid',
+        gridAutoFlow: 'column',
+        gridAutoColumns: 'minmax(56px, 1fr)',
+      },
+      label: {
+        padding: '4px 10px',
+      },
+    }}
+    {...props}
+  />
+)
+
 interface SliderRowProps {
   label: string
-  hint: string
-  unit: string
+  help: ReactNode
   value: number
   range: { min: number; max: number; step: number }
   /** 被环境变量接管时禁用滑杆并说明原因，不然用户会以为没保存上 */
@@ -71,15 +135,11 @@ interface SliderRowProps {
 }
 
 /**
- * 数值设置：拖动时只更新本地显示，松手或键盘操作结束才落盘。
- *
- * 边拖边写盘会把一次拖动拆成几十次 IPC，主进程要跟着改几十遍配置；
- * 本地 draft 负责跟手，onValueCommit 只提交最终值。
+ * 数值设置：使用 Mantine Slider 原生 step，拖拽实时驱动 RollingNumber，松手后落盘。
  */
 const SliderRow = ({
   label,
-  hint,
-  unit,
+  help,
   value,
   range,
   envName,
@@ -89,88 +149,69 @@ const SliderRow = ({
   const [syncedValue, setSyncedValue] = useState(value)
   const overridden = Boolean(envName)
 
-  // 落盘后 value 会回写；在渲染期条件同步，避免 effect 里 setState 的级联渲染
   if (value !== syncedValue) {
     setSyncedValue(value)
     setDraft(value)
   }
 
   const commit = (next: number) => {
-    const clamped = Math.min(range.max, Math.max(range.min, next))
-    setDraft(clamped)
-
-    if (clamped !== value) onChange(clamped)
+    setDraft(next)
+    if (next !== value) onChange(next)
   }
 
   return (
-    <Flex className="setting-row setting-row-slider" direction="column">
-      <Flex align="start" justify="between" gap="4">
-        <Box className="setting-row-main">
-          <Text as="p" size="2" weight="medium" className="setting-row-label">
-            {label}
-          </Text>
-          <Text as="p" size="1" color="gray" className="setting-row-hint">
-            {overridden ? (
-              <>
-                已由环境变量 <Code size="1">{envName}</Code> 接管，此处不生效
-              </>
-            ) : (
-              hint
-            )}
-          </Text>
-        </Box>
-        <Text
-          as="span"
-          size="2"
-          weight="medium"
-          className="setting-slider-value"
-        >
-          {draft} {unit}
-        </Text>
-      </Flex>
-
-      <Flex
-        className="setting-slider-wrap"
-        align="center"
-        gap="3"
-        role="group"
-        aria-label={label}
+    <SettingsRow
+      label={label}
+      help={help}
+      description={
+        overridden ? (
+          <>
+            已由环境变量 <Code>{envName}</Code> 接管，此处不生效
+          </>
+        ) : undefined
+      }
+    >
+      <Box w={180} maw="100%">
+        <Slider
+          size="sm"
+          value={draft}
+          min={range.min}
+          max={range.max}
+          step={range.step}
+          label={null}
+          disabled={overridden}
+          aria-label={label}
+          onChange={setDraft}
+          onChangeEnd={commit}
+        />
+      </Box>
+      <Box
+        w={32}
+        style={{
+          flexShrink: 0,
+          display: 'flex',
+          justifyContent: 'flex-end',
+        }}
       >
-        <Text as="span" size="1" color="gray" className="setting-slider-bound">
-          {range.min}
-        </Text>
-        <Box className="setting-slider-track">
-          <Slider
-            value={[draft]}
-            min={range.min}
-            max={range.max}
-            step={range.step}
-            disabled={overridden}
-            aria-label={label}
-            onValueChange={(values) => {
-              const next = values[0]
-
-              if (next !== undefined) setDraft(next)
-            }}
-            onValueCommit={(values) => {
-              const next = values[0]
-
-              if (next !== undefined) commit(next)
-            }}
-          />
-        </Box>
-        <Text as="span" size="1" color="gray" className="setting-slider-bound">
-          {range.max}
-        </Text>
-      </Flex>
-    </Flex>
+        <RollingNumber
+          value={draft}
+          fz="sm"
+          fw={500}
+          c={overridden ? 'dimmed' : undefined}
+          animationDuration={220}
+          timingFunction="cubic-bezier(0.2, 0, 0, 1)"
+        />
+      </Box>
+    </SettingsRow>
   )
 }
 
 const SettingsPage = () => {
   const preferences = useSettingsStore(selectPreferences)
   const envOverrides = useSettingsStore(selectEnvOverrides)
+  const saving = useSettingsStore((state) => state.saving)
   const error = useSettingsStore((state) => state.error)
+  const clearError = useSettingsStore((state) => state.clearError)
   const save = useSettingsStore((state) => state.savePreferences)
   const historyLimit = useSettingsStore(
     (state) => state.settings?.historyLimit ?? DEFAULT_HISTORY_LIMIT,
@@ -178,30 +219,30 @@ const SettingsPage = () => {
   const saveHistoryLimit = useSettingsStore((state) => state.saveHistoryLimit)
   const load = useSettingsStore((state) => state.load)
   const { showToast } = useToast()
-  const [logInfo, setLogInfo] = useState<LogInfo | null>(null)
-  const [logInfoFailed, setLogInfoFailed] = useState(false)
+  const [searchParams] = useSearchParams()
+  const updateRequested = searchParams.get('section') === 'update'
+  const errorCalloutRef = useRef<HTMLDivElement>(null)
+  const [confirmReset, { open: openConfirmReset, close: closeConfirmReset }] =
+    useDisclosure(false)
 
-  // 直接深链到 #/settings 时 store 可能还没读盘，先补一次
   useEffect(() => {
+    clearError()
     void load()
-  }, [load])
+  }, [clearError, load])
 
   useEffect(() => {
-    let cancelled = false
+    if (!error) return
+    errorCalloutRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest',
+    })
+  }, [error])
 
-    window.electronAPI
-      .getLogInfo()
-      .then((info) => {
-        if (!cancelled) setLogInfo(info)
-      })
-      .catch(() => {
-        if (!cancelled) setLogInfoFailed(true)
-      })
+  useEffect(() => {
+    if (!updateRequested) return
 
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    document.getElementById('update')?.scrollIntoView({ block: 'start' })
+  }, [updateRequested])
 
   const patch = (next: Partial<AppPreferences>) => {
     void save(next)
@@ -209,434 +250,264 @@ const SettingsPage = () => {
 
   const openLogDir = async () => {
     try {
-      const error = await window.electronAPI.openLogDir()
+      const openError = await window.electronAPI.openLogDir()
 
-      if (error) showToast('无法打开日志目录', error, 'error')
-    } catch (error) {
-      showToast(
-        '无法打开日志目录',
-        toErrorMessage(error, '请稍后重试'),
-        'error',
-      )
+      if (openError) showToast('无法打开日志目录', openError, 'error')
+    } catch (err) {
+      showToast('无法打开日志目录', toErrorMessage(err, '请稍后重试'), 'error')
     }
   }
 
-  /** 只恢复复制策略与并发档位，不把正在排查的调试日志关掉 */
-  const restoreCopyDefaults = () => {
-    patch({
-      copyLayout: DEFAULT_PREFERENCES.copyLayout,
-      copyConflict: DEFAULT_PREFERENCES.copyConflict,
-      scanConcurrency: DEFAULT_PREFERENCES.scanConcurrency,
-      scanBatchSize: DEFAULT_PREFERENCES.scanBatchSize,
-      copyConcurrency: DEFAULT_PREFERENCES.copyConcurrency,
-      copyBatchSize: DEFAULT_PREFERENCES.copyBatchSize,
-    })
-  }
-
-  /** 被接管时把环境变量名传下去，行内会换成说明文案 */
   const envName = (key: PreferenceKey) =>
     envOverrides.includes(key) ? PREFERENCE_ENV[key] : undefined
 
+  const profileEnvNames = PROFILE_KEYS.filter((key) =>
+    envOverrides.includes(key),
+  ).map((key) => PREFERENCE_ENV[key])
+  const allProfileOverridden = profileEnvNames.length === PROFILE_KEYS.length
+  const copyBatchOverridden = envOverrides.includes('copyBatchSize')
+
+  const resetAllSettings = async () => {
+    closeConfirmReset()
+    const nextPrefs: Partial<AppPreferences> = {
+      appearance: DEFAULT_PREFERENCES.appearance,
+      density: DEFAULT_PREFERENCES.density,
+      scale: DEFAULT_PREFERENCES.scale,
+      copyLayout: DEFAULT_PREFERENCES.copyLayout,
+      copyConflict: DEFAULT_PREFERENCES.copyConflict,
+      updateAutoCheckEnabled: DEFAULT_PREFERENCES.updateAutoCheckEnabled,
+      debugLogEnabled: DEFAULT_PREFERENCES.debugLogEnabled,
+    }
+
+    if (!allProfileOverridden) {
+      nextPrefs.performanceProfile = DEFAULT_PREFERENCES.performanceProfile
+    }
+
+    if (!copyBatchOverridden) {
+      nextPrefs.copyBatchSize = DEFAULT_PREFERENCES.copyBatchSize
+    }
+
+    const prefsOk = await save(nextPrefs)
+    const historyOk =
+      historyLimit !== DEFAULT_HISTORY_LIMIT
+        ? await saveHistoryLimit(DEFAULT_HISTORY_LIMIT)
+        : true
+
+    if (!prefsOk || !historyOk) return
+
+    const hasSkippedEnv = allProfileOverridden || copyBatchOverridden
+    showToast(
+      '已重置设置',
+      hasSkippedEnv
+        ? '可调选项已恢复默认（环境变量接管项保持不变）'
+        : '设置页全部选项已恢复默认',
+      'info',
+    )
+  }
+
   return (
-    <Box>
-      <PageHeader
-        eyebrow="应用"
-        title="设置"
-        description="复制策略、扫描与复制并发档位、历史保留条数、调试日志；设置保存在本机。"
+    <PageShell
+      title="设置"
+      contentMaxWidth="760px"
+      actions={
+        <Button
+          type="button"
+          variant="light"
+          color="gray"
+          size="xs"
+          loading={saving}
+          leftSection={<RotateCcw size={14} strokeWidth={1.75} />}
+          onClick={openConfirmReset}
+        >
+          重置
+        </Button>
+      }
+    >
+      {error ? (
+        <Box ref={errorCalloutRef} mb="md">
+          <Alert
+            color="red"
+            variant="light"
+            role="alert"
+            title="保存失败"
+            withCloseButton
+            onClose={clearError}
+            icon={<TriangleAlert size={16} strokeWidth={1.75} />}
+          >
+            <Text fz="xs">{error}</Text>
+          </Alert>
+        </Box>
+      ) : null}
+
+      <Stack gap="lg">
+        <SettingsGroup id="appearance" title="外观">
+          <SettingsRow label="明暗">
+            <SettingsSegmentedControl
+              aria-label="明暗"
+              value={preferences.appearance}
+              onChange={(value) =>
+                patch({ appearance: value as ThemeAppearance })
+              }
+              data={THEME_APPEARANCES.map((value) => ({
+                value,
+                label: (
+                  <Group gap={6} wrap="nowrap" justify="center">
+                    {APPEARANCE_ICON[value]}
+                    <span>{THEME_APPEARANCE_LABEL[value]}</span>
+                  </Group>
+                ),
+              }))}
+            />
+          </SettingsRow>
+
+          <SettingsRow label="界面密度">
+            <SettingsSegmentedControl
+              aria-label="界面密度"
+              value={preferences.density}
+              onChange={(value) => patch({ density: value as UiDensity })}
+              data={UI_DENSITIES.map((value) => ({
+                value,
+                label: UI_DENSITY_LABEL[value],
+              }))}
+            />
+          </SettingsRow>
+
+          <SettingsRow label="界面缩放">
+            <SettingsSegmentedControl
+              aria-label="界面缩放"
+              value={String(preferences.scale)}
+              onChange={(value) => patch({ scale: Number(value) as UiScale })}
+              data={UI_SCALES.map((value) => ({
+                value: String(value),
+                label: `${value}%`,
+              }))}
+            />
+          </SettingsRow>
+        </SettingsGroup>
+
+        <SettingsGroup id="scan-copy" title="扫描与复制">
+          <SettingsRow label="分组方式">
+            <SettingsSegmentedControl
+              aria-label="分组方式"
+              value={preferences.copyLayout}
+              onChange={(value) => patch({ copyLayout: value as CopyLayout })}
+              data={LAYOUTS.map((value) => ({
+                value,
+                label: LAYOUT_SHORT_LABEL[value],
+              }))}
+            />
+          </SettingsRow>
+
+          <SettingsRow label="同名文件">
+            <SettingsSegmentedControl
+              aria-label="同名文件"
+              value={preferences.copyConflict}
+              onChange={(value) =>
+                patch({ copyConflict: value as CopyConflictPolicy })
+              }
+              data={CONFLICTS.map((value) => ({
+                value,
+                label: CONFLICT_SHORT_LABEL[value],
+              }))}
+            />
+          </SettingsRow>
+
+          <SliderRow
+            label="历史记录保留条数"
+            help={`默认保留 ${DEFAULT_HISTORY_LIMIT} 条，超出后自动删除最旧的记录。`}
+            value={historyLimit}
+            range={HISTORY_LIMIT_RANGE}
+            onChange={(next) => void saveHistoryLimit(next)}
+          />
+        </SettingsGroup>
+
+        <SettingsGroup id="performance" title="性能">
+          <SettingsRow
+            label="性能档位"
+            help={PROFILE_HELP}
+            description={
+              profileEnvNames.length > 0 ? (
+                <>
+                  {allProfileOverridden
+                    ? '已由环境变量 '
+                    : '部分参数已由环境变量 '}
+                  {profileEnvNames.map((name, index) => (
+                    <Fragment key={name}>
+                      {index > 0 ? '、' : null}
+                      <Code>{name}</Code>
+                    </Fragment>
+                  ))}
+                  {allProfileOverridden
+                    ? ' 全部接管，此处不生效'
+                    : ' 接管，其余仍随档位生效'}
+                </>
+              ) : undefined
+            }
+          >
+            <SettingsSegmentedControl
+              aria-label="性能档位"
+              disabled={allProfileOverridden}
+              value={preferences.performanceProfile}
+              onChange={(value) => {
+                if (!allProfileOverridden) {
+                  patch({ performanceProfile: value as PerformanceProfile })
+                }
+              }}
+              data={PERFORMANCE_PROFILES.map((value) => ({
+                value,
+                label: PERFORMANCE_PROFILE_LABEL[value],
+              }))}
+            />
+          </SettingsRow>
+          <SliderRow
+            label="每批复制文件"
+            help="默认 5 会将标准/高速档位的实际复制并发限制在 5；如需发挥高速档位吞吐，可调高至 10–20（单批越大进度刷新越慢）。"
+            value={preferences.copyBatchSize}
+            range={PREFERENCE_RANGE.copyBatchSize}
+            envName={envName('copyBatchSize')}
+            onChange={(next) => patch({ copyBatchSize: next })}
+          />
+        </SettingsGroup>
+
+        <UpdateSettingsSection />
+
+        <SettingsGroup id="logging" title="调试日志">
+          <SettingsRow label="启用调试日志">
+            <Switch
+              checked={preferences.debugLogEnabled}
+              aria-label="启用调试日志"
+              onChange={(event) =>
+                patch({ debugLogEnabled: event.currentTarget.checked })
+              }
+            />
+          </SettingsRow>
+
+          <SettingsRow label="日志目录">
+            <Button
+              type="button"
+              variant="light"
+              color="gray"
+              size="xs"
+              leftSection={<FolderOpen size={14} strokeWidth={1.75} />}
+              onClick={() => void openLogDir()}
+            >
+              打开日志目录
+            </Button>
+          </SettingsRow>
+        </SettingsGroup>
+      </Stack>
+
+      <ConfirmModal
+        opened={confirmReset}
+        onClose={closeConfirmReset}
+        onConfirm={() => void resetAllSettings()}
+        title="重置所有设置？"
+        description="将恢复本页全部外观、扫描与复制、性能、更新与调试日志选项为默认值；扫描历史与各类别的入口和类型清单不受影响。"
+        confirmLabel="确认重置"
+        confirmColor="red"
+        loading={saving}
       />
-
-      <Box className="settings-content">
-        {error ? (
-          <Callout.Root color="red" role="alert" mb="4">
-            <Callout.Icon>
-              <ExclamationTriangleIcon width={16} height={16} />
-            </Callout.Icon>
-            <Callout.Text>
-              <Text weight="medium">保存失败</Text>：{error}
-            </Callout.Text>
-          </Callout.Root>
-        ) : null}
-
-        {/* 复制到本地 */}
-        <Box id="copy" className="settings-section">
-          <Box className="settings-section-head">
-            <Heading as="h2" size="3" className="settings-section-title">
-              复制到本地
-            </Heading>
-            <Text
-              as="p"
-              size="1"
-              color="gray"
-              className="settings-section-desc"
-            >
-              决定目标目录下建几层文件夹，以及遇到同名文件时怎么处理。
-            </Text>
-          </Box>
-
-          <Flex direction="column" gap="4">
-            <Panel>
-              <PanelBody>
-                <Box className="setting-row-main" mb="3">
-                  <Text
-                    as="p"
-                    size="2"
-                    weight="medium"
-                    className="setting-row-label"
-                  >
-                    分组方式
-                  </Text>
-                  <Text
-                    as="p"
-                    size="1"
-                    color="gray"
-                    className="setting-row-hint"
-                  >
-                    目标目录下建几层文件夹
-                  </Text>
-                </Box>
-
-                <RadioCards.Root
-                  columns={{ initial: '1', sm: '2' }}
-                  value={preferences.copyLayout}
-                  onValueChange={(value) =>
-                    value && patch({ copyLayout: value as CopyLayout })
-                  }
-                >
-                  {LAYOUTS.map((value) => (
-                    <RadioCards.Item key={value} value={value}>
-                      <Flex
-                        direction="column"
-                        gap="1"
-                        className="setting-option-card"
-                      >
-                        <Text
-                          as="span"
-                          size="2"
-                          weight="medium"
-                          className="setting-option-title"
-                        >
-                          {COPY_LAYOUT_LABEL[value]}
-                        </Text>
-                        <Text
-                          as="span"
-                          size="1"
-                          color="gray"
-                          className="setting-option-sample"
-                        >
-                          {LAYOUT_SAMPLE[value]}
-                        </Text>
-                      </Flex>
-                    </RadioCards.Item>
-                  ))}
-                </RadioCards.Root>
-              </PanelBody>
-            </Panel>
-
-            <Panel>
-              <PanelBody>
-                <Box className="setting-row-main" mb="3">
-                  <Text
-                    as="p"
-                    size="2"
-                    weight="medium"
-                    className="setting-row-label"
-                  >
-                    重名文件
-                  </Text>
-                  <Text
-                    as="p"
-                    size="1"
-                    color="gray"
-                    className="setting-row-hint"
-                  >
-                    目标里已有同名文件时（覆盖无法撤销，会二次确认）
-                  </Text>
-                </Box>
-
-                <RadioCards.Root
-                  columns={{ initial: '1', sm: '3' }}
-                  value={preferences.copyConflict}
-                  onValueChange={(value) =>
-                    value &&
-                    patch({ copyConflict: value as CopyConflictPolicy })
-                  }
-                >
-                  {CONFLICTS.map((value) => (
-                    <RadioCards.Item key={value} value={value}>
-                      <Flex
-                        direction="column"
-                        gap="1"
-                        className="setting-option-card"
-                      >
-                        <Text
-                          as="span"
-                          size="2"
-                          weight="medium"
-                          color={value === 'overwrite' ? 'red' : undefined}
-                          className="setting-option-title"
-                        >
-                          {COPY_CONFLICT_LABEL[value]}
-                        </Text>
-                        <Text
-                          as="span"
-                          size="1"
-                          color="gray"
-                          className="setting-option-sample"
-                        >
-                          {CONFLICT_HINT[value]}
-                        </Text>
-                      </Flex>
-                    </RadioCards.Item>
-                  ))}
-                </RadioCards.Root>
-              </PanelBody>
-            </Panel>
-          </Flex>
-        </Box>
-
-        {/* 历史记录 */}
-        <Box id="history" className="settings-section">
-          <Box className="settings-section-head">
-            <Heading as="h2" size="3" className="settings-section-title">
-              历史记录
-            </Heading>
-            <Text
-              as="p"
-              size="1"
-              color="gray"
-              className="settings-section-desc"
-            >
-              扫描结果保存在本机，超出条数后自动删除最旧的记录；所有扫描页面共享。
-            </Text>
-          </Box>
-
-          <Panel>
-            <PanelBody>
-              <SliderRow
-                label="保留条数"
-                hint="超出后自动删除最旧的记录"
-                unit="条"
-                value={historyLimit}
-                range={HISTORY_LIMIT_RANGE}
-                onChange={(next) => void saveHistoryLimit(next)}
-              />
-            </PanelBody>
-          </Panel>
-        </Box>
-
-        {/* 性能 */}
-        <Box id="performance" className="settings-section">
-          <Box className="settings-section-head">
-            <Heading as="h2" size="3" className="settings-section-title">
-              性能
-            </Heading>
-            <Text
-              as="p"
-              size="1"
-              color="gray"
-              className="settings-section-desc"
-            >
-              数值越大越快，网络盘不稳时反而更容易超时。失败率过高时扫描会自动降档。
-            </Text>
-          </Box>
-
-          <Panel>
-            <PanelBody>
-              <SliderRow
-                label="同时读取目录"
-                hint="失败率过高会自动降档"
-                unit="个"
-                value={preferences.scanConcurrency}
-                range={PREFERENCE_RANGE.scanConcurrency}
-                envName={envName('scanConcurrency')}
-                onChange={(next) => patch({ scanConcurrency: next })}
-              />
-              <SliderRow
-                label="每批扫描机台"
-                hint="一批跑完再开下一批"
-                unit="台"
-                value={preferences.scanBatchSize}
-                range={PREFERENCE_RANGE.scanBatchSize}
-                envName={envName('scanBatchSize')}
-                onChange={(next) => patch({ scanBatchSize: next })}
-              />
-              <SliderRow
-                label="同时复制文件"
-                hint="共享盘冲突时调低"
-                unit="个"
-                value={preferences.copyConcurrency}
-                range={PREFERENCE_RANGE.copyConcurrency}
-                envName={envName('copyConcurrency')}
-                onChange={(next) => patch({ copyConcurrency: next })}
-              />
-              <SliderRow
-                label="每批复制文件"
-                hint="批与批之间让出一次界面刷新"
-                unit="张"
-                value={preferences.copyBatchSize}
-                range={PREFERENCE_RANGE.copyBatchSize}
-                envName={envName('copyBatchSize')}
-                onChange={(next) => patch({ copyBatchSize: next })}
-              />
-            </PanelBody>
-          </Panel>
-        </Box>
-
-        {/* 调试日志 */}
-        <Box id="logging" className="settings-section">
-          <Box className="settings-section-head">
-            <Heading as="h2" size="3" className="settings-section-title">
-              调试日志
-            </Heading>
-            <Text
-              as="p"
-              size="1"
-              color="gray"
-              className="settings-section-desc"
-            >
-              记录扫描、复制、网络探测、IPC 与渲染层异常；按天写入，保留最近 7
-              天。
-            </Text>
-          </Box>
-
-          <Panel>
-            <PanelBody>
-              <Flex
-                className="setting-row"
-                align="center"
-                justify="between"
-                gap="5"
-              >
-                <Box className="setting-row-main">
-                  <Text
-                    as="p"
-                    size="2"
-                    weight="medium"
-                    className="setting-row-label"
-                  >
-                    启用调试日志
-                  </Text>
-                  <Text
-                    as="p"
-                    size="1"
-                    color="gray"
-                    className="setting-row-hint"
-                  >
-                    默认关闭；开启后立即生效，不必重启或重新开始任务。
-                  </Text>
-                </Box>
-                <Switch
-                  checked={preferences.debugLogEnabled}
-                  aria-label="启用调试日志"
-                  onCheckedChange={(checked) =>
-                    patch({ debugLogEnabled: checked })
-                  }
-                />
-              </Flex>
-
-              <Flex
-                className="setting-row"
-                align="center"
-                justify="between"
-                gap="5"
-              >
-                <Box className="setting-row-main">
-                  <Text
-                    as="p"
-                    size="2"
-                    weight="medium"
-                    className="setting-row-label"
-                  >
-                    日志目录
-                  </Text>
-                  <Text
-                    as="p"
-                    size="1"
-                    color="gray"
-                    className="setting-row-hint setting-log-path"
-                  >
-                    {logInfo ? (
-                      <Code size="1">{logInfo.dir}</Code>
-                    ) : logInfoFailed ? (
-                      '读取日志目录失败'
-                    ) : (
-                      '读取中…'
-                    )}
-                  </Text>
-                </Box>
-                <Button
-                  variant="soft"
-                  color="gray"
-                  size="2"
-                  onClick={() => void openLogDir()}
-                >
-                  打开日志目录
-                </Button>
-              </Flex>
-            </PanelBody>
-          </Panel>
-        </Box>
-
-        {/* 其他 */}
-        <Box id="other" className="settings-section">
-          <Box className="settings-section-head">
-            <Heading as="h2" size="3" className="settings-section-title">
-              其他
-            </Heading>
-            <Text
-              as="p"
-              size="1"
-              color="gray"
-              className="settings-section-desc"
-            >
-              设置保存在
-              <Code size="1" mx="1">
-                %APPDATA%\QuickFetch\settings.json
-              </Code>
-              ，换台电脑需要重新设置。
-            </Text>
-          </Box>
-
-          <Panel>
-            <PanelBody>
-              <Flex
-                className="setting-row"
-                align="center"
-                justify="between"
-                gap="5"
-              >
-                <Box className="setting-row-main">
-                  <Text
-                    as="p"
-                    size="2"
-                    weight="medium"
-                    className="setting-row-label"
-                  >
-                    恢复默认设置
-                  </Text>
-                  <Text
-                    as="p"
-                    size="1"
-                    color="gray"
-                    className="setting-row-hint"
-                  >
-                    复制策略与所有并发档位回到出厂值，扫描历史与调试日志不受影响。
-                  </Text>
-                </Box>
-                <Button
-                  variant="soft"
-                  color="gray"
-                  size="2"
-                  onClick={restoreCopyDefaults}
-                >
-                  恢复默认
-                </Button>
-              </Flex>
-            </PanelBody>
-          </Panel>
-        </Box>
-      </Box>
-    </Box>
+    </PageShell>
   )
 }
 

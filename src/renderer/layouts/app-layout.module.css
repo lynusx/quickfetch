@@ -1,0 +1,19 @@
+.header {
+  -webkit-app-region: drag;
+  user-select: none;
+  background-color: var(--app-shell-bg);
+}
+
+.navbar {
+  background-color: var(--app-shell-bg);
+  overflow: hidden;
+}
+
+.main {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  background-color: var(--app-shell-bg);
+}

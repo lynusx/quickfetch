@@ -1,19 +1,19 @@
 import type { ScanBranch, ScanTaskParams, ScanTaskStatus } from '@shared/ipc'
 
-type BadgeColor = 'gray' | 'blue' | 'amber' | 'green' | 'orange' | 'red'
-type BadgeVariant = 'solid' | 'soft' | 'outline' | 'surface'
+type BadgeColor = 'gray' | 'blue' | 'yellow' | 'green' | 'orange' | 'red'
+type BadgeVariant = 'filled' | 'light' | 'outline' | 'default'
 
 export const SCAN_STATUS_META: Record<
   ScanTaskStatus,
   { label: string; color: BadgeColor; variant: BadgeVariant }
 > = {
   pending: { label: '待开始', color: 'gray', variant: 'outline' },
-  running: { label: '进行中', color: 'blue', variant: 'soft' },
-  paused: { label: '已暂停', color: 'amber', variant: 'soft' },
-  completed: { label: '已完成', color: 'green', variant: 'soft' },
-  canceled: { label: '已取消', color: 'gray', variant: 'surface' },
-  interrupted: { label: '已中断', color: 'orange', variant: 'soft' },
-  failed: { label: '失败', color: 'red', variant: 'soft' },
+  running: { label: '进行中', color: 'blue', variant: 'light' },
+  paused: { label: '已暂停', color: 'yellow', variant: 'light' },
+  completed: { label: '已完成', color: 'green', variant: 'light' },
+  canceled: { label: '已取消', color: 'gray', variant: 'default' },
+  interrupted: { label: '已中断', color: 'orange', variant: 'light' },
+  failed: { label: '失败', color: 'red', variant: 'light' },
 }
 
 /**
@@ -116,6 +116,22 @@ export interface BranchSummary {
 }
 
 /**
+ * empty 分支的原因：新记录读 emptyReason；旧记录按 brokenAt 兼容。
+ *
+ * 旧记录用 brokenAt='类型' 表示「类型都不存在」，用 '未命中' 表示
+ * 「目录在但没图」；这两种字符串不再作为新任务的控制信号。
+ */
+export const emptyReasonOf = (
+  branch: Pick<ScanBranch, 'emptyReason' | 'brokenAt'>,
+): 'types-missing' | 'no-images' | null => {
+  if (branch.emptyReason) return branch.emptyReason
+  if (branch.brokenAt === '类型') return 'types-missing'
+  if (branch.brokenAt === '未命中') return 'no-images'
+
+  return null
+}
+
+/**
  * 机台结果行的展示文案。
  *
  * 状态列只回答「这行是什么情况」，不再把完整路径与「实际存在：…」铺出来；
@@ -134,6 +150,13 @@ export const branchSummary = (
     }
   }
 
+  if (branch.status === 'scanning') {
+    return {
+      statusText: '扫描中…',
+      imagesText: branch.images > 0 ? `${branch.images} 张` : '—',
+    }
+  }
+
   if (branch.status === 'skipped') {
     return { statusText: '未探测', imagesText: '—' }
   }
@@ -146,11 +169,13 @@ export const branchSummary = (
   }
 
   if (branch.status === 'empty') {
+    const emptyReason = emptyReasonOf(branch)
+
     return {
       statusText:
-        branch.brokenAt === '类型'
+        emptyReason === 'types-missing'
           ? '没有所选类型'
-          : branch.brokenAt === '未命中'
+          : emptyReason === 'no-images'
             ? '目录内无图片'
             : '无图片',
       imagesText: '0 张',

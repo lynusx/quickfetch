@@ -1,0 +1,30 @@
+.brandSection {
+  height: var(--app-page-header-height);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding-inline: var(--mantine-spacing-xs);
+}
+
+.navLink {
+  border-radius: var(--mantine-radius-sm);
+}
+
+.collapsedLink {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.collapsedBody {
+  display: none;
+}
+
+.collapsedSection {
+  margin-inline: 0;
+}
+
+.iconIndicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

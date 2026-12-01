@@ -1,28 +1,67 @@
-import { Box, Flex } from '@radix-ui/themes'
+import { Suspense } from 'react'
+import { AppShell, Center, Loader } from '@mantine/core'
+import { useHotkeys, useLocalStorage } from '@mantine/hooks'
 import { Outlet } from 'react-router'
 
+import { PageTransitionProvider } from '@/components/page-shell/page-transition-context'
 import { AppSidebar } from './app-sidebar'
-import './app-layout.css'
+import classes from './app-layout.module.css'
+
+const SIDEBAR_EXPANDED_WIDTH = 220
+const SIDEBAR_COLLAPSED_WIDTH = 64
+
+const PageLoader = () => (
+  <Center style={{ flex: 1 }}>
+    <Loader size="md" />
+  </Center>
+)
 
 /**
- * 应用外壳。
+ * 应用外壳（基于 Mantine AppShell）。
  *
- * 顶带承载系统窗口控件（macOS 红绿灯 / Windows 右上角按钮），不显示标题；
- * 侧边栏与四周留白共用应用底色，内容区是一张固定浮起的卡片，页面在卡片内滚动。
- * 页面标题统一由各页的 PageHeader 渲染。
+ * - Header 承载 40 DIP Electron 无边框顶栏拖拽区；
+ * - Navbar 无右分割线，与顶栏、右侧标题区共用 --app-shell-bg，支持 Ctrl/Cmd + B 折叠；
+ * - 使用 AppShell 原生 transitionDuration / transitionTimingFunction 同步过渡 Navbar 与 Main；
+ * - Main 占满剩余视口高度，内嵌 Suspense 边界，切页懒加载时侧边栏保持稳定不闪烁。
  */
-const LayoutPage = () => (
-  <Flex className="app-shell" direction="column">
-    <Box className="app-topbar" aria-hidden="true" />
-    <Flex className="app-body">
-      <AppSidebar />
-      <Box className="app-main" role="main">
-        <Box className="app-content">
-          <Outlet />
-        </Box>
-      </Box>
-    </Flex>
-  </Flex>
-)
+const LayoutPage = () => {
+  const [collapsed, setCollapsed] = useLocalStorage<boolean>({
+    key: 'quickfetch.sidebar.collapsed',
+    defaultValue: false,
+  })
+
+  const toggleCollapsed = () => setCollapsed((prev) => !prev)
+
+  useHotkeys([['mod+B', toggleCollapsed]])
+
+  return (
+    <AppShell
+      header={{ height: 'var(--app-topbar-height)' }}
+      navbar={{
+        width: collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH,
+        breakpoint: 0,
+      }}
+      transitionDuration={180}
+      transitionTimingFunction="cubic-bezier(0.2, 0, 0, 1)"
+      padding={0}
+    >
+      <AppShell.Header
+        className={classes.header}
+        withBorder={false}
+        aria-hidden="true"
+      />
+      <AppShell.Navbar className={classes.navbar} withBorder={false} p={0}>
+        <AppSidebar collapsed={collapsed} onToggle={toggleCollapsed} />
+      </AppShell.Navbar>
+      <AppShell.Main className={classes.main}>
+        <PageTransitionProvider>
+          <Suspense fallback={<PageLoader />}>
+            <Outlet />
+          </Suspense>
+        </PageTransitionProvider>
+      </AppShell.Main>
+    </AppShell>
+  )
+}
 
 export default LayoutPage

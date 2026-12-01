@@ -1,111 +1,222 @@
-import { NavLink } from 'react-router'
+import { Fragment } from 'react'
+import { NavLink as RouterNavLink, useLocation } from 'react-router'
 import {
-  CameraIcon,
-  CopyIcon,
-  GearIcon,
-  MagnifyingGlassIcon,
-  TableIcon,
-  TargetIcon,
-} from '@radix-ui/react-icons'
-import { Box, Flex, Text } from '@radix-ui/themes'
+  Camera,
+  Copy,
+  Crosshair,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Settings,
+  Table2,
+} from 'lucide-react'
+import {
+  ActionIcon,
+  AppShell,
+  Divider,
+  Group,
+  Indicator,
+  NavLink,
+  ScrollArea,
+  Stack,
+  Text,
+  Tooltip,
+} from '@mantine/core'
+import { useOs } from '@mantine/hooks'
+import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 
 import { BrandMark } from '@/components/brand-mark/brand-mark'
+import { UpdateBadge, useHasAvailableUpdate } from '@/features/update'
 import { ROUTES } from '@/routes/paths'
-import { getAppVersion } from '@/utils/common'
-import './app-sidebar.css'
+import classes from './app-sidebar.module.css'
 
 const NAV_GROUPS = [
   {
+    id: 'find',
     label: '找图',
     items: [
       {
-        label: 'EL',
+        label: SCAN_CATEGORY_LABEL.el,
         to: ROUTES.EL,
-        icon: CopyIcon,
+        icon: Copy,
       },
       {
-        label: '森标 AOI',
+        label: SCAN_CATEGORY_LABEL.aoi,
         to: ROUTES.AOI,
-        icon: CameraIcon,
+        icon: Camera,
       },
       {
-        label: '力禧特EL',
+        label: SCAN_CATEGORY_LABEL.lxt,
         to: ROUTES.LXT_EL,
-        icon: MagnifyingGlassIcon,
+        icon: Search,
       },
       {
-        label: '利珀PL',
+        label: SCAN_CATEGORY_LABEL.pl,
         to: ROUTES.LP_PL,
-        icon: TargetIcon,
+        icon: Crosshair,
       },
     ],
   },
   {
+    id: 'data',
     label: '数据',
     items: [
       {
         label: 'Excel 解析',
         to: ROUTES.EXCEL_PARSE,
-        icon: TableIcon,
+        icon: Table2,
       },
     ],
   },
 ]
 
-export const AppSidebar = () => (
-  <Flex className="app-sidebar" direction="column">
-    <Flex className="sidebar-brand" align="center">
-      <BrandMark />
-      <Text as="div" className="brand-name">
-        秒取
-      </Text>
-    </Flex>
+interface AppSidebarProps {
+  collapsed: boolean
+  onToggle: () => void
+}
 
-    <Box className="sidebar-nav" role="navigation" aria-label="主导航">
-      {NAV_GROUPS.map((group) => (
-        <Box className="nav-group" key={group.label}>
-          <Text as="div" className="nav-group-label">
-            {group.label}
-          </Text>
-          {group.items.map((item) => (
-            <NavLink key={item.to} to={item.to} className="nav-item">
-              <Flex className="nav-icon" align="center" justify="center">
-                <item.icon width={15} height={15} />
-              </Flex>
-              <Box as="span" className="nav-text">
-                <Text as="span" className="nav-label">
-                  {item.label}
-                </Text>
-              </Box>
-            </NavLink>
+export const AppSidebar = ({ collapsed, onToggle }: AppSidebarProps) => {
+  const { pathname } = useLocation()
+  const os = useOs()
+  const shortcutHint = os === 'macos' || os === 'ios' ? '⌘B' : 'Ctrl+B'
+  const hasUpdate = useHasAvailableUpdate()
+  const isSettingsActive = pathname === ROUTES.SETTINGS
+  const settingsTo = hasUpdate
+    ? `${ROUTES.SETTINGS}?section=update`
+    : ROUTES.SETTINGS
+
+  const navLinkClassNames = collapsed
+    ? {
+        root: `${classes.navLink} ${classes.collapsedLink}`,
+        body: classes.collapsedBody,
+        section: classes.collapsedSection,
+      }
+    : {
+        root: classes.navLink,
+      }
+
+  return (
+    <>
+      <AppShell.Section className={classes.brandSection}>
+        <Group
+          justify={collapsed ? 'center' : 'space-between'}
+          gap="xs"
+          wrap="nowrap"
+          w="100%"
+          px={collapsed ? 0 : 4}
+        >
+          {!collapsed ? (
+            <Group gap="xs" wrap="nowrap" miw={0}>
+              <BrandMark />
+              <Text fw={700} fz="md" truncate>
+                秒取
+              </Text>
+            </Group>
+          ) : null}
+
+          <Tooltip
+            label={
+              collapsed
+                ? `展开侧边栏 (${shortcutHint})`
+                : `收起侧边栏 (${shortcutHint})`
+            }
+            position="right"
+          >
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="md"
+              onClick={onToggle}
+              aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+            >
+              {collapsed ? (
+                <PanelLeftOpen size={16} strokeWidth={1.75} />
+              ) : (
+                <PanelLeftClose size={16} strokeWidth={1.75} />
+              )}
+            </ActionIcon>
+          </Tooltip>
+        </Group>
+      </AppShell.Section>
+
+      <AppShell.Section grow component={ScrollArea} scrollbarSize={6} px="xs">
+        <Stack gap={collapsed ? 'xs' : 'md'} pt={4}>
+          {NAV_GROUPS.map((group, groupIndex) => (
+            <Fragment key={group.id}>
+              {collapsed && groupIndex > 0 ? <Divider my={2} /> : null}
+              <Stack gap={4}>
+                {!collapsed ? (
+                  <Text fz="xs" fw={500} c="dimmed" px="xs">
+                    {group.label}
+                  </Text>
+                ) : null}
+
+                {group.items.map((item) => {
+                  const isActive = item.to === pathname
+                  const Icon = item.icon
+
+                  return (
+                    <Tooltip
+                      key={item.to}
+                      label={item.label}
+                      position="right"
+                      disabled={!collapsed}
+                    >
+                      <NavLink
+                        component={RouterNavLink}
+                        to={item.to}
+                        active={isActive}
+                        label={collapsed ? undefined : item.label}
+                        leftSection={<Icon size={16} strokeWidth={1.75} />}
+                        classNames={navLinkClassNames}
+                        aria-label={collapsed ? item.label : undefined}
+                      />
+                    </Tooltip>
+                  )
+                })}
+              </Stack>
+            </Fragment>
           ))}
-        </Box>
-      ))}
-    </Box>
+        </Stack>
+      </AppShell.Section>
 
-    <Box className="sidebar-footer">
-      <NavLink to={ROUTES.SETTINGS} className="nav-item">
-        <Flex className="nav-icon" align="center" justify="center">
-          <GearIcon width={15} height={15} />
-        </Flex>
-        <Box as="span" className="nav-text">
-          <Text as="span" className="nav-label">
-            设置
-          </Text>
-        </Box>
-      </NavLink>
-
-      <Flex className="sidebar-meta" align="center" justify="between" gap="2">
-        <Flex as="span" className="sidebar-status" align="center" gap="1">
-          <Box as="span" className="status-dot" data-tone="success" />
-          <Text as="span" size="1" color="gray">
-            本地运行
-          </Text>
-        </Flex>
-        <Text as="span" size="1" color="gray" className="tabular">
-          v{getAppVersion()}
-        </Text>
-      </Flex>
-    </Box>
-  </Flex>
-)
+      <AppShell.Section px="xs" pb="xs">
+        <Tooltip
+          label={hasUpdate ? '设置（有新版本）' : '设置'}
+          position="right"
+          disabled={!collapsed}
+        >
+          <NavLink
+            component={RouterNavLink}
+            to={settingsTo}
+            active={isSettingsActive}
+            label={
+              collapsed ? undefined : (
+                <Group justify="space-between" gap="xs" wrap="nowrap">
+                  <span>设置</span>
+                  <UpdateBadge />
+                </Group>
+              )
+            }
+            leftSection={
+              <Indicator
+                inline
+                color="green"
+                size={7}
+                offset={1}
+                disabled={!(collapsed && hasUpdate)}
+                className={classes.iconIndicator}
+              >
+                <Settings size={16} strokeWidth={1.75} />
+              </Indicator>
+            }
+            classNames={navLinkClassNames}
+            aria-label={
+              collapsed ? (hasUpdate ? '设置（有新版本）' : '设置') : undefined
+            }
+          />
+        </Tooltip>
+      </AppShell.Section>
+    </>
+  )
+}

@@ -1,8 +1,5 @@
 import type { ReactNode } from 'react'
-import { Box, Flex, Text } from '@radix-ui/themes'
-import { cn } from '@/lib/utils'
-
-import './field.css'
+import { Group, Stack, Text } from '@mantine/core'
 
 interface FieldProps {
   label: ReactNode
@@ -13,10 +10,9 @@ interface FieldProps {
   actions?: ReactNode
   hint?: ReactNode
   children: ReactNode
-  className?: string
 }
 
-/** 表单字段的统一标题行：标题 + 计数 + 右侧操作，避免每处各写一套 */
+/** 表单字段的统一标题行：标题 + 计数 + 右侧操作 */
 export const Field = ({
   label,
   icon,
@@ -24,57 +20,35 @@ export const Field = ({
   actions,
   hint,
   children,
-  className,
 }: FieldProps) => (
-  <Flex direction="column" gap="2" className={cn('field', className)}>
-    <Flex className="field-head" align="center" justify="between" gap="3">
-      <Flex className="field-label" align="center" gap="2">
+  <Stack gap="xs">
+    <Group justify="space-between" gap="sm" wrap="wrap" mih={30}>
+      <Group gap="xs" miw={0}>
         {icon ? (
-          <Box as="span" className="field-label-icon">
+          <Group component="span" c="dimmed" lh={1}>
             {icon}
-          </Box>
+          </Group>
         ) : null}
-        <Text as="span" size="1" weight="medium">
+        <Text fz="sm" fw={500}>
           {label}
         </Text>
         {count != null ? (
-          <Text as="span" size="1" color="gray" className="field-count">
+          <Text fz="sm" fw={500} c="dimmed" className="tabular">
             {count}
           </Text>
         ) : null}
-      </Flex>
+      </Group>
       {actions ? (
-        <Flex className="field-actions" align="center" gap="1">
+        <Group gap="xs" wrap="wrap" style={{ flexShrink: 0 }}>
           {actions}
-        </Flex>
+        </Group>
       ) : null}
-    </Flex>
+    </Group>
     {children}
     {hint ? (
-      <Text as="p" size="1" color="gray" className="field-hint">
+      <Text fz="xs" c="dimmed">
         {hint}
       </Text>
     ) : null}
-  </Flex>
+  </Stack>
 )
-
-interface StepProps {
-  index: number
-  /** 该步骤的条件已经选齐 */
-  done?: boolean
-  children: ReactNode
-}
-
-/** 带编号的步骤块，用来说明「先选机台、再选日期」的顺序 */
-export const Step = ({ index, done, children }: StepProps) => (
-  <Flex className="step" data-done={done || undefined}>
-    <Flex className="step-index" align="center" justify="center">
-      <Text as="span" size="1" weight="bold" className="tabular">
-        {String(index).padStart(2, '0')}
-      </Text>
-    </Flex>
-    <Box className="step-content">{children}</Box>
-  </Flex>
-)
-
-export default Field

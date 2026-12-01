@@ -34,11 +34,11 @@ RCA EL、力禧特EL、利珀PL、森标 AOI 图片拷贝与 Excel 解析工具�
   是程序退出时抢救未完成任务的状态
 - 扫描结果会写入目标目录的 `source.txt`（相对路径清单）；图片按所选分组方式落盘
   （默认按机台）。遇到同名文件默认跳过目标里已有的那一张，同组其余照常复制；
-  也可在复制面板切换为自动改名（`img.jpg` → `img1.jpg` → `img2.jpg`）或覆盖
+  也可在复制面板切换为重命名（`img.jpg` → `img1.jpg` → `img2.jpg`）或覆盖
 
 ## 开发
 
-Node.js >= 22.12.0（见 `engines` 与 `.nvmrc`），pnpm 10.12.3。
+Node.js ^24（唯一真相是 `package.json` 的 `engines.node`），pnpm 10.12.3。
 
 ```bash
 pnpm install
@@ -46,6 +46,9 @@ pnpm dev      # electron-vite 起渲染层 dev server 并拉起 Electron
 pnpm typecheck
 pnpm format:check   # 只检查；写入用 pnpm format:fix
 ```
+
+> 版本管理器提示找不到 Node 时，执行 `fnm install 24` 或 `nvm install 24`；
+> 版本不符时 `pnpm install`、`pnpm dev` 会直接中止并给出提示。
 
 > 若启动报 `Electron uninstall`，说明依赖的安装脚本被 pnpm 跳过；
 > `pnpm dev` 会通过 `scripts/ensure-electron.cjs` 自动补下载。
@@ -136,8 +139,43 @@ chmod +x node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
 
 ```bash
 pnpm build                    # 产物输出到 out/（main、preload、renderer）
-pnpm dist:win                 # 先 build，再打 Windows x64 zip（QuickFetch-<version>-win-x64.zip）到 release/
+pnpm dist:win                 # 校验 → build → NSIS 安装包 + 免安装 zip，输出到 release/
 ```
+
+`release/` 里会同时生成：
+
+- `QuickFetch-<version>-win-x64.exe`：NSIS 安装版，支持自动更新
+- `QuickFetch-<version>-win-x64.exe.blockmap`：差分更新用
+- `latest.yml`：electron-updater 的版本清单
+- `QuickFetch-<version>-win-x64.zip`：免安装版，给禁止安装外部应用的机台
+
+`dist:win` 会先跑 `scripts/check-release.cjs`：`version` 必须是 `x.y.z`、与 `HEAD` 的
+`package.json` 一致，且工作区没有未提交改动。这样产物名、asar 内 `package.json`、
+`app.getVersion()` 与侧边栏显示的版本都对应同一次提交。校验失败时先提交或 `git stash`；
+只有明确要求未提交出包时才用覆盖开关（它仍会检查版本格式）：
+
+```powershell
+$env:SKIP_RELEASE_CHECK=1; pnpm dist:win
+```
+
+正式发版由 tag 触发：推送 `v3.3.0` 这类 tag 后，`.github/workflows/release.yml` 会校验
+tag 与版本、跑检查与打包，创建 GitHub Release 并上传安装包、blockmap、latest.yml 和 zip。
+tag 必须等于 `package.json` 的 version，且指向 `main` 上的提交；workflow 文件本身也要先
+随 `main` 推到远端，tag 才能触发它。手动出包仍用上面的 `pnpm dist:win`。
+
+```bash
+git tag v3.3.0
+git push origin v3.3.0
+```
+
+### 自动更新
+
+- **安装版**：启动约 10 秒后检查 GitHub Releases（可在设置页关闭），发现新版本后由用户
+  确认下载，完成后询问是否重启安装；扫描或复制任务运行中会禁止重启。
+- **免安装版（zip）**：只能检查到新版本并提示打开 Releases 页面下载 zip，关闭应用后覆盖
+  原目录；不会自动安装，也不会把机器上的免安装版变成安装版。
+- 安装包未做代码签名，首次安装可能被 SmartScreen 拦截，选择「更多信息 → 仍要运行」即可。
+- 升级只替换程序文件，`%APPDATA%\QuickFetch` 里的设置、历史与日志不受影响。
 
 `pnpm start` 使用上一次 `pnpm build` 的产物预览；改完源码要先重新构建。
 
@@ -155,7 +193,8 @@ src/
 │   │   ├── scanner/      # 扫描任务引擎（任务表、各类 resolver、探测、收图、历史落盘）
 │   │   ├── copy/         # 复制任务引擎（平铺复制、命名冲突策略、任务表）
 │   │   ├── discovery/    # 机台与快捷方式识别（LXT / PL / lnk / shortcuts）
-│   │   └── settings/     # 配置管理与环境覆盖持久化（userData/settings.json）
+│   │   ├── settings/     # 配置管理与环境覆盖持久化（userData/settings.json）
+│   │   └── update/       # 自动更新（electron-updater 接线、状态机、安装前任务闸门）
 │   └── utils/            # 通用工具（自适应并发采样、UNC 路径规范化）
 ├── preload/index.ts      # contextBridge 暴露 window.electronAPI
 ├── shared/               # 主进程 ↔ preload ↔ 渲染层共用的类型契约（ipc.ts, historyLimit.ts）
@@ -171,6 +210,7 @@ src/
     │   ├── copy/         # 复制管理（copy-panel、useImageCopy、copyStore）
     │   ├── history/      # 历史记录（history-panel、historyStore）
     │   ├── excel/        # Excel 解析（上传、解析、筛选、表格与状态）
+    │   ├── update/       # 自动更新（设置分区、侧边栏标记、状态 store）
     │   └── settings/     # 应用设置（settings-page、settingsStore、userPreferencesStore）
     ├── components/       # 全局跨模块组件（每个组件一个目录：kebab-case 组件文件 + 同名 CSS）
     │   ├── choice-list/  # 基于 Radix Themes 的单选/多选组件
@@ -181,21 +221,23 @@ src/
     └── public/img/       # 静态资源
 ```
 
-构建产物：`out/main`、`out/preload`、`out/renderer`；安装包输出到 `release/`。
+构建产物：`out/main`、`out/preload`、`out/renderer`；安装包、zip 与更新清单输出到 `release/`。
 
 ## UI 约定
 
 - 组件库：**Radix Themes**（`@radix-ui/themes`），根节点由 `<Theme>` 包裹
 - 样式：`@radix-ui/themes/styles.css`，使用 Radix 设计令牌
+- **Radix 的用法规则不在本文重复**：props 与 CSS 的分工、尺度档位、默认值、颜色与布局边界见 [`.claude/skills/radix-themes-best-practices/SKILL.md`](.claude/skills/radix-themes-best-practices/SKILL.md)（通过 `.agents/skills.json` 同步向 Antigravity 暴露）。动 UI 前先过一遍技能自查清单，按现象找改法查同目录的 `references/pitfalls.md`
 - 字体：拉丁使用 `Public Sans Variable`，中文回退到系统字体（Windows 微软雅黑、macOS PingFang SC、Linux Noto Sans CJK）；不打包 CJK 字体。字体变量需同时覆盖 `:root` 与 `.radix-themes`，否则 Radix 组件会使用自己的默认栈
-- 布局与文本优先使用 `Box` / `Flex` / `Grid` / `Text` / `Heading`；原生标签只保留语义必需的 `button`、`label`、`input`、`details` 等
+- 白卡外观只有一处实现：`Card`（默认 `surface` 变体）+ `index.css` 的 `.app-card`（只管内边距归零与描边色），圆角跟 Card 的 `size` 走，页面不再声明覆盖变量（Card 的描边是 inset ring，不占布局，比手写 border 少 2px 高度）
 - 设计层：全局令牌、reset、共享工具类与 sonner 覆盖在 `src/renderer/index.css`；组件 CSS 与组件同目录（渲染层组件目录、组件文件与样式统一 kebab-case），业务 feature CSS 在各自 feature 目录（如 `features/scan/scan.css`）。不引入 reset / 其它组件库
-- 页面标题统一由 `components/page-header/page-header` 渲染，`AppLayout` 不再重复标题栏；扫描页的任务进度、统计与控制按钮统一放在 `features/scan/components/scan-task-panel`
-- 窗口使用自定义顶带：顶部 40px 白带只承载系统窗口控件（macOS 红绿灯 / Windows 右上角按钮），不显示标题，同时兼作拖拽区；页面标题仍由 `PageHeader` 渲染
-- 内容区是固定浮起的卡片（四周 12px 间隙、圆角、边框与轻阴影），侧边栏与内容之间不加竖线，靠 `--app-canvas` 底色与间隙分隔；页面在卡片内部滚动
+- 页面骨架统一由 `components/page-shell/page-shell` 渲染：整个正文区是 Radix `ScrollArea` 的单一滚动视口，标题属于滚动内容——页首留 24px，标题先随正文上移，到内容区顶部后吸顶（标题行由 `components/page-header/page-header` 渲染，右侧可承载 `actions` 操作槽位与标题两端对齐，不再使用眉标）。正文从下方滚过时标题呈与内容区同源的半透明磨砂玻璃（`backdrop-filter`），吸顶后出现一条下边框；滚动条是 overlay、不占布局宽度，占满内容区高度。标题与正文共用内容区水平内边距（16px）、标题不随窗口宽度变化，正文按自身 `max-width` 居中，扫描页内不再有独立的限高滚动区（Excel 解析结果面板采用视口钳位固定高度并内置双向 `ScrollArea` 承载宽表与长表）。标题高度与滚动偏移共用 `--app-page-header-height`。布局基准对齐 Radix Themes 的 `md ~ lg` 断点体系，兼顾 14 寸笔记本至 23 寸台式机。新增页面必须套 `PageShell`，`AppLayout` 只负责内容区容器。扫描页的任务进度、统计与控制按钮统一放在 `features/scan/components/scan-task-panel`
+- 设置项说明统一放在名称旁的 `?`（`components/help-tip`）：悬停或点击打开说明卡，行内只保留真实数据（路径、版本、时间）；会丢数据或不可撤销的后果仍写在按钮、选项卡或确认框里
+- 窗口使用自定义顶带：顶部 40px 与画布同色，只承载系统窗口控件（macOS 红绿灯 / Windows 右上角按钮），不显示标题，同时兼作拖拽区；Windows 按钮覆盖层颜色需与 `--app-canvas` 保持一致（`src/main/index.ts` 里的字面量）；页面标题仍由 `PageShell` 内的 `PageHeader` 渲染
+- 侧边栏与顶带共用 `--app-canvas` 底色；内容区是 `--app-surface` 白底平面，左贴侧边栏、上贴顶带下沿、右与下贴窗口边，不保留间隙、描边与阴影，只留左上角圆角（`var(--radius-4)`）；页面层级由白色面板的 1px 描边承担
 - 选择类控件统一使用 `components/choice-list`（多选）与 `ChoiceRadio`（单选），整个单元格可点击
 - 别名：`@/*` → `src/renderer/*`（`tsconfig*.json` 与 `electron.vite.config.ts` 同步配置）
-- 图标：`@radix-ui/react-icons`；提示：`sonner`；`cn()` 为内部纯逻辑实现
+- 图标：`lucide-react`（统一使用 `size` 与 `strokeWidth={1.75}`）；提示：`sonner`；`cn()` 为内部纯逻辑实现；`@radix-ui/themes` 缺失的组件（`Drawer`、`Empty`、`Calendar` + `DatePicker`、`Sidebar`）优先参考 `shadcn/ui` 组合式 API，用 Radix 原语与令牌移植实现（不引入 Tailwind）
 
 ## 架构约定
 
@@ -210,18 +252,20 @@ src/
 
 现场电脑为 8G 内存 + 256G 盘，图片根目录在共享盘上，所以读取强度是刻意压低的：
 
-| 项           | 默认值 | 说明                                         |
-| ------------ | ------ | -------------------------------------------- |
-| 目录读取并发 | 4      | 每个并发约占一个句柄 + 一条 SMB 请求         |
-| 机台分批     | 2      | 一批机台跑完再开下一批，内存峰值只与单批相关 |
-| 复制并发     | 6      | Windows 上共享冲突高发，不宜再高             |
-| 复制分批     | 50 张  | 批之间让出事件循环，进度也可按批反馈         |
+| 性能档位 | 目录读取并发 | 机台分批 | 复制并发 | 适用场景                       |
+| -------- | ------------ | -------- | -------- | ------------------------------ |
+| 低负载   | 2            | 1        | 3        | 共享盘波动或电脑吃紧时压降负载 |
+| 标准     | 4            | 2        | 6        | 常规 8G 现场机默认档位         |
+| 高速     | 6            | 3        | 10       | 内网稳定且机器空闲时提速       |
+
+此外设置页保留独立的 **每批复制文件** 滑杆（范围 5–20，默认 5，步长 5）：复制按批硬推进，
+每批拷完再开下一批并刷新进度，实际同时复制数不会超过本项（取档位复制并发与本项的较小值）。
 
 改档位在应用侧边栏底部的**设置页**里调，落盘到 `settings.json`，不必重新打包。
-EL / 力禧特EL / 利珀PL / 森标 AOI 共用同一套设置，包括分组方式、重名策略与全部性能档位。
+EL / 力禧特EL / 利珀PL / 森标 AOI 共用同一套设置，包括分组方式、重名策略、性能档位与每批复制文件。
 临时压降仍可用环境变量 `QUICKFETCH_READ_CONCURRENCY`、`QUICKFETCH_MACHINE_BATCH`、
 `QUICKFETCH_COPY_CONCURRENCY`、`QUICKFETCH_COPY_BATCH`——**环境变量优先于设置页**，
-被接管的项在设置页会标出变量名并禁用输入。
+被接管的项在设置页会标出变量名（前三个全部接管时禁用性能档位，部分接管时仍可切换其余项）。
 
 设置页还有**调试日志**开关（默认关闭，开启后立即生效）：日志写到
 `%APPDATA%\QuickFetch\logs\quickfetch-YYYY-MM-DD.log`，记录扫描/复制、网络探测、IPC 与渲染层异常，

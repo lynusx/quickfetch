@@ -68,11 +68,11 @@ export const useExcelOperations = () => {
       }
 
       // 添加工作表到工作簿
-      XLSX.utils.book_append_sheet(workbook, worksheet, '分析结果')
+      XLSX.utils.book_append_sheet(workbook, worksheet, '解析结果')
 
       // 生成文件名
       const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-')
-      const fullFilename = `${sheet.name}分析报告_${timestamp}.xlsx`
+      const fullFilename = `${sheet.name}_解析结果_${timestamp}.xlsx`
 
       // 生成二进制内容，交给主进程弹窗另存为
       const workbookData = XLSX.write(workbook, {
@@ -91,7 +91,9 @@ export const useExcelOperations = () => {
       return true
     } catch (error) {
       console.error('导出 Excel 文件时出错:', error)
-      throw new Error('导出失败，请重试')
+      throw error instanceof Error && error.message
+        ? error
+        : new Error('导出失败，请重试')
     }
   }, [])
 

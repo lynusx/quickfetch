@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 
 interface SheetFilterState {
+  sheetIndex: number
   lines: Set<string>
   defects: Set<string>
   selectedLines: string[]
@@ -9,6 +10,7 @@ interface SheetFilterState {
 }
 
 interface SheetFilterActions {
+  selectSheet: (sheetIndex: number) => void
   setLines: (lines: Set<string>) => void
   setDefects: (defects: Set<string>) => void
   setSelectedLines: (lines: string[]) => void
@@ -27,10 +29,23 @@ export const useSheetFilterStore = create<
   SheetFilterState & SheetFilterActions
 >()(
   devtools((set) => ({
+    sheetIndex: 0,
     lines: new Set<string>(),
     defects: new Set<string>(),
     selectedLines: [],
     selectedDefects: [],
+    selectSheet: (sheetIndex) =>
+      set((state) =>
+        state.sheetIndex === sheetIndex
+          ? state
+          : {
+              sheetIndex,
+              lines: new Set<string>(),
+              defects: new Set<string>(),
+              selectedLines: [],
+              selectedDefects: [],
+            },
+      ),
     setLines: (lines) =>
       set((state) => (sameSet(state.lines, lines) ? state : { lines })),
     setDefects: (defects) =>
@@ -47,6 +62,7 @@ export const useSheetFilterStore = create<
       ),
     reset: () =>
       set({
+        sheetIndex: 0,
         lines: new Set<string>(),
         defects: new Set<string>(),
         selectedLines: [],

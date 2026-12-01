@@ -91,11 +91,6 @@ export const AOI_IMAGE_DIRS: Record<AoiImageKind, string> = {
   partial: 'SaveSmallImages',
 }
 
-export const AOI_IMAGE_KIND_LABEL: Record<AoiImageKind, string> = {
-  whole: '整体',
-  partial: '局部',
-}
-
 /** 老历史记录没有这个字段，一律按整张扫描图处理 */
 export const DEFAULT_AOI_IMAGE_KIND: AoiImageKind = 'whole'
 
@@ -208,6 +203,11 @@ export interface CategoryConfig<M> {
   updatedAt: string | null
   /** 可选不良类型清单；只影响筛选面板，扫描参数仍随 IPC 传递 */
   typeCatalog: string[]
+  /**
+   * 类型分组映射：类型名 → 分组名（如 `{ NG_脏污_B: '脏污' }`）。
+   * 未出现在映射中的类型视为单独分组；仅用于编辑与筛选树展示，不影响扫描与复制。
+   */
+  typeGroups: Record<string, string>
 }
 
 /** 力禧特的一台机台：入口里的一个 .lnk 解析出来的结果 */
@@ -256,10 +256,6 @@ export interface EntrySetupResult {
   /** 目标地址变化、share 缓存被清掉的机台数 */
   relocated: number
 }
-
-export type LxtSetupResult = EntrySetupResult
-export type PlSetupResult = EntrySetupResult
-export type AoiSetupResult = EntrySetupResult
 
 /**
  * 利珀的一台机台：入口里的一个 .lnk 解析出来的结果。
@@ -350,6 +346,12 @@ export interface ScannedImage {
   /** 真实绝对路径，仅用于主进程复制，不展示 */
   absolutePath: string
   name: string
+  /** 小写文件后缀（如 .jpg / .bmp）；老历史记录无此字段 */
+  ext?: string
+  /** 文件大小（字节，来自扫描阶段 fs.stat）；老历史或 stat 失败时省略 */
+  size?: number
+  /** 文件修改时间（毫秒时间戳，来自 fs.stat）；老历史无此字段 */
+  mtimeMs?: number
   /**
    * 机台标识，与 ScanBranch.machine 完全一致。
    *
@@ -364,7 +366,15 @@ export interface ScannedImage {
 export interface ScanBranch {
   /** 机台标识。EL 是机台目录名；力禧特、利珀、森标 AOI 是「厂区/机台」复合键 */
   machine: string
-  status: 'hit' | 'empty' | 'missing' | 'unreachable' | 'skipped'
+  status: 'scanning' | 'hit' | 'empty' | 'missing' | 'unreachable' | 'skipped'
+  /**
+   * empty 的具体原因：
+   * - types-missing：所选类型一个都不存在（探测阶段就能定性）
+   * - no-images：类型目录找到了，但逐目录读下来没有图片
+   *
+   * 新记录写这里；旧历史没有该字段时由渲染层按 brokenAt 兼容。
+   */
+  emptyReason?: 'types-missing' | 'no-images'
   /** 断链发生在哪一层，用于精确提示 */
   brokenAt?:
     | 'EL'
@@ -376,7 +386,7 @@ export interface ScanBranch {
     | '时段'
     | '等级'
     | '类型'
-    /** 类型目录都找到了，但里面没图片文件 */
+    /** @deprecated 旧记录用它表示「目录在但没图」，新记录改读 emptyReason */
     | '未命中'
   /**
    * 不可达的具体原因。仅 unreachable 时有值，界面按它给出不同提示：
@@ -389,6 +399,10 @@ export interface ScanBranch {
   /** 实际读到图片的类型目录数 */
   matchedDirs: number
   images: number
+  /** 该机台命中图片的总字节数（由扫描阶段 stat 汇总）；老历史记录无此字段 */
+  bytes?: number
+  /** 该机台从开始探测到收图结束的耗时（毫秒）；老历史记录无此字段 */
+  elapsedMs?: number
   /** 该班次目录下真实存在的时段，与勾选值取交集后才是扫描目标；森标 AOI 无此时段层 */
   availableSlots?: string[]
   /** 该时段目录下真实存在的类型，用于提示「选了但目录里没有」；森标 AOI 即班次目录下的类型 */
@@ -445,6 +459,18 @@ const FINAL_COPY_STATUSES: ReadonlySet<string> = new Set([
   'failed',
 ])
 
+/**
+ * 允许再次复制的扫描终态。
+ *
+ * interrupted 是程序退出时抢救下来的快照，已经扫到的图片仍然有效，
+ * 现场需要能把这些结果复制走；failed 只保留查看，不参与复制。
+ */
+const COPYABLE_SCAN_STATUSES: ReadonlySet<string> = new Set([
+  'completed',
+  'canceled',
+  'interrupted',
+])
+
 /** 任务正常结束（completed / canceled / failed），不含 interrupted */
 export const isSettledScanStatus = (status: ScanTaskStatus): boolean =>
   SETTLED_SCAN_STATUSES.has(status)
@@ -452,6 +478,10 @@ export const isSettledScanStatus = (status: ScanTaskStatus): boolean =>
 /** 任务不会再变化：正常终态 + interrupted */
 export const isFinalScanStatus = (status: ScanTaskStatus): boolean =>
   FINAL_SCAN_STATUSES.has(status)
+
+/** 扫描结果是否允许再次复制：completed / canceled / interrupted */
+export const canCopyScanStatus = (status: ScanTaskStatus): boolean =>
+  COPYABLE_SCAN_STATUSES.has(status)
 
 /** 复制只有三种终态，复制任务不会被「抢救落盘」 */
 export const isFinalCopyStatus = (status: CopyStatus): boolean =>
@@ -545,10 +575,36 @@ export type CopyStatus =
 export type CopyConflictPolicy = 'rename' | 'skip' | 'overwrite'
 
 export const COPY_CONFLICT_LABEL: Record<CopyConflictPolicy, string> = {
-  rename: '自动改名',
+  rename: '重命名',
   skip: '跳过已存在',
   overwrite: '覆盖已存在',
 }
+
+/** 界面明暗模式：跟随系统、浅色、深色 */
+export const THEME_APPEARANCES = ['system', 'light', 'dark'] as const
+
+export type ThemeAppearance = (typeof THEME_APPEARANCES)[number]
+
+export const THEME_APPEARANCE_LABEL: Record<ThemeAppearance, string> = {
+  system: '跟随系统',
+  light: '浅色',
+  dark: '深色',
+}
+
+/** 界面密度：紧凑收紧间距，舒适保持默认留白 */
+export const UI_DENSITIES = ['compact', 'comfortable'] as const
+
+export type UiDensity = (typeof UI_DENSITIES)[number]
+
+export const UI_DENSITY_LABEL: Record<UiDensity, string> = {
+  compact: '紧凑',
+  comfortable: '舒适',
+}
+
+/** 界面缩放百分比档位 */
+export const UI_SCALES = [90, 100, 110, 125] as const
+
+export type UiScale = (typeof UI_SCALES)[number]
 
 /**
  * 设置页可调的偏好，随 settings.json 一起持久化。
@@ -557,18 +613,45 @@ export const COPY_CONFLICT_LABEL: Record<CopyConflictPolicy, string> = {
  * 环境变量。集中到这里之后，界面只认这份值，环境变量仍可临时覆盖。
  * EL / 力禧特 / 利珀 / 森标 AOI 共用同一套档位。
  */
+/** 性能档位：把扫描并发、机台分批与复制并发打包为三档预设 */
+export const PERFORMANCE_PROFILES = ['low', 'standard', 'high'] as const
+
+export type PerformanceProfile = (typeof PERFORMANCE_PROFILES)[number]
+
+export const PERFORMANCE_PROFILE_LABEL: Record<PerformanceProfile, string> = {
+  low: '低负载',
+  standard: '标准',
+  high: '高速',
+}
+
+/** 各性能档位对应的底层资源参数 */
+export const PERFORMANCE_PROFILE_VALUES: Record<
+  PerformanceProfile,
+  {
+    scanConcurrency: number
+    scanBatchSize: number
+    copyConcurrency: number
+  }
+> = {
+  low: { scanConcurrency: 2, scanBatchSize: 1, copyConcurrency: 3 },
+  standard: { scanConcurrency: 4, scanBatchSize: 2, copyConcurrency: 6 },
+  high: { scanConcurrency: 6, scanBatchSize: 3, copyConcurrency: 10 },
+}
+
 export interface AppPreferences {
+  /** 界面明暗主题 */
+  appearance: ThemeAppearance
+  /** 界面间距密度 */
+  density: UiDensity
+  /** 界面缩放百分比 */
+  scale: UiScale
   /** 复制到本地时按什么层级建子目录 */
   copyLayout: CopyLayout
   /** 目标已有同名文件时怎么处理 */
   copyConflict: CopyConflictPolicy
-  /** 同时读取的目录数；运行中失败率过高会自动降档 */
-  scanConcurrency: number
-  /** 每批扫描的机台数 */
-  scanBatchSize: number
-  /** 同时复制的文件数 */
-  copyConcurrency: number
-  /** 每批复制的文件数 */
+  /** 性能档位：统一决定同时读取目录、每批扫描机台与同时复制文件 */
+  performanceProfile: PerformanceProfile
+  /** 每批复制的文件数（同时也是单批复制的并发上限） */
   copyBatchSize: number
   /**
    * 是否写全量调试日志。
@@ -577,33 +660,84 @@ export interface AppPreferences {
    * 开启后立即生效，不必重启，也不必等新任务。
    */
   debugLogEnabled: boolean
+  /** 启动后是否自动检查更新；关闭后只能手动检查，默认开启 */
+  updateAutoCheckEnabled: boolean
 }
 
 /**
- * 默认档位按现场 8G 内存电脑设定：内存峰值主要由「每批机台数」决定，
- * 所以批次保持 2；读取与复制并发维持低位，网络盘吃紧时再靠
- * 失败率自适应降档兜底。调高前先确认现场内存余量。
+ * 默认档位按现场 8G 内存电脑设定：「标准」档对应 4 路目录读取、每批 2 台机台、
+ * 6 路复制并发，网络盘吃紧时再靠失败率自适应降档兜底；每批复制默认 5 张，
+ * 兼顾暂停响应与共享盘稳定性。
  */
 export const DEFAULT_PREFERENCES: AppPreferences = {
+  appearance: 'system',
+  density: 'comfortable',
+  scale: 100,
   copyLayout: 'flat',
   copyConflict: 'skip',
-  scanConcurrency: 4,
-  scanBatchSize: 2,
-  copyConcurrency: 6,
-  copyBatchSize: 50,
+  performanceProfile: 'standard',
+  copyBatchSize: 5,
   debugLogEnabled: false,
+  updateAutoCheckEnabled: true,
 }
 
 /**
- * 每项的可调范围。主进程按它 clamp，设置页按它画滑杆，
- * 两边共用一份，不会出现「界面允许 32、主进程悄悄压回 8」。
+ * 数值偏好的可调范围。主进程按它 clamp，设置页按它画滑杆，
+ * 两边共用一份，不会出现「界面允许 50、主进程悄悄压回 20」。
  */
 export const PREFERENCE_RANGE = {
-  scanConcurrency: { min: 1, max: 8, step: 1 },
-  scanBatchSize: { min: 1, max: 4, step: 1 },
-  copyConcurrency: { min: 1, max: 16, step: 1 },
-  copyBatchSize: { min: 10, max: 100, step: 10 },
+  copyBatchSize: { min: 5, max: 20, step: 1 },
 } as const
+
+/**
+ * 安装方式。
+ *
+ * installed：NSIS 安装版，支持 electron-updater 自动下载与安装。
+ * portable：zip 解压版，现场禁止安装外部应用时使用，只能提示手动替换。
+ */
+export type InstallMode = 'installed' | 'portable'
+
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'error'
+  | 'disabled'
+
+/** 免安装版手动替换时打开的下载页面；界面不自行拼接 GitHub 地址 */
+export const UPDATE_RELEASE_PAGE_URL =
+  'https://github.com/lynusx/quickfetch/releases/latest'
+
+/**
+ * 自动更新状态。主进程维护唯一实例，渲染层通过 update:state 订阅。
+ *
+ * 不落盘：每次启动重新检查；lastCheckedAt 只用于设置页展示。
+ */
+export interface UpdateState {
+  phase: UpdatePhase
+  installMode: InstallMode
+  currentVersion: string
+  availableVersion: string | null
+  releaseDate: string | null
+  /** 0–100 */
+  percent: number
+  transferred: number
+  total: number
+  bytesPerSecond: number
+  lastCheckedAt: number | null
+  /** 上一次检查是否由用户手动触发；自动检查失败不弹 toast */
+  lastCheckManual: boolean
+  message: string | null
+  error: string | null
+  /** 运行中的扫描/复制任务会阻止安装 */
+  blockedByTasks: boolean
+  blockedReason: string | null
+  canInstall: boolean
+}
 
 /** 调试日志级别；界面只负责展示，主进程按顺序写入同一文件 */
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
@@ -709,6 +843,8 @@ export interface CopyTask {
   id: string
   /** 关联的扫描任务 id，历史任务也有 */
   scanTaskId: string
+  /** 来源扫描的类别；复制快照按它隔离到对应页面 */
+  category: ScanCategory
   status: CopyStatus
   progress: CopyProgress
   error: string | null
@@ -766,21 +902,43 @@ export interface ScanHistoryItem {
 
 export interface ElectronAPI {
   getVersion: () => Promise<string>
+  /** 当前自动更新状态；主进程启动即维护，变化通过 onUpdateState 推送 */
+  getUpdateState: () => Promise<UpdateState>
+  /** 手动检查 GitHub Releases；自动检查由主进程按设置调度 */
+  checkForUpdates: () => Promise<UpdateState>
+  /** 下载已发现的新版本；免安装版不会执行 */
+  downloadUpdate: () => Promise<UpdateState>
+  /** 退出并安装已下载的更新；有运行中任务时会被拒绝 */
+  installUpdate: () => Promise<UpdateState>
+  /** 在浏览器打开 Releases 页面，供免安装版手动下载 zip */
+  openUpdateReleasePage: () => Promise<string | null>
+  /** 订阅更新状态变化，返回取消订阅函数 */
+  onUpdateState: (listener: (state: UpdateState) => void) => () => void
   /** 打开系统目录选择框；用户取消时返回 null */
   pickDirectory: (options?: { title?: string }) => Promise<DirectoryInfo | null>
 
   /** 读取持久化配置；文件不存在时返回默认值 */
   readSettings: () => Promise<AppSettings>
-  /** 保存根目录并重新识别机台；路径非法时抛出可读错误 */
-  saveRootPath: (rootPath: string) => Promise<AppSettings>
-  /** 按当前根目录重新识别机台列表 */
-  refreshMachines: () => Promise<AppSettings>
+  /** 设置文件的绝对路径；设置页用来展示备份位置 */
+  getSettingsPath: () => Promise<string>
+  /**
+   * 设置某类扫描的入口根目录并识别机台：
+   * - EL 校验并枚举 DC 根目录下的机台子目录；
+   * - 力禧特 / 利珀 / 森标 AOI 解析子目录中的 .lnk（只读入口目录，不连机台网络）。
+   */
+  setupEntryRoot: (
+    category: ScanCategory,
+    entryRoot: string,
+  ) => Promise<EntrySetupResult>
+  /** 按某类已配置的入口根目录重新识别机台并与已有配置增量合并 */
+  refreshEntryMachines: (category: ScanCategory) => Promise<EntrySetupResult>
   /** 局部更新复制与性能偏好，返回落盘后的完整配置 */
   savePreferences: (patch: Partial<AppPreferences>) => Promise<AppSettings>
-  /** 覆盖某类扫描的可选不良清单，返回落盘后的完整配置 */
+  /** 覆盖某类扫描的可选不良清单与分组映射，返回落盘后的完整配置 */
   setTypeCatalog: (
     category: ScanCategory,
     types: string[],
+    groups?: Record<string, string>,
   ) => Promise<AppSettings>
 
   /** 当前日志目录、今日文件与开关状态；日志未初始化时返回空目录 */
@@ -789,31 +947,6 @@ export interface ElectronAPI {
   openLogDir: () => Promise<string | null>
   /** 单向上报渲染层未捕获错误；不等待主进程，也不返回结果 */
   logRenderer: (entry: RendererLogEntry) => void
-
-  /**
-   * 设置力禧特入口根目录并解析其中的 .lnk。
-   * 只读入口目录，不碰机台网络 —— 入口在办公网、机台在专用内网，
-   * 识别阶段去连机台只会让界面卡在超时上。
-   */
-  setupLxtRoot: (entryRoot: string) => Promise<LxtSetupResult>
-  /** 按当前入口重新识别，与已有配置增量合并 */
-  refreshLxtMachines: () => Promise<LxtSetupResult>
-
-  /**
-   * 设置利珀入口根目录并解析其中的 .lnk。
-   * 与力禧特一样只读入口目录，不碰机台网络 —— 标识目录留到扫描时再探。
-   */
-  setupPlRoot: (entryRoot: string) => Promise<PlSetupResult>
-  /** 按当前入口重新识别利珀机台 */
-  refreshPlMachines: () => Promise<PlSetupResult>
-
-  /**
-   * 设置森标 AOI 入口根目录并解析其中的 .lnk。
-   * 与力禧特/利珀一样只读入口目录，机台网络留到扫描时再连。
-   */
-  setupAoiRoot: (entryRoot: string) => Promise<AoiSetupResult>
-  /** 按当前入口重新识别森标 AOI 机台 */
-  refreshAoiMachines: () => Promise<AoiSetupResult>
 
   /** 创建扫描任务（状态 pending），创建瞬间即可拿到进度快照 */
   createScanTask: (params: ScanTaskParams) => Promise<ScanTask>
@@ -841,8 +974,8 @@ export interface ElectronAPI {
   loadScanHistory: (taskId: string) => Promise<ScanTask | null>
   /** 删除单条历史记录，连带删除其结果文件 */
   deleteScanHistory: (taskId: string) => Promise<ScanHistoryItem[]>
-  /** 清空全部历史记录 */
-  clearScanHistory: () => Promise<ScanHistoryItem[]>
+  /** 清空历史记录；传入 category 时仅清空该类别 */
+  clearScanHistory: (category?: ScanCategory) => Promise<ScanHistoryItem[]>
   /** 历史保留条数，写入配置持久化 */
   setHistoryLimit: (limit: number) => Promise<AppSettings>
 
@@ -893,4 +1026,91 @@ export interface ElectronAPI {
     defaultName: string
     data: Uint8Array
   }) => Promise<string | null>
+
+  /** 渲染进程内同步设置缩放倍率（webFrame.setZoomFactor），供缩放动画逐帧调用 */
+  setZoomFactor: (factor: number) => void
 }
+
+/**
+ * IPC 通道描述表。
+ *
+ * 以前 42 条 invoke 通道在 preload 与 main 各写一遍，事件通道又在 emitter
+ * 里写一遍；TypeScript 只检查方法名，不检查字符串，typo、漏注册、preload
+ * 多一个方法都能通过编译。这里按 ElectronAPI 的方法名集中声明通道：
+ *
+ * - preload 的 invoke 方法由它生成；
+ * - main 的 handle() 只接受 descriptor 里的方法名，并从这里取通道；
+ * - 事件与 send-only 通道各有一张表，两端的常量都引用它。
+ *
+ * 新增方法时先改 `ElectronAPI`，类型会要求这里同步补齐。
+ */
+type InvokeMethod = {
+  [K in keyof ElectronAPI]: ElectronAPI[K] extends (
+    ...args: never[]
+  ) => Promise<unknown>
+    ? K
+    : never
+}[keyof ElectronAPI]
+
+export const IPC_INVOKE = {
+  getVersion: 'app:version',
+
+  getUpdateState: 'update:get-state',
+  checkForUpdates: 'update:check',
+  downloadUpdate: 'update:download',
+  installUpdate: 'update:install',
+  openUpdateReleasePage: 'update:open-release-page',
+
+  pickDirectory: 'fs:pick-directory',
+
+  readSettings: 'settings:read',
+  getSettingsPath: 'settings:path',
+  setupEntryRoot: 'settings:setup-entry-root',
+  refreshEntryMachines: 'settings:refresh-entry-machines',
+  savePreferences: 'settings:save-preferences',
+  setTypeCatalog: 'settings:set-type-catalog',
+
+  getLogInfo: 'logs:info',
+  openLogDir: 'logs:open',
+
+  createScanTask: 'scan:create',
+  startScanTask: 'scan:start',
+  pauseScanTask: 'scan:pause',
+  resumeScanTask: 'scan:resume',
+  cancelScanTask: 'scan:cancel',
+  getScanTask: 'scan:get',
+  getScanTaskImages: 'scan:images',
+
+  listScanHistory: 'history:list',
+  loadScanHistory: 'history:load',
+  deleteScanHistory: 'history:delete',
+  clearScanHistory: 'history:clear',
+  setHistoryLimit: 'history:set-limit',
+
+  previewCopyPlan: 'copy:preview',
+  startCopyTask: 'copy:start',
+  pauseCopyTask: 'copy:pause',
+  resumeCopyTask: 'copy:resume',
+  cancelCopyTask: 'copy:cancel',
+  retryCopyFailures: 'copy:retry',
+  getCopyTask: 'copy:get',
+  revealCopyTarget: 'copy:reveal',
+
+  reprobeShares: 'share:reprobe',
+
+  saveExcel: 'fs:save-excel',
+} as const satisfies Record<InvokeMethod, string>
+
+export type IpcInvokeMethod = keyof typeof IPC_INVOKE
+
+/** main → renderer 的单向事件 */
+export const IPC_EVENTS = {
+  updateState: 'update:state',
+  scanTaskUpdate: 'scan:task-update',
+  copyTaskUpdate: 'copy:task-update',
+} as const
+
+/** renderer → main 的单向发送（不等待结果） */
+export const IPC_SEND = {
+  logRenderer: 'log:renderer',
+} as const

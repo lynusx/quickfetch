@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 
+import { copyStoreOf } from '@/features/copy/copyStore'
 import type { ScanCategory, ScanTaskParams } from '@shared/ipc'
 
 import { scanStoreOf } from '../stores/scanStore'
@@ -40,10 +41,19 @@ export const useScanSession = ({
   getSignature,
 }: UseScanSessionProps) => {
   const store = scanStoreOf(category)
+  const copyStore = copyStoreOf(category)
+  const copyLocked = copyStore(
+    (state) =>
+      state.task?.status === 'pending' ||
+      state.task?.status === 'running' ||
+      state.task?.status === 'paused',
+  )
   /** 上一次已接受的扫描范围指纹 */
   const signatureBaseline = useRef<string | null>(null)
 
   useEffect(() => {
+    if (copyLocked) return
+
     const current = store.getState().task
     const decision = decideSignatureChange(
       signatureBaseline.current,
@@ -60,7 +70,7 @@ export const useScanSession = ({
     }
 
     signatureBaseline.current = filterSignature
-  }, [category, filterSignature, store])
+  }, [category, filterSignature, store, copyLocked])
 
   const scan = useScanTask({ category, showToast, getParams })
   // 恢复流程在同步块里把基线推到恢复后的指纹；
@@ -72,11 +82,13 @@ export const useScanSession = ({
   })
 
   const clearResult = useCallback(() => {
+    if (copyLocked) return
     scanStoreOf(category).getState().setTask(null)
-  }, [category])
+  }, [category, copyLocked])
 
   return {
     ...scan,
+    copyLocked,
     restoreHistory,
     clearResult,
   }

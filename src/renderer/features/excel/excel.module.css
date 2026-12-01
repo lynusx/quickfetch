@@ -1,0 +1,39 @@
+.tableFrame {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cellNowrap {
+  white-space: nowrap;
+}
+
+.spacerCol {
+  width: 12px;
+  padding: 0 !important;
+  background: var(--mantine-color-default-hover);
+}
+
+.spacerRow {
+  pointer-events: none;
+}
+
+.spacerRow td {
+  padding: 0 !important;
+  height: 10px;
+  background: var(--mantine-color-default-hover);
+}
+
+.spacerRow:hover,
+.spacerRow:hover td {
+  background: var(--mantine-color-default-hover) !important;
+}
+
+.footer {
+  border-top: 1px solid var(--mantine-color-default-border);
+}

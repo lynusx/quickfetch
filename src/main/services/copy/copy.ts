@@ -7,15 +7,20 @@ import type {
   CopyProgress,
   CopyTask,
   CopyTaskParams,
+  ScanCategory,
   ScannedImage,
 } from '../../../shared/ipc'
 
 import { DEFAULT_PREFERENCES, isFinalCopyStatus } from '../../../shared/ipc'
+import { normalizeScanCategory } from '../../../shared/scanCategories'
 import { createAdaptiveGate } from '../../utils/adaptive'
 import type { AdaptiveGate } from '../../utils/adaptive'
+import { createTaskLifecycle } from '../../utils/taskLifecycle'
+import type { TaskLifecycle } from '../../utils/taskLifecycle'
 import { toFsPath } from '../../utils/pathx'
 import { logger } from '../log'
-import { cachedSizeOf, measureImageSizes } from './measure'
+import type { FileStatMeta } from '../scanner/fsx'
+import { measureImageSizes } from './measure'
 import { buildCopyPlan, folderOf, selectCopyImages } from './plan'
 import type { PlanItem } from './plan'
 
@@ -33,14 +38,23 @@ export type { CopyPlan, PlanAction, PlanItem } from './plan'
 /**
  * 同时打开的文件句柄上限。现场机器 8G 内存，10 路并发复制 +
  * 每个目标先 stat 一次会瞬时占用 20 个句柄，遇到网络盘共享冲突就开始失败，
- * 所以降到 6，并以每批 50 个文件的粒度推进。
+ * 所以标准档默认 6，并以每批 5 个文件的粒度推进。
  */
 export const DEFAULT_COPY_CONCURRENCY = 6
 
-/** 每批复制的文件数：批与批之间让出事件循环，进度也能按批反馈 */
-export const DEFAULT_COPY_BATCH_SIZE = 50
+/** 每批复制的文件数：按批推进并在批之间刷新进度、响应暂停 */
+export const DEFAULT_COPY_BATCH_SIZE = 5
 
-const PROGRESS_INTERVAL_MS = 120
+/**
+ * 同一扫描任务是否已有未结束的复制。
+ *
+ * 复制只按 scanTaskId 互斥，不做全局互斥：不同扫描任务可以并行，
+ * 同一任务重试时也不会被自己挡住（重试复用同一个 runner）。
+ */
+export const isActiveCopyFor = (
+  scanTaskId: string,
+  task: Pick<CopyTask, 'scanTaskId' | 'status'>,
+): boolean => task.scanTaskId === scanTaskId && !isFinalCopyStatus(task.status)
 
 /**
  * 文件之间没有进度事件时，也按秒推一次快照。
@@ -60,12 +74,6 @@ const MANIFEST_NAME = 'source.txt'
 export interface CopyLoadOptions {
   concurrency?: number
   batchSize?: number
-}
-
-const abortError = (): Error => {
-  const error = new Error('复制已取消')
-  error.name = 'AbortError'
-  return error
 }
 
 const isAbortError = (error: unknown): boolean =>
@@ -156,7 +164,11 @@ export interface CopyRunnerOptions {
   params: CopyTaskParams
   images: ScannedImage[]
   emit: (task: CopyTask) => void
+  /** 来源扫描类别；主进程 IPC 入口会显式派生，测试可缺省为 el */
+  category?: ScanCategory
   load?: CopyLoadOptions
+  /** 可选 stat 注入接缝，供回归测试观测调用次数或模拟离线共享盘 */
+  statFile?: (path: string, timeoutMs?: number) => Promise<FileStatMeta>
 }
 
 /**
@@ -171,16 +183,20 @@ export class CopyTaskRunner {
   readonly createdAt = Date.now()
   scanTaskId: string
   targetDir: string
+  readonly category: ScanCategory
   private params: CopyTaskParams
 
   private readonly source: ScannedImage[]
   private readonly emit: (task: CopyTask) => void
+  private readonly statFile?: (
+    path: string,
+    timeoutMs?: number,
+  ) => Promise<FileStatMeta>
   private concurrency: number
   private readonly batchSize: number
   /** 失败率采样器，与扫描共用同一套降档逻辑 */
   private readonly gate: AdaptiveGate
 
-  private status: CopyTask['status'] = 'pending'
   private error: string | null = null
   private manifestPath: string | null = null
 
@@ -206,13 +222,15 @@ export class CopyTaskRunner {
   private sizeUnknown = 0
   private failures: CopyFailure[] = []
   private currentPath = ''
-  private startedAt: number | null = null
-  private finishedAt: number | null = null
-  private lastEmitAt = 0
   /** 最近几秒的字节采样，用于实时网速 */
   private readonly speed = new SpeedMeter()
-  /** 运行中按秒推快照，让进度信息在长文件复制期间也能刷新 */
-  private ticker: ReturnType<typeof setInterval> | null = null
+  /** 状态、暂停、中断信号、终态、节流与心跳统一由 lifecycle 维护 */
+  private readonly lifecycle: TaskLifecycle = createTaskLifecycle({
+    emit: () => this.emit(this.snapshot()),
+    tickEveryMs: PROGRESS_TICK_MS,
+    onTick: () => this.speed.value(Date.now(), this.copiedBytes),
+    cancelMessage: '复制已取消',
+  })
 
   /**
    * 是否已经规划过。
@@ -223,32 +241,14 @@ export class CopyTaskRunner {
    */
   private planned = false
 
-  private paused = false
-  /** 暂停累计时长与本次暂停起点，用于算真实吞吐（不含暂停） */
-  private pausedMs = 0
-  private pausedAt: number | null = null
-  private resumeWaiters: (() => void)[] = []
-  /**
-   * 每次 run 重新创建：取消过的信号会一直是 aborted，
-   * 重试时沿用它会让任务一启动就自己取消。
-   */
-  private abortController = new AbortController()
-  /**
-   * 本轮执行的终态信号。
-   *
-   * 不能只在构造时建一次：Promise 一旦 resolve 就永远保持 resolved，
-   * 重试之后 waitSettled() 会立刻返回，调用方以为新的一轮已经跑完。
-   * 所以每次 run() 都换一个新的。
-   */
-  private settled: Promise<void> = Promise.resolve()
-  private markSettled: () => void = () => {}
-
   constructor(options: CopyRunnerOptions) {
     this.scanTaskId = options.scanTaskId
     this.targetDir = options.targetDir
+    this.category = normalizeScanCategory(options.category)
     this.params = options.params
     this.source = options.images
     this.emit = options.emit
+    this.statFile = options.statFile
     this.concurrency = Math.max(
       1,
       Math.floor(options.load?.concurrency ?? DEFAULT_COPY_CONCURRENCY),
@@ -276,23 +276,21 @@ export class CopyTaskRunner {
         this.touch('', true)
       },
     })
-
-    this.resetSettled()
   }
 
   // ---------------------------------------------------------------- 对外操作
 
   start(): CopyTask {
-    if (this.status !== 'pending') return this.snapshot()
+    // 首次启动只认 pending；retry() 走 begin()，不受这里限制
+    if (this.lifecycle.status !== 'pending') return this.snapshot()
+    if (!this.lifecycle.begin()) return this.snapshot()
 
-    this.status = 'running'
-    this.startedAt = Date.now()
-    this.speed.reset(this.startedAt, this.copiedBytes)
-    this.startTicker()
+    this.speed.reset(this.lifecycle.startedAt ?? Date.now(), this.copiedBytes)
 
     logger.info('copy', 'copy.start', {
       copyId: this.id,
       scanTaskId: this.scanTaskId,
+      category: this.category,
       targetDir: this.targetDir,
       layout: this.params.layout,
       conflict: this.params.conflict,
@@ -309,12 +307,7 @@ export class CopyTaskRunner {
   }
 
   pause(): CopyTask {
-    if (this.status !== 'running') return this.snapshot()
-
-    this.paused = true
-    this.pausedAt = Date.now()
-    this.status = 'paused'
-    this.stopTicker()
+    if (!this.lifecycle.pause()) return this.snapshot()
 
     logger.info('copy', 'copy.pause', {
       copyId: this.id,
@@ -330,25 +323,15 @@ export class CopyTaskRunner {
   }
 
   resume(): CopyTask {
-    if (this.status !== 'paused') return this.snapshot()
+    if (!this.lifecycle.resume()) return this.snapshot()
 
-    if (this.pausedAt !== null) {
-      this.pausedMs += Date.now() - this.pausedAt
-      this.pausedAt = null
-    }
-
-    this.paused = false
-    this.status = 'running'
     // 暂停期间没有字节流动，重新开始计时，别把暂停时长摊进网速
     this.speed.reset(Date.now(), this.copiedBytes)
-    this.startTicker()
 
     logger.info('copy', 'copy.resume', {
       copyId: this.id,
-      pausedMs: this.pausedMs,
+      pausedMs: this.lifecycle.pausedMs(),
     })
-
-    for (const resolve of this.resumeWaiters.splice(0)) resolve()
 
     this.touch('', true)
 
@@ -356,20 +339,7 @@ export class CopyTaskRunner {
   }
 
   cancel(): CopyTask {
-    if (this.isFinal()) return this.snapshot()
-
-    if (this.pausedAt !== null) {
-      this.pausedMs += Date.now() - this.pausedAt
-      this.pausedAt = null
-    }
-
-    this.stopTicker()
-    this.abortController.abort()
-    this.paused = false
-
-    for (const resolve of this.resumeWaiters.splice(0)) resolve()
-
-    this.status = 'canceled'
+    if (!this.lifecycle.cancel()) return this.snapshot()
 
     logger.info('copy', 'copy.cancel', {
       copyId: this.id,
@@ -441,14 +411,10 @@ export class CopyTaskRunner {
     this.failedBytes = 0
     this.sizeUnknown = 0
     this.failures = []
-    this.finishedAt = null
     this.error = null
-    this.pausedMs = 0
-    this.pausedAt = null
-    this.status = 'running'
-    this.startedAt = Date.now()
-    this.speed.reset(this.startedAt, this.copiedBytes)
-    this.startTicker()
+    // 新一轮执行：终态 promise、中断信号与暂停计时都由 lifecycle 重置
+    if (!this.lifecycle.begin()) return this.snapshot()
+    this.speed.reset(this.lifecycle.startedAt ?? Date.now(), this.copiedBytes)
     this.touch('', true)
     void this.run()
 
@@ -459,7 +425,8 @@ export class CopyTaskRunner {
     return {
       id: this.id,
       scanTaskId: this.scanTaskId,
-      status: this.status,
+      category: this.category,
+      status: this.lifecycle.status,
       progress: this.progress(),
       error: this.error,
       // 失败明细带上限：几万条全塞进 IPC 会拖垮渲染层。
@@ -470,18 +437,11 @@ export class CopyTaskRunner {
   }
 
   isFinal(): boolean {
-    return isFinalCopyStatus(this.status)
+    return isFinalCopyStatus(this.lifecycle.status)
   }
 
   waitSettled(): Promise<void> {
-    return this.settled
-  }
-
-  /** 换一个新的终态 promise，供下一轮 run() 使用 */
-  private resetSettled(): void {
-    this.settled = new Promise<void>((resolve) => {
-      this.markSettled = resolve
-    })
+    return this.lifecycle.waitSettled().then(() => undefined)
   }
 
   // ---------------------------------------------------------------- 执行主体
@@ -494,12 +454,12 @@ export class CopyTaskRunner {
     const done =
       this.copied + this.failures.length + this.skipped + this.alreadyExists
     // 吞吐不算暂停：用户暂停十分钟再继续，不该把速度摊薄成接近 0
-    const activePausedMs =
-      this.pausedMs + (this.pausedAt !== null ? Date.now() - this.pausedAt : 0)
+    const now = Date.now()
+    const activePausedMs = this.lifecycle.pausedMs(now)
     const elapsed = Math.max(
       0,
-      (this.finishedAt ?? Date.now()) -
-        (this.startedAt ?? Date.now()) -
+      (this.lifecycle.finishedAt ?? now) -
+        (this.lifecycle.startedAt ?? now) -
         activePausedMs,
     )
     const ratio = total > 0 ? Math.min(1, done / total) : 0
@@ -510,7 +470,7 @@ export class CopyTaskRunner {
       elapsed > 0 ? Math.round((this.copiedBytes / elapsed) * 1000) : 0
     // 运行中显示最近 5 秒的实时速度；终态/暂停给出整轮平均，供界面标注「平均网速」
     const bytesPerSecond =
-      this.status === 'running'
+      this.lifecycle.status === 'running'
         ? this.speed.value(Date.now(), this.copiedBytes)
         : averageBytesPerSecond
     // 窗口刚开始时还没有样本，ETA 仍有累计平均可用
@@ -519,7 +479,7 @@ export class CopyTaskRunner {
     // 有完整字节信息时优先按字节估剩余；否则回退到按张数
     let etaMs: number | null = null
 
-    if (this.status === 'running' && ratio < 1) {
+    if (this.lifecycle.status === 'running' && ratio < 1) {
       const remainingBytes =
         this.totalBytes - this.copiedBytes - this.failedBytes
 
@@ -537,7 +497,7 @@ export class CopyTaskRunner {
     }
 
     return {
-      status: this.status,
+      status: this.lifecycle.status,
       copied: this.copied,
       total,
       copyTotal: this.copyTotal,
@@ -562,8 +522,8 @@ export class CopyTaskRunner {
       bytesPerSecond,
       sizeUnknown: this.sizeUnknown,
       currentPath: this.currentPath,
-      startedAt: this.startedAt,
-      finishedAt: this.finishedAt,
+      startedAt: this.lifecycle.startedAt,
+      finishedAt: this.lifecycle.finishedAt,
       pausedMs: activePausedMs,
       elapsedMs: elapsed,
       etaMs,
@@ -571,10 +531,6 @@ export class CopyTaskRunner {
   }
 
   private async run(): Promise<void> {
-    // 新一轮执行必须用干净的中断信号，否则「取消后再重试」会秒退
-    this.abortController = new AbortController()
-    this.resetSettled()
-
     try {
       // 只有从未规划过才做规划；重试时 plan 已是失败项的子集，
       // 重试后 planned 保持 true，空计划直接结束
@@ -614,15 +570,17 @@ export class CopyTaskRunner {
     }
   }
 
-  private finish(status: CopyTask['status']): void {
-    this.stopTicker()
-    this.finishedAt = Date.now()
-    this.status = status
+  private finish(status: 'completed' | 'canceled' | 'failed'): void {
+    // 已经被 cancel() 定稿时不会覆盖
+    this.lifecycle.finish(status)
     this.currentPath = ''
+
+    const { status: finalStatus, startedAt } = this.lifecycle
+    const finishedAt = this.lifecycle.finishedAt ?? Date.now()
 
     logger.info('copy', 'copy.end', {
       copyId: this.id,
-      status,
+      status: finalStatus,
       copied: this.copied,
       copyTotal: this.copyTotal,
       failed: this.failures.length,
@@ -632,11 +590,11 @@ export class CopyTaskRunner {
       totalBytes: this.totalBytes,
       copiedBytes: this.copiedBytes,
       failedBytes: this.failedBytes,
-      elapsedMs: this.finishedAt - (this.startedAt ?? this.finishedAt),
+      elapsedMs: finishedAt - (startedAt ?? finishedAt),
       error: this.error,
     })
 
-    if (status === 'failed') {
+    if (finalStatus === 'failed') {
       logger.error('copy', 'copy.failed', {
         copyId: this.id,
         error: this.error,
@@ -644,7 +602,7 @@ export class CopyTaskRunner {
     }
 
     this.touch('', true)
-    this.markSettled()
+    this.lifecycle.settle()
   }
 
   /** 本次任务应复制的完整图片集合；清单从这里取 */
@@ -680,44 +638,24 @@ export class CopyTaskRunner {
   /**
    * 量一遍待复制源文件的大小。
    *
-   * 只 stat 真正要写盘的项；跳过项不落盘，没必要为它们跑网络 IO。
-   * 失败只记 sizeUnknown，不能让 stat 问题阻断复制本身。
+   * 只解析真正要写盘的项；自带 `image.size` 或命中旧记录缓存的项直接零 IO 回填（不受 5000 张上限影响），
+   * 仅对缺失 `size` 的未知项执行带超时与共享根熔断的受限探测。
    */
   private async measurePlan(): Promise<void> {
     const items = this.plan.filter((item) => item.action === 'copy')
 
-    this.totalBytes = 0
-    this.sizeUnknown = 0
+    const measured = await measureImageSizes(
+      items.map((item) => item.image),
+      {
+        statFile: this.statFile,
+        onSize: (index, size) => {
+          items[index].size = size
+        },
+      },
+    )
 
-    // 极端大任务不在开跑前逐张 stat：几千次网络往返会让「开始复制」
-    // 看起来像卡住。此时展示层回退为按张数估算。
-    if (items.length > 5000) {
-      this.sizeUnknown = items.length
-
-      logger.info('copy', 'copy.measure', {
-        copyId: this.id,
-        items: items.length,
-        totalBytes: 0,
-        sizeUnknown: this.sizeUnknown,
-        skippedStat: true,
-      })
-
-      return
-    }
-
-    await this.pool(items, async (item) => {
-      // 预检查已经量过的项直接命中缓存，不再为同一批文件重复打网络 IO
-      const size = await cachedSizeOf(item.from)
-
-      if (size === null) {
-        // 源文件不可读时复制本来就会失败，大小按未知处理即可
-        this.sizeUnknown += 1
-        return
-      }
-
-      item.size = size
-      this.totalBytes += size
-    })
+    this.totalBytes = measured.totalBytes
+    this.sizeUnknown = measured.sizeUnknown
 
     logger.info('copy', 'copy.measure', {
       copyId: this.id,
@@ -895,49 +833,15 @@ export class CopyTaskRunner {
     }
   }
 
-  /** 运行中每秒推一次快照；暂停/取消/结束时必须停掉，否则会一直发事件 */
-  private startTicker(): void {
-    if (this.ticker) return
-
-    this.ticker = setInterval(() => {
-      if (this.status !== 'running') return
-
-      this.speed.value(Date.now(), this.copiedBytes)
-      this.touch('', true)
-    }, PROGRESS_TICK_MS)
-
-    // 不让计时器拖住进程退出；Electron 主进程里 Timeout 有 unref
-    this.ticker.unref?.()
-  }
-
-  private stopTicker(): void {
-    if (!this.ticker) return
-
-    clearInterval(this.ticker)
-    this.ticker = null
-  }
-
   private touch(currentPath: string, force = false): void {
     if (currentPath) this.currentPath = currentPath
 
-    const now = Date.now()
-    if (!force && now - this.lastEmitAt < PROGRESS_INTERVAL_MS) return
-
-    this.lastEmitAt = now
-    this.emit(this.snapshot())
+    this.lifecycle.touch(force)
   }
 
   /** 暂停/取消检查点：遍历待办项与每个文件粘贴前都会经过这里 */
-  private async checkpoint(): Promise<void> {
-    if (this.abortController.signal.aborted) throw abortError()
-
-    while (this.paused) {
-      await new Promise<void>((resolve) => {
-        this.resumeWaiters.push(resolve)
-      })
-    }
-
-    if (this.abortController.signal.aborted) throw abortError()
+  private checkpoint(): Promise<void> {
+    return this.lifecycle.checkpoint()
   }
 
   /**

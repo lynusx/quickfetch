@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type {
   ScanCategory,
@@ -6,8 +6,10 @@ import type {
   ScanTaskParams,
   ScanTaskStatus,
 } from '@shared/ipc'
-import { SCAN_CATEGORY_LABEL, SCAN_CATEGORY_META } from '@shared/scanCategories'
-import { copyStoreOf } from '@/features/copy'
+import {
+  SCAN_CATEGORY_LABEL,
+  normalizeScanCategory,
+} from '@shared/scanCategories'
 import {
   scanStoreOf,
   useAoiScanStore,
@@ -56,6 +58,7 @@ export const useScanTask = ({
   const store = scanStoreOf(category)
 
   const { task, creating, error, setTask, setCreating, setError } = store()
+  const [acting, setActing] = useState(false)
 
   const toastRef = useRef(showToast)
   const paramsRef = useRef(getParams)
@@ -74,7 +77,7 @@ export const useScanTask = ({
 
     const apply = (next: ScanTask): void => {
       // 广播里混着两个类别的任务，只处理本类别的
-      if ((next.params.category ?? 'el') !== category) return
+      if (normalizeScanCategory(next.params.category) !== category) return
 
       const current = store.getState().task
 
@@ -84,27 +87,12 @@ export const useScanTask = ({
       store.getState().setTask(next)
 
       if (next.status !== previousStatus) {
-        if (next.status === 'completed') {
-          if (next.totalImages > 0) {
-            toastRef.current(
-              '扫描完成',
-              `共 ${next.totalImages} 张图片，耗时 ${formatDuration(next.elapsedMs)}`,
-              'success',
-            )
-          } else {
-            toastRef.current(
-              '扫描完成，未命中图片',
-              '已完成探测，但没有找到图片；请查看各机台结果里的断链原因。',
-              'info',
-            )
-          }
-        } else if (next.status === 'failed' && next.error) {
-          toastRef.current('扫描失败', next.error, 'error')
-        } else if (next.status === 'paused' && next.pauseReason === 'network') {
+        // 0 图诊断、断网暂停与失败均由 ScanTaskPanel 常驻 Callout 承接，不再重复弹 Toast
+        if (next.status === 'completed' && next.totalImages > 0) {
           toastRef.current(
-            '网络不通',
-            SCAN_CATEGORY_META[category].networkHint,
-            'error',
+            '扫描完成',
+            `共 ${next.totalImages} 张图片，用时 ${formatDuration(next.elapsedMs)}`,
+            'success',
           )
         }
       }
@@ -149,7 +137,10 @@ export const useScanTask = ({
     void window.electronAPI
       .getScanTask(current.id)
       .then((latest) => {
-        if (latest && (latest.params.category ?? 'el') === category) {
+        if (
+          latest &&
+          normalizeScanCategory(latest.params.category) === category
+        ) {
           store.getState().setTask(latest)
         }
       })
@@ -159,8 +150,6 @@ export const useScanTask = ({
   const start = useCallback(async () => {
     setError(null)
     setCreating(true)
-    // 新一轮扫描开始前清掉本类别上一轮的复制任务，否则进度条还挂着旧目录的数据
-    copyStoreOf(category).getState().reset()
 
     try {
       const created = await window.electronAPI.createScanTask({
@@ -176,27 +165,46 @@ export const useScanTask = ({
     } catch (cause) {
       const message = toErrorMessage(cause, '创建扫描任务失败')
 
+      // 启动失败由页内红色 Callout 承接，不重复弹 Toast
       setError(message)
-      showToast('扫描失败', message, 'error')
     } finally {
       setCreating(false)
     }
-  }, [category, setTask, setCreating, setError, showToast])
+  }, [category, setTask, setCreating, setError])
 
-  const pause = useCallback(async () => {
-    if (!task) return
-    setTask(await window.electronAPI.pauseScanTask(task.id))
-  }, [task, setTask])
+  const runControl = useCallback(
+    async (action: (id: string) => Promise<ScanTask>, label: string) => {
+      if (!task || acting) return
+      setActing(true)
+      try {
+        setTask(await action(task.id))
+      } catch (cause) {
+        toastRef.current(
+          `${label}失败`,
+          toErrorMessage(cause, `${label}扫描任务失败`),
+          'error',
+        )
+      } finally {
+        setActing(false)
+      }
+    },
+    [task, acting, setTask],
+  )
 
-  const resume = useCallback(async () => {
-    if (!task) return
-    setTask(await window.electronAPI.resumeScanTask(task.id))
-  }, [task, setTask])
+  const pause = useCallback(
+    () => runControl((id) => window.electronAPI.pauseScanTask(id), '暂停'),
+    [runControl],
+  )
 
-  const cancel = useCallback(async () => {
-    if (!task) return
-    setTask(await window.electronAPI.cancelScanTask(task.id))
-  }, [task, setTask])
+  const resume = useCallback(
+    () => runControl((id) => window.electronAPI.resumeScanTask(id), '继续'),
+    [runControl],
+  )
+
+  const cancel = useCallback(
+    () => runControl((id) => window.electronAPI.cancelScanTask(id), '取消'),
+    [runControl],
+  )
 
   const busy = isBusy(task?.status)
 
@@ -222,7 +230,9 @@ export const useScanTask = ({
   const otherTask: ScanTask | null = other ?? null
 
   const otherLabel = otherTask
-    ? `正在扫描 ${SCAN_CATEGORY_LABEL[otherTask.params.category ?? 'el']}（${
+    ? `正在扫描 ${
+        SCAN_CATEGORY_LABEL[normalizeScanCategory(otherTask.params.category)]
+      }（${
         otherTask.branches.filter((branch) => branch.status !== 'skipped')
           .length
       }/${otherTask.branches.length} 台），完成后再开始`
@@ -231,6 +241,7 @@ export const useScanTask = ({
   return {
     task,
     creating,
+    acting,
     error,
     busy,
     other,

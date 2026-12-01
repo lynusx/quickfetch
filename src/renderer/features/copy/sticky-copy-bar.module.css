@@ -1,0 +1,28 @@
+.bar {
+  position: sticky;
+  bottom: var(--mantine-spacing-sm);
+  z-index: 1;
+}
+
+.card {
+  background: color-mix(in srgb, var(--mantine-color-body) 92%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.doneIcon {
+  color: var(--mantine-color-green-6);
+}
+
+.failureList {
+  border: 1px solid var(--mantine-color-red-light-color);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-red-light);
+}
+
+.failureRow {
+  padding: var(--mantine-spacing-xs);
+}
+
+.failureRow + .failureRow {
+  border-top: 1px solid var(--mantine-color-default-border);
+}

@@ -1,279 +1,221 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useState } from 'react'
 import {
-  ClipboardCopyIcon,
-  Cross2Icon,
-  DownloadIcon,
-  ExclamationTriangleIcon,
-  TableIcon,
-} from '@radix-ui/react-icons'
-import {
-  Badge,
-  Box,
-  Button,
-  Callout,
-  Flex,
-  Grid,
-  IconButton,
-  Spinner,
-  Text,
-} from '@radix-ui/themes'
+  Check,
+  ClipboardCopy,
+  Download,
+  FileSpreadsheet,
+  Table2,
+  Upload,
+  X,
+} from 'lucide-react'
+import { Button, Center, Group, Stack, Text, ThemeIcon } from '@mantine/core'
+import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
 
-import { EmptyState } from '@/components/empty-state/empty-state'
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
+import { MAX_EXCEL_SIZE_BYTES, MAX_EXCEL_SIZE_LABEL } from '../constants'
 import SheetFilterPanel from './sheet-filter-panel'
 import SheetTablePreview from './sheet-table-preview'
+import { useExcelUpload } from '../hooks/useExcelUpload'
 import { useExcelViewer } from '../hooks/useExcelViewer'
 import { useExcelStore } from '../stores/excelStore'
 import { useSheetFilterStore } from '../stores/sheetFilterStore'
 
-import type { ExcelFile } from '../types'
-
-const FileMeta = ({ file }: { file: ExcelFile }) => (
-  <Grid className="file-meta" columns="3" gap="2">
-    <Box className="file-meta-item">
-      <Text as="span" size="1" color="gray" className="file-meta-label">
-        文件大小
-      </Text>
-      <Text as="span" className="file-meta-value">
-        {file.size}
-      </Text>
-    </Box>
-    <Box className="file-meta-item">
-      <Text as="span" size="1" color="gray" className="file-meta-label">
-        工作表
-      </Text>
-      <Text as="span" className="file-meta-value">
-        {file.sheets.length} 个
-      </Text>
-    </Box>
-    <Box className="file-meta-item">
-      <Text as="span" size="1" color="gray" className="file-meta-label">
-        上传时间
-      </Text>
-      <Text as="span" className="file-meta-value">
-        {file.uploadTime}
-      </Text>
-    </Box>
-  </Grid>
-)
-
-const STATUS_BADGE: Record<
-  string,
-  {
-    label: string
-    color: 'green' | 'blue' | 'red' | 'gray'
-    variant: 'soft' | 'surface'
-  }
-> = {
-  completed: { label: '解析完成', color: 'green', variant: 'soft' },
-  processing: { label: '处理中', color: 'blue', variant: 'soft' },
-  error: { label: '解析失败', color: 'red', variant: 'soft' },
-}
+const EXCEL_MIME_TYPES = [MIME_TYPES.xlsx, MIME_TYPES.xls]
 
 const ExcelViewer = () => {
-  const { file, sheet, setFile } = useExcelStore()
+  const { file, sheet, hasProcessStructure } = useExcelStore()
+  const { lines, defects, selectedLines, selectedDefects } =
+    useSheetFilterStore()
+  const { isProcess, uploadFile } = useExcelUpload()
   const {
     generateSheetDate,
     handleCopyToClipboard,
     handleExportToExcel,
     isCopy,
+    copied,
     isExport,
   } = useExcelViewer()
 
-  /**
-   * 只在「文件或筛选条件变了」时重算预览。
-   *
-   * generateSheetDate 由内联函数组合而成，每次渲染身份都会变；直接把它
-   * 放进依赖会让 effect 每轮都跑，而它内部又会 setSheet，形成无限更新。
-   * 这里用 ref 持有最新实现，依赖只保留真正影响结果的数据。
-   */
-  const selectedLines = useSheetFilterStore((state) => state.selectedLines)
-  const selectedDefects = useSheetFilterStore((state) => state.selectedDefects)
-  const lineCount = useSheetFilterStore((state) => state.lines.size)
-  const defectCount = useSheetFilterStore((state) => state.defects.size)
-  const generateRef = useRef(generateSheetDate)
-  useEffect(() => {
-    generateRef.current = generateSheetDate
-  })
+  const fileId = file?.id ?? null
+  const [prevFileId, setPrevFileId] = useState<string | null>(fileId)
+  const [filterExpanded, setFilterExpanded] = useState(true)
+
+  if (fileId !== prevFileId) {
+    setPrevFileId(fileId)
+    setFilterExpanded(true)
+  }
 
   useEffect(() => {
-    generateRef.current()
-  }, [file, lineCount, defectCount, selectedLines, selectedDefects])
+    generateSheetDate()
+  }, [generateSheetDate])
 
   if (!file) return null
 
-  const statusMeta = STATUS_BADGE[file.status] || {
-    label: '未知状态',
-    color: 'gray',
-    variant: 'surface',
-  }
-
-  if (file.status === 'error') {
-    return (
-      <Panel>
-        <PanelHeader
-          icon={<TableIcon width={13} height={13} />}
-          title={file.name}
-          description="文件解析失败"
-          actions={
-            <Badge color="red" variant="soft">
-              错误
-            </Badge>
-          }
-        />
-        <PanelBody>
-          <Flex direction="column" gap="4">
-            <Callout.Root color="red" role="alert">
-              <Callout.Icon>
-                <ExclamationTriangleIcon width={16} height={16} />
-              </Callout.Icon>
-              <Callout.Text>
-                <Text weight="medium">{file.name}</Text>：
-                {file.error?.message || '未知错误'}
-              </Callout.Text>
-            </Callout.Root>
-
-            <FileMeta file={file} />
-
-            <Flex justify="end">
-              <Button
-                variant="soft"
-                color="gray"
-                size="2"
-                onClick={() => setFile(null)}
-              >
-                <Cross2Icon width={14} height={14} />
-                清除文件
-              </Button>
-            </Flex>
-          </Flex>
-        </PanelBody>
-      </Panel>
-    )
-  }
+  const hasResultData = Boolean(sheet && sheet.data.length > 0)
+  const missingLines = lines.size > 0 && selectedLines.length === 0
+  const missingDefects = defects.size > 0 && selectedDefects.length === 0
+  const missingFilterDimension = missingLines || missingDefects
+  const missingLabel =
+    missingLines && missingDefects
+      ? '线别与不良项'
+      : missingLines
+        ? '线别'
+        : '不良项'
 
   return (
-    <Flex direction="column" gap="5">
-      {/* 文件信息 */}
-      <Panel>
-        <PanelHeader
-          icon={<TableIcon width={13} height={13} />}
-          title={file.name}
-          description="单文件解析，默认读取第 1 个工作表"
-          actions={
-            <>
-              <Badge color={statusMeta.color} variant={statusMeta.variant}>
-                {statusMeta.label}
-              </Badge>
-              <IconButton
-                variant="ghost"
-                color="gray"
-                size="1"
-                aria-label="清除文件"
-                onClick={() => setFile(null)}
-              >
-                <Cross2Icon width={14} height={14} />
-              </IconButton>
-            </>
-          }
+    <>
+      <Stack gap="md" miw={0} style={{ flex: 1, minHeight: 0 }}>
+        <SheetFilterPanel
+          expanded={filterExpanded}
+          onExpandedChange={setFilterExpanded}
         />
-        <PanelBody>
-          <FileMeta file={file} />
-        </PanelBody>
-      </Panel>
 
-      {file.status === 'processing' ? (
-        <Panel>
-          <PanelBody>
-            <Flex
-              direction="column"
-              align="center"
-              justify="center"
-              gap="2"
-              py="6"
-            >
-              <Spinner size="2" />
-              <Text weight="medium" size="2">
-                正在解析 Excel 文件…
-              </Text>
-              <Text size="1" color="gray">
-                请稍候，正在读取工作表数据
-              </Text>
-            </Flex>
+        <Panel
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <PanelHeader
+            icon={<Table2 size={14} strokeWidth={1.75} />}
+            title={
+              <Group gap="xs" wrap="nowrap">
+                <span>解析结果</span>
+                {hasResultData && sheet ? (
+                  <Text span fz="sm" fw={400} c="dimmed" className="tabular">
+                    {sheet.rowCount} 行 × {sheet.colCount} 列
+                  </Text>
+                ) : null}
+              </Group>
+            }
+            actions={
+              <>
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={!hasResultData || isCopy}
+                  leftSection={
+                    copied ? (
+                      <Check size={14} strokeWidth={1.75} />
+                    ) : (
+                      <ClipboardCopy size={14} strokeWidth={1.75} />
+                    )
+                  }
+                  onClick={() =>
+                    hasResultData && sheet && void handleCopyToClipboard(sheet)
+                  }
+                >
+                  {copied ? '已复制' : '复制'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="light"
+                  color="gray"
+                  size="xs"
+                  disabled={!hasResultData}
+                  loading={isExport}
+                  leftSection={<Download size={14} strokeWidth={1.75} />}
+                  onClick={() =>
+                    hasResultData && sheet && void handleExportToExcel(sheet)
+                  }
+                >
+                  {isExport ? '导出中…' : '导出 Excel'}
+                </Button>
+              </>
+            }
+          />
+
+          <PanelBody
+            style={{
+              flex: 1,
+              minHeight: 0,
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            {hasResultData && sheet ? (
+              <SheetTablePreview sheet={sheet} />
+            ) : (
+              <Center style={{ flex: 1, minHeight: 0 }}>
+                <Stack align="center" justify="center" gap="xs" py="xl" px="md">
+                  <ThemeIcon
+                    variant="light"
+                    color="gray"
+                    size={40}
+                    radius="md"
+                    mb={4}
+                  >
+                    <Table2 size={18} strokeWidth={1.75} />
+                  </ThemeIcon>
+                  <Text fz="sm" fw={500} ta="center">
+                    {!hasProcessStructure
+                      ? '当前工作表无可统计的制程数据'
+                      : missingFilterDimension
+                        ? `请先选择${missingLabel}`
+                        : '当前筛选条件下暂无匹配数据'}
+                  </Text>
+                  <Text fz="xs" c="dimmed" ta="center" maw={380}>
+                    {!hasProcessStructure
+                      ? file.sheets.length > 1
+                        ? '未识别到 WaferID、线别、不良项与工序设备列结构，请在上方切换其他工作表。'
+                        : '未识别到 WaferID、线别、不良项与工序设备列结构，请点击右上角更换其他 Excel 文件。'
+                      : missingFilterDimension
+                        ? `请至少勾选一个${missingLabel}以查看统计结果。`
+                        : '请调整上方的筛选条件后再试。'}
+                  </Text>
+                </Stack>
+              </Center>
+            )}
           </PanelBody>
         </Panel>
-      ) : null}
+      </Stack>
 
-      {file.status === 'completed' ? (
-        <Grid className="workbench-grid">
-          {/* 左侧筛选 */}
-          <Panel className="sticky-panel">
-            <PanelHeader
-              icon={<TableIcon width={13} height={13} />}
-              title="筛选条件"
-              description="线别与不良项可组合筛选，留空表示不过滤"
-            />
-            <PanelBody>
-              <SheetFilterPanel />
-            </PanelBody>
-          </Panel>
-
-          {/* 右侧数据预览 */}
-          <Panel className="panel-fill">
-            <PanelHeader
-              icon={<TableIcon width={13} height={13} />}
-              title={sheet?.name || '数据预览'}
-              description={
-                sheet
-                  ? `${sheet.rowCount} 行 × ${sheet.colCount} 列`
-                  : '调整左侧筛选条件后查看结果'
-              }
-              actions={
-                <>
-                  <Button
-                    variant="soft"
-                    color="gray"
-                    size="1"
-                    disabled={!sheet || isCopy}
-                    onClick={() => sheet && handleCopyToClipboard(sheet)}
-                  >
-                    <ClipboardCopyIcon width={14} height={14} />
-                    {isCopy ? '已复制' : '复制'}
-                  </Button>
-                  <Button
-                    variant="soft"
-                    color="gray"
-                    size="1"
-                    disabled={!sheet || isExport}
-                    onClick={() => sheet && handleExportToExcel(sheet)}
-                  >
-                    {isExport ? (
-                      <Spinner size="1" />
-                    ) : (
-                      <DownloadIcon width={14} height={14} />
-                    )}
-                    {isExport ? '导出中…' : '导出 Excel'}
-                  </Button>
-                </>
-              }
-            />
-            <PanelBody>
-              <Box className="table-shell">
-                {sheet ? (
-                  <SheetTablePreview sheet={sheet} mode="result" />
-                ) : (
-                  <EmptyState
-                    icon={<TableIcon width={18} height={18} />}
-                    title="暂无可显示的数据"
-                    description="调整左侧筛选条件后再试。"
-                  />
-                )}
-              </Box>
-            </PanelBody>
-          </Panel>
-        </Grid>
-      ) : null}
-    </Flex>
+      <Dropzone.FullScreen
+        active={!isProcess}
+        accept={EXCEL_MIME_TYPES}
+        maxSize={MAX_EXCEL_SIZE_BYTES}
+        multiple={false}
+        onDrop={(files) => {
+          if (files.length > 0) {
+            void uploadFile(files[0])
+          }
+        }}
+        onReject={(rejections) => {
+          const first = rejections[0]
+          if (first?.file) {
+            void uploadFile(first.file)
+          }
+        }}
+      >
+        <Center mih={220} style={{ pointerEvents: 'none' }}>
+          <Stack align="center" gap="xs">
+            <Dropzone.Accept>
+              <ThemeIcon variant="light" size={48} radius="md">
+                <Upload size={24} strokeWidth={1.75} />
+              </ThemeIcon>
+            </Dropzone.Accept>
+            <Dropzone.Reject>
+              <ThemeIcon variant="light" color="red" size={48} radius="md">
+                <X size={24} strokeWidth={1.75} />
+              </ThemeIcon>
+            </Dropzone.Reject>
+            <Dropzone.Idle>
+              <ThemeIcon variant="light" size={48} radius="md">
+                <FileSpreadsheet size={24} strokeWidth={1.75} />
+              </ThemeIcon>
+            </Dropzone.Idle>
+            <Text fz="md" fw={600}>
+              释放以替换当前工作簿
+            </Text>
+            <Text fz="xs" c="dimmed">
+              支持 .xlsx、.xls，最大 {MAX_EXCEL_SIZE_LABEL}
+            </Text>
+          </Stack>
+        </Center>
+      </Dropzone.FullScreen>
+    </>
   )
 }
 

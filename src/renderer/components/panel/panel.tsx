@@ -1,25 +1,22 @@
-import type { CSSProperties, ReactNode } from 'react'
-import { Box, Flex, Heading, Text } from '@radix-ui/themes'
-import { cn } from '@/lib/utils'
+import type { ComponentPropsWithRef, ReactNode } from 'react'
+import { Box, Group, Paper, Stack, Text, ThemeIcon, Title } from '@mantine/core'
+import type { BoxProps, PaperProps } from '@mantine/core'
 
-import './panel.css'
+export type PanelProps = PaperProps &
+  Omit<ComponentPropsWithRef<'div'>, keyof PaperProps>
 
-interface PanelProps {
-  children: ReactNode
-  className?: string
-  style?: CSSProperties
-  /** 需要表格或列表自己贴边时去掉内边距 */
-  flush?: boolean
-}
-
-export const Panel = ({ children, className, style, flush }: PanelProps) => (
-  <Box
-    className={cn('panel', className)}
-    style={style}
-    data-flush={flush || undefined}
-  >
+/**
+ * 面板外壳（基于 Mantine Paper withBorder，透传 ref 与样式属性）。
+ */
+export const Panel = ({
+  children,
+  withBorder = true,
+  radius = 'md',
+  ...props
+}: PanelProps) => (
+  <Paper withBorder={withBorder} radius={radius} {...props}>
     {children}
-  </Box>
+  </Paper>
 )
 
 interface PanelHeaderProps {
@@ -27,6 +24,7 @@ interface PanelHeaderProps {
   description?: ReactNode
   icon?: ReactNode
   actions?: ReactNode
+  pb?: BoxProps['pb']
 }
 
 export const PanelHeader = ({
@@ -34,40 +32,47 @@ export const PanelHeader = ({
   description,
   icon,
   actions,
+  pb,
 }: PanelHeaderProps) => (
-  <Flex className="panel-header">
-    <Box className="panel-header-main">
-      <Flex className="panel-title-row" align="center" gap="2">
+  <Group
+    align="flex-start"
+    justify="space-between"
+    gap="md"
+    pt="md"
+    px="md"
+    pb={pb}
+  >
+    <Stack gap={2} miw={0}>
+      <Group gap="xs" wrap="nowrap">
         {icon ? (
-          <Flex className="panel-icon" align="center" justify="center">
+          <ThemeIcon variant="light" size="sm" radius="sm">
             {icon}
-          </Flex>
+          </ThemeIcon>
         ) : null}
-        <Heading as="h2" className="panel-title">
+        <Title order={4} fw={600}>
           {title}
-        </Heading>
-      </Flex>
+        </Title>
+      </Group>
       {description ? (
-        <Text as="p" size="1" color="gray" className="panel-description">
+        <Text fz="xs" c="dimmed">
           {description}
         </Text>
       ) : null}
-    </Box>
+    </Stack>
     {actions ? (
-      <Flex className="panel-actions" align="center" gap="1">
+      <Group gap="xs" style={{ flexShrink: 0 }}>
         {actions}
-      </Flex>
+      </Group>
     ) : null}
-  </Flex>
+  </Group>
 )
 
-interface PanelBodyProps {
+export type PanelBodyProps = BoxProps & {
   children: ReactNode
-  className?: string
 }
 
-export const PanelBody = ({ children, className }: PanelBodyProps) => (
-  <Box className={cn('panel-body', className)}>{children}</Box>
+export const PanelBody = ({ children, p = 'md', ...props }: PanelBodyProps) => (
+  <Box p={p} {...props}>
+    {children}
+  </Box>
 )
-
-export default Panel
