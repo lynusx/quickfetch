@@ -1,6 +1,5 @@
 import { app } from 'electron'
-import { readdir } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 
 import type {
   AoiMachine,
@@ -39,12 +38,11 @@ import {
   SCAN_CATEGORY_LABEL,
 } from '../../../shared/scanCategories'
 import { ENTRY_DESCRIPTORS } from '../discovery/categories'
+import { discoverMachines } from '../discovery/el'
 import { machineKey, splitMachine } from '../discovery/shortcuts'
 import type { Discovery } from '../discovery/shortcuts'
 import { logger } from '../log'
-import { describeAccessError } from '../scanner/diagnosis'
 import { probeLxtShare, probePlShare } from '../scanner/resolver'
-import { toFsPath } from '../../utils/pathx'
 import { envOverriddenKeys } from './load'
 import { createSettingsStore } from './store'
 import type { SettingsChangeListener, SettingsStore } from './store'
@@ -305,43 +303,7 @@ export const normalizePl = (raw: unknown): PlSettings =>
 export const normalizeAoi = (raw: unknown): AoiSettings =>
   normalizeShortcutCategory(raw, (): null => null)
 
-export const discoverMachines = async (
-  rootPath: string,
-): Promise<MachineInfo[]> => {
-  const dirName = basename(rootPath)
-
-  if (dirName !== 'DC') {
-    throw new Error(
-      `所选目录不是 DC 根目录（当前为「${dirName}」），请选择名为 DC 的目录`,
-    )
-  }
-
-  let entries
-  try {
-    entries = await readdir(toFsPath(rootPath), { withFileTypes: true })
-  } catch (error) {
-    throw new Error(
-      describeAccessError(error, rootPath, {
-        permissionSuffix: '共享目录访问权限',
-      }),
-    )
-  }
-
-  const machines: MachineInfo[] = []
-
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
-
-    const plant = elPlantOf(entry.name)
-    if (!plant) continue
-
-    machines.push({ name: entry.name, plant })
-  }
-
-  machines.sort((a, b) => compareMachine(a.name, b.name))
-
-  return machines
-}
+export { discoverMachines }
 
 export const isAppSettings = (value: unknown): value is AppSettings =>
   typeof value === 'object' &&
@@ -474,59 +436,17 @@ export const createCategoryEntryActions = (
     let removed = 0
     let relocated = 0
 
+    const shortcutNormalizers = {
+      lxt: normalizeLxt,
+      pl: normalizePl,
+      aoi: normalizeAoi,
+    } as const
+
     const settings = await targetStore.update((current) => {
       const updatedAt = new Date().toISOString()
-
-      if (category === 'lxt') {
-        const merged = ENTRY_DESCRIPTORS.lxt.merge(
-          current.categories.lxt.machines,
-          discovery.machines,
-        )
-        added = merged.added
-        removed = merged.removed
-        relocated = merged.relocated
-
-        return {
-          ...current,
-          categories: {
-            ...current.categories,
-            lxt: normalizeLxt({
-              ...current.categories.lxt,
-              entryRoot: trimmed,
-              machines: merged.machines,
-              skipped: discovery.skipped,
-              updatedAt,
-            }),
-          },
-        }
-      }
-
-      if (category === 'pl') {
-        const merged = ENTRY_DESCRIPTORS.pl.merge(
-          current.categories.pl.machines,
-          discovery.machines,
-        )
-        added = merged.added
-        removed = merged.removed
-        relocated = merged.relocated
-
-        return {
-          ...current,
-          categories: {
-            ...current.categories,
-            pl: normalizePl({
-              ...current.categories.pl,
-              entryRoot: trimmed,
-              machines: merged.machines,
-              skipped: discovery.skipped,
-              updatedAt,
-            }),
-          },
-        }
-      }
-
-      const merged = ENTRY_DESCRIPTORS.aoi.merge(
-        current.categories.aoi.machines,
+      const target = current.categories[category]
+      const merged = ENTRY_DESCRIPTORS[category].merge(
+        target.machines as never,
         discovery.machines,
       )
       added = merged.added
@@ -537,14 +457,14 @@ export const createCategoryEntryActions = (
         ...current,
         categories: {
           ...current.categories,
-          aoi: normalizeAoi({
-            ...current.categories.aoi,
+          [category]: shortcutNormalizers[category]({
+            ...target,
             entryRoot: trimmed,
             machines: merged.machines,
             skipped: discovery.skipped,
             updatedAt,
           }),
-        },
+        } as AppSettings['categories'],
       }
     })
 

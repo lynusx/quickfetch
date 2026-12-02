@@ -1,4 +1,4 @@
-import { BrowserWindow, app, dialog } from 'electron'
+import { app, dialog } from 'electron'
 import { basename } from 'node:path'
 
 import type {
@@ -6,8 +6,6 @@ import type {
   DirectoryInfo,
   ScanCategory,
 } from '../../shared/ipc'
-import { THEME_APPEARANCES } from '../../shared/ipc'
-import { applyThemeAppearance } from '../services/appearance'
 import {
   readSettings,
   refreshEntryMachines,
@@ -18,11 +16,7 @@ import {
   setupEntryRoot,
 } from '../services/settings'
 import { handle } from './handle'
-
-export const getParentWindow = (
-  sender: Electron.WebContents,
-): BrowserWindow | undefined =>
-  BrowserWindow.fromWebContents(sender) ?? undefined
+import { getParentWindow } from './window'
 
 export const registerSettingsIpc = (): void => {
   handle('getVersion', () => app.getVersion())
@@ -65,12 +59,11 @@ export const registerSettingsIpc = (): void => {
     refreshEntryMachines(category),
   )
 
-  handle('savePreferences', (_event, patch: Partial<AppPreferences>) => {
-    if (patch.appearance && THEME_APPEARANCES.includes(patch.appearance)) {
-      applyThemeAppearance(patch.appearance)
-    }
-    return savePreferences(patch)
-  })
+  // 外观变更统一由 main/index.ts 的 onSettingsChange 在写盘成功后应用，
+  // 避免这里写盘前抢先改系统主题导致失败时状态不一致
+  handle('savePreferences', (_event, patch: Partial<AppPreferences>) =>
+    savePreferences(patch),
+  )
 
   handle(
     'setTypeCatalog',

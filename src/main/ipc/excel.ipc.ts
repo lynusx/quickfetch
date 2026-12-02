@@ -1,8 +1,8 @@
 import { dialog } from 'electron'
 
 import { writeFileAtomic } from '../utils/atomicWrite'
-import { getParentWindow } from './settings.ipc'
 import { handle } from './handle'
+import { getParentWindow } from './window'
 
 export const registerExcelIpc = (): void => {
   handle(
