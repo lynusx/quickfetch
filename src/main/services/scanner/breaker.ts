@@ -29,11 +29,18 @@ const NETWORK_FAILURE_MIN = 8
  * 只有 network 不可达才计数，未认证/无权限/无共享不算。
  */
 const BATCH_UNREACHABLE_MIN = 3
+/** 用户确认部分离线并手动继续后，按倍增退避上限放宽连续不可达门槛，避免反复打断 */
+const BATCH_UNREACHABLE_MAX = 12
 
 export interface BreakerStats {
   batchReachable: number
   batchFailed: number
   unreachableMachineStreak: number
+}
+
+export interface BreakerResetOptions {
+  /** 是否是在断网自动暂停后由用户手动继续；true 时倍增连续不可达阈值 */
+  afterNetworkPause?: boolean
 }
 
 export interface Breaker {
@@ -45,8 +52,8 @@ export interface Breaker {
   beginBatch(): void
   /** 一批结束，累计连续不可达台数，达到阈值就暂停 */
   endBatch(): void
-  /** 用户点「继续」：清空全部样本与累计 */
-  reset(): void
+  /** 用户点「继续」：清空全部样本与累计；断网暂停后手动继续时放宽阈值 */
+  reset(options?: BreakerResetOptions): void
   stats(): BreakerStats
 }
 
@@ -74,6 +81,7 @@ export const createBreaker = ({
   let batchReachable = 0
   let batchFailed = 0
   let streak = 0
+  let streakThreshold = BATCH_UNREACHABLE_MIN
 
   const resetBatch = (): void => {
     batchReachable = 0
@@ -125,21 +133,24 @@ export const createBreaker = ({
 
       resetBatch()
 
-      if (streak >= BATCH_UNREACHABLE_MIN && isRunning()) {
+      if (streak >= streakThreshold && isRunning()) {
         logger.warn('scan', 'scan.network.streak', {
           taskId,
           unreachableMachines: streak,
-          threshold: BATCH_UNREACHABLE_MIN,
+          threshold: streakThreshold,
         })
 
         onPause()
       }
     },
 
-    reset() {
+    reset(options) {
       window.length = 0
       resetBatch()
       streak = 0
+      streakThreshold = options?.afterNetworkPause
+        ? Math.min(streakThreshold * 2, BATCH_UNREACHABLE_MAX)
+        : BATCH_UNREACHABLE_MIN
     },
 
     stats: () => ({

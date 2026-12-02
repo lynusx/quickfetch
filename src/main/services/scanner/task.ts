@@ -347,11 +347,13 @@ export class ScanTaskRunner {
   }
 
   resume(): ScanTask {
+    const afterNetworkPause = this.lifecycle.pauseReason === 'network'
+
     if (!this.lifecycle.resume()) return this.snapshot()
 
-    // 清空样本窗口：用户点「继续」就是在说「网络已经好了」，
-    // 带着旧样本继续统计，接回网络后的头几次读取仍然会被算成失败
-    this.breaker.reset()
+    // 清空样本窗口：用户点「继续」就是在说「网络已经好了 / 接受部分离线」，
+    // 断网暂停后手动继续时倍增连续不可达门槛，避免半数机台离线时反复打断。
+    this.breaker.reset({ afterNetworkPause })
 
     const progress = this.ledger.snapshot(Date.now(), this.lifecycle.startedAt)
 
