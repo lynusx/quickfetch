@@ -1,7 +1,7 @@
 import type { ScannedImage } from '../../../shared/ipc'
 import type { FileStatMeta } from '../scanner/fsx'
 import { statFileSafe } from '../scanner/fsx'
-import { createLimiter } from '../scanner/limiter'
+import { createLimiter } from '../../utils/limiter'
 
 /**
  * 待复制图片的统一体积解析器。
