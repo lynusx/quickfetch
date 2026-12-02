@@ -8,7 +8,8 @@ import type {
 } from '../../../shared/ipc'
 import { DEFAULT_AOI_IMAGE_KIND, elPlantOf } from '../../../shared/ipc'
 import { normalizeScanCategory } from '../../../shared/scanCategories'
-import { ENTRY, loadFrom, rememberCategoryShare } from '../settings'
+import { ENTRY, loadFrom, rememberCategoryShares } from '../settings'
+import type { SharePatch } from '../settings'
 import {
   createAoiResolver,
   createElResolver,
@@ -88,6 +89,7 @@ const prepareEntryCategory = (
   active: ActiveEntryMachine[],
   buildResolver: (hosts: Map<string, string>) => MachineResolver,
   slots = params.slots,
+  onAfterScan?: () => Promise<void>,
 ): PreparedScanTask => {
   const known = new Set(active.map((item) => item.key))
   const machines = params.machines.filter((key) => known.has(key))
@@ -106,6 +108,7 @@ const prepareEntryCategory = (
       category,
       resolver: buildResolver(hosts),
       load: loadFrom(settings.preferences),
+      onAfterScan,
     },
   }
 }
@@ -118,11 +121,23 @@ export const prepareScanTask = (
   validateScanTaskParams(rawParams)
 
   const category: ScanCategory = normalizeScanCategory(rawParams.category)
+  // 生产路径：把单次扫描期间探测到的共享名聚合成批，扫描结束时统一落盘 1 次，
+  // 避免 20~40 台机台逐台触发全量 settings.json 原子写。
+  const pendingShares = new Map<string, SharePatch>()
   const onRememberShare =
     options.onRememberShare ??
-    ((cat, machine, share, host) => {
-      void rememberCategoryShare(cat, machine, share, host)
+    ((_cat, machine, share, host) => {
+      pendingShares.set(machine, { key: machine, share, host })
     })
+  const flushShares = (targetCategory: 'lxt' | 'pl') =>
+    options.onRememberShare
+      ? undefined
+      : async () => {
+          if (!pendingShares.size) return
+          const patches = [...pendingShares.values()]
+          pendingShares.clear()
+          await rememberCategoryShares(targetCategory, patches)
+        }
 
   if (category === 'el') {
     const el = settings.categories.el
@@ -162,14 +177,21 @@ export const prepareScanTask = (
       active.map((item) => [item.key, item.share]),
     )
 
-    return prepareEntryCategory('lxt', settings, rawParams, active, (hosts) =>
-      createLxtResolver({
-        hosts,
-        shares,
-        date: rawParams.date,
-        onShare: (machine, share, host) =>
-          onRememberShare('lxt', machine, share, host),
-      }),
+    return prepareEntryCategory(
+      'lxt',
+      settings,
+      rawParams,
+      active,
+      (hosts) =>
+        createLxtResolver({
+          hosts,
+          shares,
+          date: rawParams.date,
+          onShare: (machine, share, host) =>
+            onRememberShare('lxt', machine, share, host),
+        }),
+      rawParams.slots,
+      flushShares('lxt'),
     )
   }
 
@@ -179,14 +201,21 @@ export const prepareScanTask = (
       active.map((item) => [item.key, item.share]),
     )
 
-    return prepareEntryCategory('pl', settings, rawParams, active, (hosts) =>
-      createPlResolver({
-        hosts,
-        shares,
-        date: rawParams.date,
-        onShare: (machine, share, host) =>
-          onRememberShare('pl', machine, share, host),
-      }),
+    return prepareEntryCategory(
+      'pl',
+      settings,
+      rawParams,
+      active,
+      (hosts) =>
+        createPlResolver({
+          hosts,
+          shares,
+          date: rawParams.date,
+          onShare: (machine, share, host) =>
+            onRememberShare('pl', machine, share, host),
+        }),
+      rawParams.slots,
+      flushShares('pl'),
     )
   }
 

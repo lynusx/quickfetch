@@ -16,7 +16,11 @@ import {
 import { splitMachine } from '../discovery/shortcuts'
 import { readDirSafe } from './fsx'
 import { classifyFailureStatuses, describePrefixFailure } from './diagnosis'
-import { readShareCandidate } from './shareProbe'
+import {
+  parseCalendarDate,
+  probeShareCandidates,
+  readShareCandidate,
+} from './shareProbe'
 import type { DirectoryReader } from './shareProbe'
 import type { DirReadResult, ScanFs } from './fsx'
 import { logger } from '../log'
@@ -174,17 +178,11 @@ const LXT_DATE_DIR = /^\d{8}$/
 const parseLxtDate = (value: string): number | null => {
   if (!LXT_DATE_DIR.test(value)) return null
 
-  const year = Number(value.slice(0, 4))
-  const month = Number(value.slice(4, 6))
-  const day = Number(value.slice(6, 8))
-  const stamp = Date.UTC(year, month - 1, day)
-  const date = new Date(stamp)
-  const valid =
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-
-  return valid ? stamp : null
+  return parseCalendarDate(
+    Number(value.slice(0, 4)),
+    Number(value.slice(4, 6)),
+    Number(value.slice(6, 8)),
+  )
 }
 
 interface LxtCandidate {
@@ -260,8 +258,15 @@ export const probeLxtShare = async (
   date: string,
   read?: DirectoryReader,
 ): Promise<ShareState<LxtShare>> => {
-  const candidates = await Promise.all(
-    LXT_SHARES.map((share) => readLxtCandidate(host, share, date, read)),
+  const candidates = await probeShareCandidates(
+    LXT_SHARES.map((share) => ({
+      host,
+      share,
+      child: LXT_FIXED_DIR,
+      taskDate: date,
+      parseDate: parseLxtDate,
+      read,
+    })),
   )
 
   const picked = pickLxtShare(candidates)
@@ -303,8 +308,16 @@ export const probePlShare = async (
   read?: DirectoryReader,
 ): Promise<ShareState> => {
   const names = plShareCandidates(machineName, plant)
-  const probed = await Promise.all(
-    names.map((name, index) => readPlCandidate(host, name, date, index, read)),
+  const probed = await probeShareCandidates(
+    names.map((name, index) => ({
+      host,
+      share: name,
+      child: PL_FIXED.matting,
+      taskDate: date,
+      parseDate: parsePlDate,
+      order: index,
+      read,
+    })),
   )
 
   const picked = pickPlCandidate(probed)
@@ -419,10 +432,15 @@ export const createLxtResolver = (
       }
 
       if (!cached) {
-        const candidates = await Promise.all(
-          LXT_SHARES.map((share) =>
-            readLxtCandidate(host, share, options.date, options.read),
-          ),
+        const candidates = await probeShareCandidates(
+          LXT_SHARES.map((share) => ({
+            host,
+            share,
+            child: LXT_FIXED_DIR,
+            taskDate: options.date,
+            parseDate: parseLxtDate,
+            read: options.read,
+          })),
         )
         const picked = pickLxtShare(candidates)
         const failure = lxtFailure(host, candidates)
@@ -568,17 +586,7 @@ const parsePlDate = (value: string): number | null => {
   const match = PL_DATE_DIR.exec(value) ?? PL_COMPACT_DATE.exec(value)
   if (!match) return null
 
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const stamp = Date.UTC(year, month - 1, day)
-  const date = new Date(stamp)
-  const valid =
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-
-  return valid ? stamp : null
+  return parseCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))
 }
 
 interface PlCandidate {
@@ -667,10 +675,16 @@ const probePlCandidates = async (
   const names = plShareCandidates(machineName, plant).filter(
     (name) => name !== cached,
   )
-  const probed = await Promise.all(
-    names.map((name, index) =>
-      readPlCandidate(host, name, taskDate, index + 1, read),
-    ),
+  const probed = await probeShareCandidates(
+    names.map((name, index) => ({
+      host,
+      share: name,
+      child: PL_FIXED.matting,
+      taskDate,
+      parseDate: parsePlDate,
+      order: index + 1,
+      read,
+    })),
   )
   candidates.push(...probed)
   tried.push(...names)

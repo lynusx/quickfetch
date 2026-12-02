@@ -126,6 +126,8 @@ export interface TaskContext {
   load?: LoadOptions
   /** 内部文件系统 seam：缺省走真实 fsx，测试可注入确定性 stand-in */
   fs?: ScanFs
+  /** 扫描结束后的收尾钩子（如批量落盘本次探测到的共享名） */
+  onAfterScan?: () => Promise<void>
 }
 
 /** 现场机器资源有限，读写强度集中在这里调 */
@@ -533,6 +535,16 @@ export class ScanTaskRunner {
       // 进度事件可能被节流丢掉，界面停在 70% 而任务其实已经结束了 ——
       // 现场看到的「卡住，点继续立刻出结果」有一部分就是这么来的
       this.touch('', true)
+      if (this.context.onAfterScan) {
+        try {
+          await this.context.onAfterScan()
+        } catch (error) {
+          logger.error('scan', 'scan.after.failed', {
+            taskId: this.id,
+            error,
+          })
+        }
+      }
       // 通知等待方：快照已定稿，可以落盘了
       this.lifecycle.settle()
     }

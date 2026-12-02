@@ -614,16 +614,25 @@ export const createCategoryEntryActions = (
     share: ShareState,
     host: string,
   ): Promise<void> => {
+    await rememberSharesSafe(category, [{ key, share, host }])
+  }
+
+  /** 批量安全回写共享探测结果；失败只记日志，不中断扫描 */
+  const rememberSharesSafe = async (
+    category: 'lxt' | 'pl',
+    patches: readonly SharePatch[],
+  ): Promise<void> => {
+    if (!patches.length) return
+
     try {
-      await rememberShares(category, [{ key, share, host }])
+      await rememberShares(category, patches)
     } catch (error) {
       console.error(
         `保存${SCAN_CATEGORY_LABEL[category]}共享探测结果失败:`,
         error,
       )
       logger.error('settings', `${category}-share.persist.failed`, {
-        key,
-        host,
+        count: patches.length,
         error,
       })
     }
@@ -665,6 +674,7 @@ export const createCategoryEntryActions = (
     refreshEntry,
     rememberShares,
     rememberShareSafe,
+    rememberSharesSafe,
     reprobeShares,
   }
 }
@@ -728,6 +738,11 @@ export const rememberCategoryShare = (
   host: string,
 ): Promise<void> =>
   defaultEntryActions().rememberShareSafe(category, key, share, host)
+
+export const rememberCategoryShares = (
+  category: 'lxt' | 'pl',
+  patches: readonly SharePatch[],
+): Promise<void> => defaultEntryActions().rememberSharesSafe(category, patches)
 
 export const reprobeCategoryShares = (
   category: 'lxt' | 'pl',
