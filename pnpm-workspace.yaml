@@ -1,0 +1,6 @@
+allowBuilds:
+  electron: true
+  esbuild: true
+
+overrides:
+  electron-winstaller: '-'
