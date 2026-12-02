@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
-import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { readFile, rename } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
 
+import { cleanupTempFiles, writeFileAtomic } from '../../utils/atomicWrite'
 import { logger } from '../log'
 
 /**
@@ -121,11 +121,7 @@ export const createSettingsStore = <T>({
   /** 原子写：先写临时文件再 rename，避免断电留下半截 JSON */
   const write = async (value: T): Promise<void> => {
     const body = JSON.stringify(serialize ? serialize(value) : value, null, 2)
-    // 并发写时固定的 .tmp 会互相截断；唯一后缀保证每次写入各用各的临时文件
-    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
-
-    await writeFile(temp, body, 'utf-8')
-    await rename(temp, file)
+    await writeFileAtomic(file, body)
 
     logger.debug('settings', 'settings.write', {
       path: file,
@@ -189,17 +185,8 @@ export const createSettingsStore = <T>({
    * 只在启动时清一次，避免和正在进行的写入抢同一个临时文件。
    */
   const cleanupTemp = async (): Promise<void> => {
-    const dir = dirname(file)
-    const prefix = `${basename(file)}.`
-
     try {
-      const names = await readdir(dir)
-
-      await Promise.all(
-        names
-          .filter((name) => name.startsWith(prefix) && name.endsWith('.tmp'))
-          .map((name) => rm(join(dir, name), { force: true })),
-      )
+      await cleanupTempFiles(dirname(file), { prefix: `${basename(file)}.` })
     } catch (error) {
       // 清理失败不影响启动，下次启动再试
       logger.error('settings', 'cleanup-temp.failed', { error })

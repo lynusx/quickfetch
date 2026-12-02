@@ -1,6 +1,6 @@
 import { dialog } from 'electron'
-import { rename, rm, writeFile } from 'node:fs/promises'
 
+import { writeFileAtomic } from '../utils/atomicWrite'
 import { getParentWindow } from './settings.ipc'
 import { handle } from './handle'
 
@@ -25,15 +25,7 @@ export const registerExcelIpc = (): void => {
       if (result.canceled || !result.filePath) return null
 
       const target = result.filePath
-      const temp = `${target}.${process.pid}.tmp`
-
-      try {
-        await writeFile(temp, Buffer.from(params.data))
-        await rename(temp, target)
-      } catch (error) {
-        await rm(temp, { force: true }).catch(() => undefined)
-        throw error
-      }
+      await writeFileAtomic(target, Buffer.from(params.data))
 
       return target
     },

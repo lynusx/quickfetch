@@ -1,13 +1,4 @@
-import { existsSync } from 'node:fs'
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type {
@@ -22,6 +13,7 @@ import type {
 import { isSettledScanStatus } from '../../../shared/ipc'
 import { normalizeScanCategory } from '../../../shared/scanCategories'
 
+import { cleanupTempFiles, writeFileAtomic } from '../../utils/atomicWrite'
 import {
   normalizeHistoryLimit,
   PREVIEW_LIMIT,
@@ -172,33 +164,8 @@ export const createHistoryStore = (dir: string): HistoryStore => {
    * 清掉写完/清理后残留的 tmp。只删超过一小时的：列表可能在另一次
    * 写入进行中调用，不能把正在 rename 的临时文件抢走。
    */
-  const cleanupStaleTemps = async (): Promise<void> => {
-    let names: string[]
-
-    try {
-      names = await readdir(toFsPath(dir))
-    } catch {
-      return
-    }
-
-    const cutoff = Date.now() - 60 * 60 * 1000
-
-    await Promise.all(
-      names
-        .filter((name) => name.endsWith('.tmp'))
-        .map(async (name) => {
-          const full = join(dir, name)
-
-          try {
-            const info = await stat(toFsPath(full))
-
-            if (info.mtimeMs < cutoff) await rm(toFsPath(full), { force: true })
-          } catch {
-            // 已被别的进程/清理流程删掉
-          }
-        }),
-    )
-  }
+  const cleanupStaleTemps = (): Promise<void> =>
+    cleanupTempFiles(dir, { minAgeMs: 60 * 60 * 1000 })
 
   const saveRecord = async (
     task: ScanTask,
@@ -256,25 +223,16 @@ export const createHistoryStore = (dir: string): HistoryStore => {
 
     await ensureDir()
 
-    const target = recordPath(record.id)
-    const temp = `${target}.${process.pid}.${Date.now()}.tmp`
-
     // 原子写：扫描完成时系统可能正在休眠或断电，半截 JSON 会毁掉整条历史
-    await writeFile(toFsPath(temp), JSON.stringify(record), 'utf-8')
-    await rename(toFsPath(temp), toFsPath(target))
+    await writeFileAtomic(recordPath(record.id), JSON.stringify(record))
 
     // 摘要 sidecar 供历史列表使用，避免为了列表把全量图片路径读进内存。
     // 写失败不影响主记录：列表会回落到完整 JSON。
     try {
-      const summary = summaryPath(record.id)
-      const summaryTemp = `${summary}.${process.pid}.tmp`
-
-      await writeFile(
-        toFsPath(summaryTemp),
+      await writeFileAtomic(
+        summaryPath(record.id),
         JSON.stringify(toItem(record)),
-        'utf-8',
       )
-      await rename(toFsPath(summaryTemp), toFsPath(summary))
     } catch {
       // 列表回落到完整记录
     }
@@ -296,7 +254,7 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     const records: HistoryRecord[] = []
 
     for (const name of names) {
-      if (!name.endsWith('.json')) continue
+      if (!name.endsWith('.json') || name.endsWith('.summary.json')) continue
 
       try {
         const raw = await readFile(toFsPath(join(dir, name)), 'utf-8')
@@ -336,7 +294,8 @@ export const createHistoryStore = (dir: string): HistoryStore => {
       if (summary) {
         items.push({
           ...summary,
-          restorable: existsSync(toFsPath(recordPath(id))),
+          // name 刚由 readdir 返回，主记录文件确定存在，无需同步 existsSync
+          restorable: true,
         })
         continue
       }
@@ -366,8 +325,8 @@ export const createHistoryStore = (dir: string): HistoryStore => {
   const deleteRecord = async (id: string): Promise<void> => {
     await rm(toFsPath(recordPath(id)), { force: true })
     await rm(toFsPath(summaryPath(id)), { force: true })
-    // 同时清掉可能残留的临时文件
-    await rm(toFsPath(`${recordPath(id)}.tmp`), { force: true })
+    // 同时清掉该记录可能残留的临时文件（匹配 <id>.json.*.tmp 与 summary.*.tmp）
+    await cleanupTempFiles(dir, { prefix: `${id}.json.` })
   }
 
   const clearRecords = async (category?: ScanCategory): Promise<void> => {

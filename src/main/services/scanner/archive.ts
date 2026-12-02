@@ -60,6 +60,8 @@ export interface TaskArchive {
   ) => Promise<TaskImagePage>
   remove: (id: string) => Promise<void>
   clear: (category?: ScanCategory) => Promise<void>
+  /** 等待所有在途的归档落盘完成（超时后放行，避免阻塞退出/更新安装） */
+  flush: (timeoutMs?: number) => Promise<void>
 }
 
 /**
@@ -78,6 +80,16 @@ export const createTaskArchive = ({
   const store: HistoryStore = createHistoryStore(dir)
   const settled = new Set<string>()
   const writing = new Set<string>()
+  const inFlight = new Set<Promise<unknown>>()
+
+  const track = <T>(promise: Promise<T>): Promise<T> => {
+    inFlight.add(promise)
+    void promise.then(
+      () => inFlight.delete(promise),
+      () => inFlight.delete(promise),
+    )
+    return promise
+  }
 
   const remember = (taskId: string): void => {
     settled.add(taskId)
@@ -88,52 +100,70 @@ export const createTaskArchive = ({
     if (oldest) settled.delete(oldest)
   }
 
-  const settle = async (
+  const settle = (
     task: ScanTask,
     images: ScannedImage[],
     options?: { interrupted?: boolean },
   ): Promise<boolean> => {
-    if (settled.has(task.id) || writing.has(task.id)) return false
+    if (settled.has(task.id) || writing.has(task.id)) {
+      return Promise.resolve(false)
+    }
 
     writing.add(task.id)
     const startedAt = Date.now()
 
-    try {
-      logger.info('history', 'history.persist.start', {
-        taskId: task.id,
-        status: task.status,
-        images: images.length,
-      })
+    return track(
+      (async () => {
+        try {
+          logger.info('history', 'history.persist.start', {
+            taskId: task.id,
+            status: task.status,
+            images: images.length,
+          })
 
-      const wrote = await store.saveRecord(task, images, options)
+          const wrote = await store.saveRecord(task, images, options)
 
-      if (!wrote) return false
+          if (!wrote) return false
 
-      // 中断快照只是「关软件时抢救」，任务如果还来得及跑完，
-      // 正常终态要能覆盖同一条记录，所以只有终态才记入 settled
-      if (options?.interrupted !== true) remember(task.id)
+          // 中断快照只是「关软件时抢救」，任务如果还来得及跑完，
+          // 正常终态要能覆盖同一条记录，所以只有终态才记入 settled
+          if (options?.interrupted !== true) remember(task.id)
 
-      const keep = await limit().catch(() => null)
+          const keep = await limit().catch(() => null)
 
-      if (keep !== null) await store.trimRecords(keep).catch(() => undefined)
+          if (keep !== null) {
+            await store.trimRecords(keep).catch(() => undefined)
+          }
 
-      logger.info('history', 'history.persist.done', {
-        taskId: task.id,
-        elapsedMs: Date.now() - startedAt,
-        historyLimit: keep ?? -1,
-      })
+          logger.info('history', 'history.persist.done', {
+            taskId: task.id,
+            elapsedMs: Date.now() - startedAt,
+            historyLimit: keep ?? -1,
+          })
 
-      return true
-    } catch (error) {
-      console.error('保存扫描历史失败:', error)
-      logger.error('history', 'history.persist.failed', {
-        taskId: task.id,
-        error,
-      })
-      return false
-    } finally {
-      writing.delete(task.id)
-    }
+          return true
+        } catch (error) {
+          console.error('保存扫描历史失败:', error)
+          logger.error('history', 'history.persist.failed', {
+            taskId: task.id,
+            error,
+          })
+          return false
+        } finally {
+          writing.delete(task.id)
+        }
+      })(),
+    )
+  }
+
+  const flush = async (timeoutMs = 3000): Promise<void> => {
+    if (inFlight.size === 0) return
+
+    const timeout = new Promise<void>((resolve) => {
+      setTimeout(resolve, timeoutMs)
+    })
+
+    await Promise.race([Promise.allSettled([...inFlight]), timeout])
   }
 
   const imagesOf = async (taskId: string): Promise<ScannedImage[]> => {
@@ -166,5 +196,6 @@ export const createTaskArchive = ({
     },
     remove: (id) => store.deleteRecord(id),
     clear: (category) => store.clearRecords(category),
+    flush,
   }
 }

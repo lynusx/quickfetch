@@ -126,31 +126,15 @@ export const hasRunningScanTasks = (): boolean =>
     return status === 'running' || status === 'paused'
   })
 
-/** 已经启动、尚未写完历史的落盘任务；安装前要等它们收尾 */
-const persistenceTasks = new Set<Promise<void>>()
-
-const trackPersistence = (promise: Promise<void>): void => {
-  persistenceTasks.add(promise)
-  void promise.then(
-    () => persistenceTasks.delete(promise),
-    () => persistenceTasks.delete(promise),
-  )
-}
-
 /**
- * 等待所有正在收尾的历史写入。
+ * 等待所有正在收尾的历史写入（统一由 TaskArchive 追踪在途写入）。
  *
  * 任务刚跑完时 persistWhenSettled 可能还在写盘，安装会直接退出进程；
  * 不等待就会丢最后一条历史。超时后放行，不能为了写盘卡住安装。
  */
 export const flushScanPersistence = async (timeoutMs = 3000): Promise<void> => {
-  if (persistenceTasks.size === 0) return
-
-  const timeout = new Promise<void>((resolve) => {
-    setTimeout(resolve, timeoutMs)
-  })
-
-  await Promise.race([Promise.allSettled([...persistenceTasks]), timeout])
+  if (!archive) return
+  await archive.flush(timeoutMs)
 }
 
 export const startTask = (id: string): ScanTask | null => {
@@ -172,7 +156,7 @@ export const startTask = (id: string): ScanTask | null => {
   }
 
   const snapshot = runner.start()
-  trackPersistence(persistWhenSettled(runner))
+  void persistWhenSettled(runner)
 
   return snapshot
 }

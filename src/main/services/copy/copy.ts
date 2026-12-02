@@ -729,7 +729,7 @@ export class CopyTaskRunner {
     // 重试失败项时 plan 只剩失败子集，不能让它覆盖掉全量清单
     const images = this.taskImages()
 
-    const temp = `${target}.${process.pid}.tmp`
+    const temp = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`
 
     try {
       await this.fs.mkdir(this.targetDir)
