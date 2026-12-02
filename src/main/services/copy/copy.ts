@@ -817,14 +817,19 @@ export class CopyTaskRunner {
       if (item.renamed) this.renamed += 1
       this.gate.sample(false)
 
-      logger.debug('copy', 'copy.file.ok', () => ({
-        copyId: this.id,
-        from: item.from,
-        to: item.to,
-        bytes: item.size,
-        ms: Date.now() - startedAt,
-        renamed: item.renamed,
-      }))
+      const elapsedMs = Date.now() - startedAt
+      // 逐文件全量日志在真机单次会话可膨胀至数 MB（占整份日志 >50%）；
+      // 正常进度已由 copy.batch.end 汇总，这里只记录慢文件（>= 500ms）供排障
+      if (elapsedMs >= 500) {
+        logger.debug('copy', 'copy.file.slow', () => ({
+          copyId: this.id,
+          from: item.from,
+          to: item.to,
+          bytes: item.size,
+          ms: elapsedMs,
+          renamed: item.renamed,
+        }))
+      }
     } catch (error) {
       // 源文件被占用、权限不足、磁盘满等：记录后继续，不中断整批；
       // 但取消要立刻传播，不能被当成普通失败吞掉
