@@ -20,7 +20,7 @@ const ExcelParsePage = () => {
         </HelpTip>
       }
       actions={file ? <WorkbookHeaderBar /> : undefined}
-      fillViewport={Boolean(file)}
+      fillViewport
     >
       {file ? <ExcelViewer /> : <ExcelUploadZone />}
     </PageShell>

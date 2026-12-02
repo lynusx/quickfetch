@@ -121,7 +121,7 @@ export const createElResolver = (
   read: ScanFs['readDir'] = readDirSafe,
 ): MachineResolver => ({
   category: 'el',
-  validate: () => (rootPath ? null : '尚未配置 DC 根目录'),
+  validate: () => (rootPath ? null : '尚未配置 EL 入口目录'),
   resolve: async (machine) => {
     const base = join(rootPath, machine, entry)
     const result = await read(base)

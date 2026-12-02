@@ -3,7 +3,7 @@ import { ThemeIcon } from '@mantine/core'
 /**
  * 应用标识：QuickFetch 的 Q。
  *
- * 圆环 + 右下角的圆点尾巴，矢量内联，颜色自动跟随 Mantine 主题主色。
+ * 圆环 + 右下角的圆点尾巴，矢量内联，颜色自动跟随父级 currentColor。
  * 与 build/icon.ico、favicon.svg 是同一个符号，改动时三处一起改。
  */
 export const BrandMark = () => (

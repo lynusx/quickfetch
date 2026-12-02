@@ -391,9 +391,7 @@ export const createCategoryEntryActions = (
 
     if (!trimmed) {
       throw new Error(
-        category === 'el'
-          ? '根目录不能为空，请输入或选择 DC 目录'
-          : `入口目录不能为空，请选择${SCAN_CATEGORY_LABEL[category]}入口目录`,
+        `入口目录不能为空，请选择${SCAN_CATEGORY_LABEL[category]}入口目录`,
       )
     }
 
@@ -480,9 +478,7 @@ export const createCategoryEntryActions = (
 
     if (!entryRoot) {
       throw new Error(
-        category === 'el'
-          ? '尚未配置 DC 根目录，请先选择根目录'
-          : `尚未配置${SCAN_CATEGORY_LABEL[category]}入口目录，请先选择入口`,
+        `尚未配置${SCAN_CATEGORY_LABEL[category]}入口目录，请先选择入口目录`,
       )
     }
 

@@ -2,7 +2,7 @@ import type { MouseEvent, ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { CheckboxIndicator, Text, UnstyledButton } from '@mantine/core'
 
-import classes from '../scan.module.css'
+import classes from './tree-select.module.css'
 
 interface TreeGroupRowProps {
   label: ReactNode

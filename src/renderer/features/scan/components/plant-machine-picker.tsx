@@ -12,6 +12,11 @@ import {
 import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 
 import { Field } from '@/components/field'
+import {
+  TreeGroupRow,
+  getTreeSelectClassNames,
+  treeSelectClasses,
+} from '@/components/tree-select'
 import { useSettingsStore } from '@/features/settings'
 import { useToast } from '@/hooks/useToast'
 import type { Plant, ScanCategory } from '@shared/ipc'
@@ -19,7 +24,6 @@ import { plantLabel } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
 import { scanScopeOf } from '../scanScope'
-import classes from '../scan.module.css'
 import type { AoiSideGroup, PickableMachine } from './plant-machine-model'
 import {
   AOI_SIDE_GROUP_LABEL,
@@ -29,8 +33,6 @@ import {
   isLxMachine,
   machinePath,
 } from './plant-machine-model'
-import { TreeGroupRow } from './tree-select-shared'
-import { getTreeSelectClassNames } from './treeSelectClassNames'
 
 const PLANT_NODE_PREFIX = 'plant:'
 const SIDE_NODE_PREFIX = 'side:'
@@ -272,7 +274,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
     const isLx = machine ? isLxMachine(machine.name) : false
 
     const leafContent = (
-      <div className={classes.treeRow}>
+      <div className={treeSelectClasses.treeRow}>
         <CheckboxIndicator checked={checked} size="18px" />
         <Text span fz="xs" ff="monospace" truncate>
           {node.label}
@@ -351,7 +353,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
         maxDropdownHeight={320}
         classNames={treeClassNames}
         renderPill={({ node }) => (
-          <Pill className={classes.treePill}>{node.label}</Pill>
+          <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
         )}
         renderNode={renderNode}
         placeholder={!hasValue ? meta.searchPlaceholder : undefined}

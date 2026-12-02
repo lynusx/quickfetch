@@ -19,13 +19,13 @@ import {
 import { DatePickerInput } from '@mantine/dates'
 
 import { Field } from '@/components/field'
+import { treeSelectClasses } from '@/components/tree-select'
 import { useSettingsStore } from '@/features/settings'
 import type { AoiImageKind, ScanCategory } from '@shared/ipc'
 import { AOI_IMAGE_DIRS, PL_LEVELS } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
 import { scanScopeOf } from '../scanScope'
-import classes from '../scan.module.css'
 import PlantMachinePicker from './plant-machine-picker'
 import ShiftSlotPicker from './shift-slot-picker'
 import TypePicker from './type-picker'
@@ -101,12 +101,12 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
         </Alert>
       ) : null}
 
-      <Box className={classes.filterGrid} data-count={fieldCount}>
-        <Box className={classes.filterCell}>
+      <Box className={treeSelectClasses.filterGrid} data-count={fieldCount}>
+        <Box className={treeSelectClasses.filterCell}>
           <PlantMachinePicker category={category} />
         </Box>
 
-        <Box className={classes.filterCell}>
+        <Box className={treeSelectClasses.filterCell}>
           <Field label="日期" icon={<Calendar size={15} strokeWidth={1.75} />}>
             <DatePickerInput
               value={isoDate}
@@ -136,11 +136,11 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
         </Box>
 
         {meta.hasSlots ? (
-          <Box className={classes.filterCell}>
+          <Box className={treeSelectClasses.filterCell}>
             <ShiftSlotPicker category={category} />
           </Box>
         ) : (
-          <Box className={classes.filterCell}>
+          <Box className={treeSelectClasses.filterCell}>
             <Field label="班次" icon={<SunMoon size={15} strokeWidth={1.75} />}>
               <Select
                 value={shift}
@@ -159,7 +159,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
         )}
 
         {meta.requiresLevels ? (
-          <Box className={classes.filterCell}>
+          <Box className={treeSelectClasses.filterCell}>
             <Field
               label="等级"
               icon={<CircleCheck size={15} strokeWidth={1.75} />}
@@ -178,13 +178,13 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
                 classNames={{
                   pillsList:
                     levels.length > 0
-                      ? `${classes.treePillsList} ${classes.treePillsListFilled}`
-                      : classes.treePillsList,
+                      ? `${treeSelectClasses.treePillsList} ${treeSelectClasses.treePillsListFilled}`
+                      : treeSelectClasses.treePillsList,
                   inputField:
                     levels.length > 0
-                      ? `${classes.treeInputField} ${classes.treeInputFieldCompact}`
-                      : classes.treeInputField,
-                  pill: classes.treePill,
+                      ? `${treeSelectClasses.treeInputField} ${treeSelectClasses.treeInputFieldCompact}`
+                      : treeSelectClasses.treeInputField,
+                  pill: treeSelectClasses.treePill,
                 }}
                 aria-label="等级"
               />
@@ -193,7 +193,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
         ) : null}
 
         {meta.hasImageKind && hasPlants ? (
-          <Box className={classes.filterCell}>
+          <Box className={treeSelectClasses.filterCell}>
             <Field
               label="图片类型"
               icon={<ImageIcon size={15} strokeWidth={1.75} />}
@@ -214,7 +214,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
           </Box>
         ) : null}
 
-        <Box className={classes.filterCell}>
+        <Box className={treeSelectClasses.filterCell}>
           <TypePicker category={category} />
         </Box>
       </Box>

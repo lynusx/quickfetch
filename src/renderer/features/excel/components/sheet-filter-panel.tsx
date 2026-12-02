@@ -1,68 +1,168 @@
-import {
-  Ban,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Filter,
-  Layers,
-  Table2,
-} from 'lucide-react'
+import { useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
+import { ChevronDown, ChevronUp, Filter, Layers, Table2 } from 'lucide-react'
 import {
   Box,
   Button,
-  Checkbox,
+  CheckboxIndicator,
   Collapse,
-  Flex,
-  Group,
-  ScrollArea,
+  Pill,
   Select,
-  Stack,
   Text,
   Tooltip,
+  TreeSelect,
 } from '@mantine/core'
+import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 
 import { Field } from '@/components/field'
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
+import {
+  TreeGroupRow,
+  getTreeSelectClassNames,
+  treeSelectClasses,
+} from '@/components/tree-select'
 import { useExcelStore } from '../stores/excelStore'
 import { useSheetFilterStore } from '../stores/sheetFilterStore'
 
-const INLINE_SCROLL_THRESHOLD = 24
-
-interface InlineCheckboxListProps {
+interface FlatTreeSelectFieldProps {
+  label: string
+  icon: ReactNode
+  allNodeValue: string
+  allNodeLabel: string
   options: string[]
   value: string[]
   onChange: (next: string[]) => void
+  placeholder: string
+  nothingFoundMessage: string
+  ariaLabel: string
 }
 
-const InlineCheckboxList = ({
+/**
+ * 单根节点三态全选 TreeSelect（与扫描页 TreeSelect 视觉与交互完全对齐）。
+ */
+const FlatTreeSelectField = ({
+  label,
+  icon,
+  allNodeValue,
+  allNodeLabel,
   options,
   value,
   onChange,
-}: InlineCheckboxListProps) => {
-  const handleChange = (next: string[]) => {
+  placeholder,
+  nothingFoundMessage,
+  ariaLabel,
+}: FlatTreeSelectFieldProps) => {
+  const [expandedValues, setExpandedValues] = useState<string[]>([allNodeValue])
+  const [searchValue, setSearchValue] = useState('')
+
+  const selectedSet = useMemo(() => new Set(value), [value])
+
+  const treeData = useMemo<TreeNodeData[]>(() => {
+    if (options.length === 0) return []
+    return [
+      {
+        value: allNodeValue,
+        label: allNodeLabel,
+        children: options.map((item) => ({
+          value: item,
+          label: item,
+        })),
+      },
+    ]
+  }, [allNodeLabel, allNodeValue, options])
+
+  const handleDropdownOpen = () => {
+    setExpandedValues([allNodeValue])
+  }
+
+  const handleTreeChange = (next: string[]) => {
     const picked = new Set(next)
     onChange(options.filter((item) => picked.has(item)))
   }
 
-  const list = (
-    <Checkbox.Group value={value} onChange={handleChange}>
-      <Flex wrap="wrap" align="center" columnGap="md" rowGap="xs">
-        {options.map((item) => (
-          <Checkbox key={item} value={item} label={item} size="xs" />
-        ))}
-      </Flex>
-    </Checkbox.Group>
-  )
+  const toggleAll = () => {
+    const allSelected =
+      options.length > 0 && options.every((item) => selectedSet.has(item))
+    onChange(allSelected ? [] : options)
+  }
 
-  if (options.length > INLINE_SCROLL_THRESHOLD) {
+  const renderNode = ({
+    node,
+    expanded,
+    hasChildren,
+    checked,
+    expand,
+  }: TreeSelectRenderNodePayload) => {
+    if (node.value === allNodeValue) {
+      const selectedCount = options.filter((item) =>
+        selectedSet.has(item),
+      ).length
+      const allSelected = options.length > 0 && selectedCount === options.length
+      const isIndeterminate = selectedCount > 0 && !allSelected
+
+      return (
+        <TreeGroupRow
+          label={node.label}
+          expanded={expanded}
+          hasChildren={hasChildren}
+          checked={allSelected}
+          indeterminate={isIndeterminate}
+          selectedCount={selectedCount}
+          totalCount={options.length}
+          onExpand={expand}
+          onToggleGroup={toggleAll}
+        />
+      )
+    }
+
     return (
-      <ScrollArea.Autosize mah={222} type="auto" scrollbarSize={6}>
-        <Box p="xs">{list}</Box>
-      </ScrollArea.Autosize>
+      <div className={treeSelectClasses.treeRow}>
+        <CheckboxIndicator checked={checked} size="18px" />
+        <Text span fz="sm" truncate style={{ flex: 1, minWidth: 0 }}>
+          {node.label}
+        </Text>
+      </div>
     )
   }
 
-  return list
+  const hasValue = value.length > 0
+  const isSearching = searchValue.length > 0
+  const treeClassNames = getTreeSelectClassNames(hasValue, isSearching)
+
+  return (
+    <Field
+      label={label}
+      icon={icon}
+      count={`${value.length}/${options.length}`}
+    >
+      <TreeSelect
+        mode="checkbox"
+        checkedStrategy="child"
+        withLines={false}
+        data={treeData}
+        value={value}
+        onChange={handleTreeChange}
+        expandedValues={expandedValues}
+        onExpandedChange={setExpandedValues}
+        onDropdownOpen={handleDropdownOpen}
+        searchable
+        searchValue={searchValue}
+        onSearchChange={setSearchValue}
+        clearable
+        clearSearchOnChange={false}
+        maxDropdownHeight={320}
+        classNames={treeClassNames}
+        renderPill={({ node }) => (
+          <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
+        )}
+        renderNode={renderNode}
+        placeholder={!hasValue ? placeholder : undefined}
+        nothingFoundMessage={nothingFoundMessage}
+        chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
+        aria-label={ariaLabel}
+      />
+    </Field>
+  )
 }
 
 interface SheetFilterPanelProps {
@@ -71,7 +171,7 @@ interface SheetFilterPanelProps {
 }
 
 /**
- * 工作表筛选栏（单 Panel + 持久化头部 + 单 Collapse，收起后仍可直接切换工作表）。
+ * 工作表筛选栏（对齐扫描页「扫描范围」：单 Panel + 收起摘要头 + 自适应多列网格）。
  */
 const SheetFilterPanel = ({
   expanded,
@@ -106,7 +206,7 @@ const SheetFilterPanel = ({
   const lineList = Array.from(lines)
   const defectList = Array.from(defects)
 
-  const summarySegments: string[] = []
+  const summarySegments: string[] = [currentSheetName]
   const tooltipParts = [`工作表：${currentSheetName}`]
 
   if (lines.size > 0) {
@@ -136,150 +236,109 @@ const SheetFilterPanel = ({
   }
 
   const summaryTooltip = tooltipParts.join(' · ')
-
-  const headerTitle = hasMultiSheets ? (
-    <Group gap="xs" wrap="nowrap" miw={0}>
-      <Select
-        value={String(safeIndex)}
-        onChange={(value) => {
-          if (value !== null) selectSheet(Number(value))
-        }}
-        data={sheets.map((item, index) => ({
-          value: String(index),
-          label: item.name,
-        }))}
-        allowDeselect={false}
-        size="xs"
-        maw={260}
-        aria-label="选择要解析的工作表"
-      />
-      <Text fz="xs" c="dimmed" className="tabular" style={{ flexShrink: 0 }}>
-        {safeIndex + 1}/{sheets.length}
-      </Text>
-    </Group>
-  ) : (
-    currentSheetName
-  )
+  const fieldCount =
+    (hasMultiSheets ? 1 : 0) +
+    (lines.size > 0 ? 1 : 0) +
+    (defects.size > 0 ? 1 : 0)
 
   return (
     <Panel>
       <PanelHeader
-        icon={<Table2 size={14} strokeWidth={1.75} />}
-        title={headerTitle}
-        pb={!hasFilters || !expanded ? 'md' : undefined}
+        icon={<Filter size={14} strokeWidth={1.75} />}
+        title={
+          expanded ? (
+            '筛选条件'
+          ) : (
+            <Tooltip label={summaryTooltip || '当前筛选条件'}>
+              <Text fz="sm" fw={500} truncate className="tabular">
+                {summarySegments.join(' · ')}
+              </Text>
+            </Tooltip>
+          )
+        }
+        pb={!expanded ? 'md' : undefined}
         actions={
-          hasFilters ? (
-            <Group gap="sm" wrap="nowrap" miw={0}>
-              {!expanded && summarySegments.length > 0 ? (
-                <Tooltip label={summaryTooltip}>
-                  <Text
-                    fz="xs"
-                    c="dimmed"
-                    truncate
-                    maw={260}
-                    className="tabular"
-                  >
-                    {summarySegments.join(' · ')}
-                  </Text>
-                </Tooltip>
-              ) : null}
-              <Button
-                type="button"
-                variant="light"
-                color="gray"
-                size="xs"
-                rightSection={
-                  expanded ? (
-                    <ChevronUp size={14} strokeWidth={1.75} />
-                  ) : (
-                    <ChevronDown size={14} strokeWidth={1.75} />
-                  )
-                }
-                onClick={() => onExpandedChange(!expanded)}
-                style={{ flexShrink: 0 }}
-              >
-                {expanded ? '收起' : '展开筛选'}
-              </Button>
-            </Group>
-          ) : undefined
+          <Button
+            type="button"
+            variant="light"
+            color="gray"
+            size="xs"
+            rightSection={
+              expanded ? (
+                <ChevronUp size={14} strokeWidth={1.75} />
+              ) : (
+                <ChevronDown size={14} strokeWidth={1.75} />
+              )
+            }
+            onClick={() => onExpandedChange(!expanded)}
+          >
+            {expanded ? '收起' : '修改筛选'}
+          </Button>
         }
       />
 
-      {hasFilters ? (
-        <Collapse expanded={expanded}>
-          <PanelBody>
-            <Stack gap="md">
-              {lines.size > 0 ? (
+      <Collapse expanded={expanded}>
+        <PanelBody>
+          <Box className={treeSelectClasses.filterGrid} data-count={fieldCount}>
+            {hasMultiSheets ? (
+              <Box className={treeSelectClasses.filterCell}>
                 <Field
+                  label="工作表"
+                  icon={<Table2 size={15} strokeWidth={1.75} />}
+                  count={`${safeIndex + 1}/${sheets.length}`}
+                >
+                  <Select
+                    value={String(safeIndex)}
+                    onChange={(value) => {
+                      if (value !== null) selectSheet(Number(value))
+                    }}
+                    data={sheets.map((item, index) => ({
+                      value: String(index),
+                      label: item.name,
+                    }))}
+                    allowDeselect={false}
+                    aria-label="选择要解析的工作表"
+                  />
+                </Field>
+              </Box>
+            ) : null}
+
+            {lines.size > 0 ? (
+              <Box className={treeSelectClasses.filterCell}>
+                <FlatTreeSelectField
                   label="线别"
                   icon={<Filter size={15} strokeWidth={1.75} />}
-                  count={`${selectedLines.length}/${lines.size}`}
-                  actions={
-                    <Button
-                      type="button"
-                      variant="light"
-                      color="gray"
-                      size="xs"
-                      leftSection={
-                        allLinesSelected ? (
-                          <Ban size={14} strokeWidth={1.75} />
-                        ) : (
-                          <Check size={14} strokeWidth={1.75} />
-                        )
-                      }
-                      onClick={() =>
-                        setSelectedLines(allLinesSelected ? [] : lineList)
-                      }
-                    >
-                      {allLinesSelected ? '清空' : '全选'}
-                    </Button>
-                  }
-                >
-                  <InlineCheckboxList
-                    options={lineList}
-                    value={selectedLines}
-                    onChange={setSelectedLines}
-                  />
-                </Field>
-              ) : null}
+                  allNodeValue="__all_lines__"
+                  allNodeLabel="全部线别"
+                  options={lineList}
+                  value={selectedLines}
+                  onChange={setSelectedLines}
+                  placeholder="选择线别，支持搜索"
+                  nothingFoundMessage="没有匹配的线别"
+                  ariaLabel="选择线别"
+                />
+              </Box>
+            ) : null}
 
-              {defects.size > 0 ? (
-                <Field
+            {defects.size > 0 ? (
+              <Box className={treeSelectClasses.filterCell}>
+                <FlatTreeSelectField
                   label="不良项"
                   icon={<Layers size={15} strokeWidth={1.75} />}
-                  count={`${selectedDefects.length}/${defects.size}`}
-                  actions={
-                    <Button
-                      type="button"
-                      variant="light"
-                      color="gray"
-                      size="xs"
-                      leftSection={
-                        allDefectsSelected ? (
-                          <Ban size={14} strokeWidth={1.75} />
-                        ) : (
-                          <Check size={14} strokeWidth={1.75} />
-                        )
-                      }
-                      onClick={() =>
-                        setSelectedDefects(allDefectsSelected ? [] : defectList)
-                      }
-                    >
-                      {allDefectsSelected ? '清空' : '全选'}
-                    </Button>
-                  }
-                >
-                  <InlineCheckboxList
-                    options={defectList}
-                    value={selectedDefects}
-                    onChange={setSelectedDefects}
-                  />
-                </Field>
-              ) : null}
-            </Stack>
-          </PanelBody>
-        </Collapse>
-      ) : null}
+                  allNodeValue="__all_defects__"
+                  allNodeLabel="全部不良项"
+                  options={defectList}
+                  value={selectedDefects}
+                  onChange={setSelectedDefects}
+                  placeholder="选择不良项，支持搜索"
+                  nothingFoundMessage="没有匹配的不良项"
+                  ariaLabel="选择不良项"
+                />
+              </Box>
+            ) : null}
+          </Box>
+        </PanelBody>
+      </Collapse>
     </Panel>
   )
 }

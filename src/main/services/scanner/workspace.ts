@@ -142,7 +142,7 @@ export const prepareScanTask = (
   if (category === 'el') {
     const el = settings.categories.el
     if (!el.entryRoot) {
-      throw new Error('尚未配置 DC 根目录，请先填写或选择根目录路径')
+      throw new Error('尚未配置 EL 入口目录，请先填写或选择入口目录路径')
     }
 
     const known = new Set(el.machines.map((item) => item.name))

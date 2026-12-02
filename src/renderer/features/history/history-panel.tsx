@@ -1,4 +1,4 @@
-import { History, Info, Trash2, TriangleAlert } from 'lucide-react'
+import { History, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   ActionIcon,
@@ -6,13 +6,14 @@ import {
   Badge,
   Box,
   Button,
+  Center,
   Drawer,
+  EmptyState,
   Group,
   Loader,
   ScrollArea,
   Stack,
   Text,
-  ThemeIcon,
   Tooltip,
   UnstyledButton,
 } from '@mantine/core'
@@ -117,10 +118,8 @@ const HistoryPanel = ({
   )
 
   const [open, { open: openDrawer, close: closeDrawer }] = useDisclosure(false)
-  const [
-    confirmClear,
-    { open: openConfirmClear, close: closeConfirmClear },
-  ] = useDisclosure(false)
+  const [confirmClear, { open: openConfirmClear, close: closeConfirmClear }] =
+    useDisclosure(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const prevStatusRef = useRef<ScanTaskStatus | null>(activeStatus)
 
@@ -254,23 +253,15 @@ const HistoryPanel = ({
         ) : null}
 
         {!loading && visible.length === 0 ? (
-          <Stack align="center" justify="center" gap="xs" py="xl" px="md">
-            <ThemeIcon
-              variant="light"
-              color="gray"
-              size={40}
-              radius="md"
-              mb={4}
-            >
-              <Info size={18} strokeWidth={1.75} />
-            </ThemeIcon>
-            <Text fz="sm" fw={500} ta="center">
-              还没有历史记录
-            </Text>
-            <Text fz="xs" c="dimmed" ta="center" maw={380}>
-              完成一次扫描后，结果会自动出现在这里，退出前中断的任务也会被保存。
-            </Text>
-          </Stack>
+          <Center style={{ flex: 1, minHeight: 0 }} py="xl" px="md">
+            <EmptyState
+              size="sm"
+              withIndicatorBackground
+              icon={<History strokeWidth={1.5} />}
+              title="还没有历史记录"
+              description="完成一次扫描后，结果会自动出现在这里，退出前中断的任务也会被保存。"
+            />
+          </Center>
         ) : null}
 
         {!loading && visible.length > 0 ? (

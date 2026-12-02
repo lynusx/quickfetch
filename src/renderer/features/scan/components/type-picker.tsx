@@ -20,14 +20,17 @@ import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 
 import { Field } from '@/components/field'
+import {
+  TreeGroupRow,
+  getTreeSelectClassNames,
+  treeSelectClasses,
+} from '@/components/tree-select'
 import { useSettingsStore } from '@/features/settings'
 import type { ScanCategory } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
 import { scanScopeOf } from '../scanScope'
 import classes from '../scan.module.css'
-import { TreeGroupRow } from './tree-select-shared'
-import { getTreeSelectClassNames } from './treeSelectClassNames'
 
 const ALL_TYPES_NODE = 'group:all-types'
 const TYPE_GROUP_PREFIX = 'type-group:'
@@ -58,7 +61,8 @@ const TypePicker = ({ category }: TypePickerProps) => {
   const meta = SCAN_CATEGORY_META[category]
 
   const catalog = useSettingsStore(
-    (state) => state.settings?.categories[category].typeCatalog ?? EMPTY_CATALOG,
+    (state) =>
+      state.settings?.categories[category].typeCatalog ?? EMPTY_CATALOG,
   )
   const typeGroups = useSettingsStore(
     (state) =>
@@ -98,7 +102,8 @@ const TypePicker = ({ category }: TypePickerProps) => {
     const orderedGroups: TypeGroupBucket[] = []
     const standalone: string[] = []
     const topEntries: Array<
-      { kind: 'group'; bucket: TypeGroupBucket } | { kind: 'leaf'; type: string }
+      | { kind: 'group'; bucket: TypeGroupBucket }
+      | { kind: 'leaf'; type: string }
     > = []
 
     for (const type of catalog) {
@@ -278,7 +283,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
     }
 
     return (
-      <div className={classes.treeRow}>
+      <div className={treeSelectClasses.treeRow}>
         <CheckboxIndicator checked={checked} size="18px" />
         <Text span fz="sm" truncate style={{ flex: 1, minWidth: 0 }}>
           {node.label}
@@ -362,7 +367,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
           maxDropdownHeight={320}
           classNames={treeClassNames}
           renderPill={({ node }) => (
-            <Pill className={classes.treePill}>{node.label}</Pill>
+            <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
           )}
           renderNode={renderNode}
           placeholder={

@@ -71,8 +71,8 @@ export const SCAN_CATEGORY_META = {
     typeExample: 'NG_脏污_B',
     searchPlaceholder: '按机台名搜索，如 A03',
     refreshLabel: '重新识别机台',
-    emptyMachinesText: 'DC 根目录下没有可用机台，请点刷新重新识别',
-    unconfiguredText: '在顶部配置根目录后，这里会出现厂区与机台列表',
+    emptyMachinesText: '入口目录下没有可用机台，请点刷新重新识别',
+    unconfiguredText: '在顶部配置入口目录后，这里会出现厂区与机台列表',
   },
   lxt: {
     label: '力禧特EL',

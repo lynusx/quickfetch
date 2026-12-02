@@ -1,5 +1,5 @@
-import { readdir } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { readdir, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import type { MachineInfo } from '../../../shared/ipc'
 import { elPlantOf } from '../../../shared/ipc'
@@ -7,26 +7,48 @@ import { toFsPath } from '../../utils/pathx'
 import { describeAccessError } from '../scanner/diagnosis'
 
 /**
- * EL 机台发现：读取 DC 根目录下的子目录，按机台名首字母推导东西厂区并自然排序。
+ * EL 机台发现：读取入口目录下的子目录，校验至少存在一个 `<机台>/EL` 结构后，
+ * 按机台名首字母推导东西厂区并自然排序。
  *
  * 与 `shortcuts.ts` / `categories.ts` 一起收进 `discovery/`，
  * 让四类机台的发现逻辑落在同一个目录，不再拆散在 `settings.ts` 中。
  */
 
+const EL_ENTRY_DIR = 'EL'
+const PROBE_BATCH_SIZE = 8
+
 const compareMachine = (a: string, b: string): number =>
   a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' })
+
+const isElMachineDir = async (
+  rootPath: string,
+  machineName: string,
+): Promise<boolean> => {
+  try {
+    const info = await stat(toFsPath(join(rootPath, machineName, EL_ENTRY_DIR)))
+    return info.isDirectory()
+  } catch {
+    return false
+  }
+}
+
+const hasAnyElSubdir = async (
+  rootPath: string,
+  machines: readonly MachineInfo[],
+): Promise<boolean> => {
+  for (let i = 0; i < machines.length; i += PROBE_BATCH_SIZE) {
+    const batch = machines.slice(i, i + PROBE_BATCH_SIZE)
+    const results = await Promise.all(
+      batch.map((machine) => isElMachineDir(rootPath, machine.name)),
+    )
+    if (results.some(Boolean)) return true
+  }
+  return false
+}
 
 export const discoverMachines = async (
   rootPath: string,
 ): Promise<MachineInfo[]> => {
-  const dirName = basename(rootPath)
-
-  if (dirName !== 'DC') {
-    throw new Error(
-      `所选目录不是 DC 根目录（当前为「${dirName}」），请选择名为 DC 的目录`,
-    )
-  }
-
   let entries
   try {
     entries = await readdir(toFsPath(rootPath), { withFileTypes: true })
@@ -50,6 +72,12 @@ export const discoverMachines = async (
   }
 
   machines.sort((a, b) => compareMachine(a.name, b.name))
+
+  if (machines.length === 0 || !(await hasAnyElSubdir(rootPath, machines))) {
+    throw new Error(
+      `「${rootPath}」下未找到符合「<机台>/EL」结构的目录，请确认选的是 EL 入口目录`,
+    )
+  }
 
   return machines
 }

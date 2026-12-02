@@ -215,14 +215,18 @@ export const createRendererSettingsStore = (
         }
 
         const matchesPending = (target: AppSettings): boolean =>
-          sameStringArray(target.categories[category].typeCatalog, next.types) &&
+          sameStringArray(
+            target.categories[category].typeCatalog,
+            next.types,
+          ) &&
           sameStringRecord(target.categories[category].typeGroups, next.groups)
 
         await runOptimistic({
           errorLabel: '保存类型清单失败',
           applyOptimistic: (base) =>
             withTypeCatalog(base, category, next.types, next.groups),
-          request: () => api().setTypeCatalog(category, next.types, next.groups),
+          request: () =>
+            api().setTypeCatalog(category, next.types, next.groups),
           commitSaved: (latest, saved) =>
             matchesPending(latest)
               ? withTypeCatalog(
@@ -288,7 +292,7 @@ export const createRendererSettingsStore = (
           set({ saving: true, error: null })
           const label =
             category === 'el'
-              ? '保存根目录失败'
+              ? '保存入口目录失败'
               : `识别${SCAN_CATEGORY_LABEL[category]}入口失败`
 
           try {

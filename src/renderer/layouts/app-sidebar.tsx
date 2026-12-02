@@ -1,19 +1,18 @@
-import { Fragment } from 'react'
+import { useMemo, useState } from 'react'
 import { NavLink as RouterNavLink, useLocation } from 'react-router'
 import {
   Camera,
   Copy,
   Crosshair,
-  PanelLeftClose,
-  PanelLeftOpen,
   Search,
   Settings,
   Table2,
+  type LucideIcon,
 } from 'lucide-react'
 import {
-  ActionIcon,
   AppShell,
   Divider,
+  FloatingIndicator,
   Group,
   Indicator,
   NavLink,
@@ -21,8 +20,9 @@ import {
   Stack,
   Text,
   Tooltip,
+  Transition,
+  UnstyledButton,
 } from '@mantine/core'
-import { useOs } from '@mantine/hooks'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 
 import { BrandMark } from '@/components/brand-mark/brand-mark'
@@ -30,7 +30,27 @@ import { UpdateBadge, useHasAvailableUpdate } from '@/features/update'
 import { ROUTES } from '@/routes/paths'
 import classes from './app-sidebar.module.css'
 
-const NAV_GROUPS = [
+const LABEL_TRANSITION_DURATION = 150
+const INDICATOR_TRANSITION_DURATION = 180
+
+const TOGGLE_SHORTCUT_LABEL =
+  typeof navigator !== 'undefined' && /mac/i.test(navigator.userAgent)
+    ? '⌘B'
+    : 'Ctrl+B'
+
+interface NavItemConfig {
+  label: string
+  to: string
+  icon: LucideIcon
+}
+
+interface NavGroupConfig {
+  id: string
+  label: string
+  items: NavItemConfig[]
+}
+
+const NAV_GROUPS: NavGroupConfig[] = [
   {
     id: 'find',
     label: '找图',
@@ -70,117 +90,231 @@ const NAV_GROUPS = [
   },
 ]
 
-interface AppSidebarProps {
-  collapsed: boolean
-  onToggle: () => void
+const mainNavLinkClassNames = {
+  root: `${classes.navLink} ${classes.mainNavLink}`,
+  section: classes.navSection,
+  body: classes.navBody,
 }
 
-export const AppSidebar = ({ collapsed, onToggle }: AppSidebarProps) => {
+const footerNavLinkClassNames = {
+  root: classes.navLink,
+  section: classes.navSection,
+  body: classes.navBody,
+}
+
+interface NavGroupSectionProps {
+  group: NavGroupConfig
+  showCollapsedDivider: boolean
+  collapsed: boolean
+  pathname: string
+}
+
+const NavGroupSection = ({
+  group,
+  showCollapsedDivider,
+  collapsed,
+  pathname,
+}: NavGroupSectionProps) => {
+  const [groupListRef, setGroupListRef] = useState<HTMLDivElement | null>(null)
+  const [itemControls, setItemControls] = useState<
+    Record<string, HTMLDivElement | null>
+  >({})
+
+  const itemRefCallbacks = useMemo(
+    () =>
+      Object.fromEntries(
+        group.items.map((item) => [
+          item.to,
+          (node: HTMLDivElement | null) => {
+            setItemControls((prev) =>
+              prev[item.to] === node ? prev : { ...prev, [item.to]: node },
+            )
+          },
+        ]),
+      ),
+    [group.items],
+  )
+
+  const activeItemPath =
+    group.items.find((item) => item.to === pathname)?.to ?? null
+  const isActiveInGroup = activeItemPath !== null
+
+  const [navState, setNavState] = useState<{
+    lastPath: string
+    wasActive: boolean
+    shouldSlide: boolean
+  }>(() => ({
+    lastPath: activeItemPath ?? group.items[0].to,
+    wasActive: isActiveInGroup,
+    shouldSlide: false,
+  }))
+
+  if (
+    isActiveInGroup !== navState.wasActive ||
+    (activeItemPath !== null && activeItemPath !== navState.lastPath)
+  ) {
+    setNavState({
+      lastPath: activeItemPath ?? navState.lastPath,
+      wasActive: isActiveInGroup,
+      shouldSlide: navState.wasActive && isActiveInGroup,
+    })
+  }
+
+  const indicatorTarget =
+    (activeItemPath ? itemControls[activeItemPath] : null) ??
+    itemControls[navState.lastPath] ??
+    null
+
+  return (
+    <Stack ref={setGroupListRef} gap={4} className={classes.navGroup}>
+      <FloatingIndicator
+        target={indicatorTarget}
+        parent={groupListRef}
+        className={classes.navIndicator}
+        transitionDuration={
+          navState.shouldSlide ? INDICATOR_TRANSITION_DURATION : 0
+        }
+        mod={{ visible: isActiveInGroup }}
+      />
+      <div className={classes.groupHeader}>
+        <Transition
+          mounted={!collapsed}
+          transition="fade"
+          duration={LABEL_TRANSITION_DURATION}
+          timingFunction="ease"
+        >
+          {(styles) => (
+            <Text
+              fz="xs"
+              fw={500}
+              c="dimmed"
+              truncate
+              className={classes.groupLabel}
+              style={styles}
+            >
+              {group.label}
+            </Text>
+          )}
+        </Transition>
+
+        {showCollapsedDivider ? (
+          <Transition
+            mounted={collapsed}
+            transition="fade"
+            duration={LABEL_TRANSITION_DURATION}
+            timingFunction="ease"
+          >
+            {(styles) => (
+              <Divider className={classes.groupDivider} style={styles} />
+            )}
+          </Transition>
+        ) : null}
+      </div>
+
+      {group.items.map((item) => {
+        const isActive = item.to === pathname
+        const Icon = item.icon
+
+        return (
+          <div key={item.to} ref={itemRefCallbacks[item.to]}>
+            <Tooltip label={item.label} position="right" disabled={!collapsed}>
+              <NavLink
+                component={RouterNavLink}
+                to={item.to}
+                active={isActive}
+                label={
+                  <Transition
+                    mounted={!collapsed}
+                    transition="fade"
+                    duration={LABEL_TRANSITION_DURATION}
+                    timingFunction="ease"
+                  >
+                    {(styles) => (
+                      <span className={classes.navLabel} style={styles}>
+                        {item.label}
+                      </span>
+                    )}
+                  </Transition>
+                }
+                leftSection={<Icon size={16} strokeWidth={1.75} />}
+                classNames={mainNavLinkClassNames}
+                aria-label={collapsed ? item.label : undefined}
+              />
+            </Tooltip>
+          </div>
+        )
+      })}
+    </Stack>
+  )
+}
+
+interface AppSidebarProps {
+  collapsed: boolean
+  onToggleCollapsed: () => void
+}
+
+export const AppSidebar = ({
+  collapsed,
+  onToggleCollapsed,
+}: AppSidebarProps) => {
   const { pathname } = useLocation()
-  const os = useOs()
-  const shortcutHint = os === 'macos' || os === 'ios' ? '⌘B' : 'Ctrl+B'
   const hasUpdate = useHasAvailableUpdate()
+
   const isSettingsActive = pathname === ROUTES.SETTINGS
   const settingsTo = hasUpdate
     ? `${ROUTES.SETTINGS}?section=update`
     : ROUTES.SETTINGS
 
-  const navLinkClassNames = collapsed
-    ? {
-        root: `${classes.navLink} ${classes.collapsedLink}`,
-        body: classes.collapsedBody,
-        section: classes.collapsedSection,
-      }
-    : {
-        root: classes.navLink,
-      }
+  const toggleLabel = collapsed ? '展开侧边栏' : '折叠侧边栏'
 
   return (
     <>
       <AppShell.Section className={classes.brandSection}>
-        <Group
-          justify={collapsed ? 'center' : 'space-between'}
-          gap="xs"
-          wrap="nowrap"
-          w="100%"
-          px={collapsed ? 0 : 4}
-        >
-          {!collapsed ? (
-            <Group gap="xs" wrap="nowrap" miw={0}>
+        <Group gap="xs" wrap="nowrap" w="100%" miw={0}>
+          <Tooltip
+            label={`${toggleLabel} (${TOGGLE_SHORTCUT_LABEL})`}
+            position={collapsed ? 'right' : 'bottom-start'}
+            openDelay={400}
+          >
+            <UnstyledButton
+              type="button"
+              className={classes.brandButton}
+              onClick={onToggleCollapsed}
+              aria-label={toggleLabel}
+            >
               <BrandMark />
-              <Text fw={700} fz="md" truncate>
+            </UnstyledButton>
+          </Tooltip>
+          <Transition
+            mounted={!collapsed}
+            transition="fade"
+            duration={LABEL_TRANSITION_DURATION}
+            timingFunction="ease"
+          >
+            {(styles) => (
+              <Text fw={700} fz="md" truncate style={styles}>
                 秒取
               </Text>
-            </Group>
-          ) : null}
-
-          <Tooltip
-            label={
-              collapsed
-                ? `展开侧边栏 (${shortcutHint})`
-                : `收起侧边栏 (${shortcutHint})`
-            }
-            position="right"
-          >
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size="md"
-              onClick={onToggle}
-              aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-            >
-              {collapsed ? (
-                <PanelLeftOpen size={16} strokeWidth={1.75} />
-              ) : (
-                <PanelLeftClose size={16} strokeWidth={1.75} />
-              )}
-            </ActionIcon>
-          </Tooltip>
+            )}
+          </Transition>
         </Group>
       </AppShell.Section>
 
       <AppShell.Section grow component={ScrollArea} scrollbarSize={6} px="xs">
-        <Stack gap={collapsed ? 'xs' : 'md'} pt={4}>
+        <Stack gap="md" pt={4}>
           {NAV_GROUPS.map((group, groupIndex) => (
-            <Fragment key={group.id}>
-              {collapsed && groupIndex > 0 ? <Divider my={2} /> : null}
-              <Stack gap={4}>
-                {!collapsed ? (
-                  <Text fz="xs" fw={500} c="dimmed" px="xs">
-                    {group.label}
-                  </Text>
-                ) : null}
-
-                {group.items.map((item) => {
-                  const isActive = item.to === pathname
-                  const Icon = item.icon
-
-                  return (
-                    <Tooltip
-                      key={item.to}
-                      label={item.label}
-                      position="right"
-                      disabled={!collapsed}
-                    >
-                      <NavLink
-                        component={RouterNavLink}
-                        to={item.to}
-                        active={isActive}
-                        label={collapsed ? undefined : item.label}
-                        leftSection={<Icon size={16} strokeWidth={1.75} />}
-                        classNames={navLinkClassNames}
-                        aria-label={collapsed ? item.label : undefined}
-                      />
-                    </Tooltip>
-                  )
-                })}
-              </Stack>
-            </Fragment>
+            <NavGroupSection
+              key={group.id}
+              group={group}
+              showCollapsedDivider={groupIndex > 0}
+              collapsed={collapsed}
+              pathname={pathname}
+            />
           ))}
         </Stack>
       </AppShell.Section>
 
-      <AppShell.Section px="xs" pb="xs">
+      <AppShell.Section className={classes.footerSection} px="xs" pb="xs">
         <Tooltip
           label={hasUpdate ? '设置（有新版本）' : '设置'}
           position="right"
@@ -191,12 +325,19 @@ export const AppSidebar = ({ collapsed, onToggle }: AppSidebarProps) => {
             to={settingsTo}
             active={isSettingsActive}
             label={
-              collapsed ? undefined : (
-                <Group justify="space-between" gap="xs" wrap="nowrap">
-                  <span>设置</span>
-                  <UpdateBadge />
-                </Group>
-              )
+              <Transition
+                mounted={!collapsed}
+                transition="fade"
+                duration={LABEL_TRANSITION_DURATION}
+                timingFunction="ease"
+              >
+                {(styles) => (
+                  <span className={classes.settingsLabel} style={styles}>
+                    <span>设置</span>
+                    <UpdateBadge />
+                  </span>
+                )}
+              </Transition>
             }
             leftSection={
               <Indicator
@@ -210,7 +351,7 @@ export const AppSidebar = ({ collapsed, onToggle }: AppSidebarProps) => {
                 <Settings size={16} strokeWidth={1.75} />
               </Indicator>
             }
-            classNames={navLinkClassNames}
+            classNames={footerNavLinkClassNames}
             aria-label={
               collapsed ? (hasUpdate ? '设置（有新版本）' : '设置') : undefined
             }

@@ -6,7 +6,43 @@
 
 .navbar {
   background-color: var(--app-shell-bg);
-  overflow: hidden;
+}
+
+/* 对齐内容区卡片（PageShell .surface）左侧边框线，并通过 ::before 贴合左上角圆角弧线 */
+.resizeHandle[data-orientation='vertical'] {
+  --_highlight-width: calc(0.125rem * var(--mantine-scale));
+  --_highlight-half: calc(0.0625rem * var(--mantine-scale));
+
+  top: var(--app-page-header-height);
+}
+
+.resizeHandle[data-orientation='vertical']::before {
+  content: '';
+  position: absolute;
+  top: calc(-1 * var(--_highlight-half));
+  left: calc(50% - var(--_highlight-half));
+  width: calc(var(--mantine-radius-md) + var(--_highlight-half));
+  height: calc(var(--mantine-radius-md) + var(--_highlight-half));
+  border-top: var(--_highlight-width) solid transparent;
+  border-left: var(--_highlight-width) solid transparent;
+  border-top-left-radius: calc(
+    var(--mantine-radius-md) + var(--_highlight-half)
+  );
+  pointer-events: none;
+  transition: border-color 100ms ease;
+}
+
+.resizeHandle[data-orientation='vertical']::after {
+  top: var(--mantine-radius-md);
+}
+
+.resizeHandle[data-orientation='vertical']:where(
+    :hover,
+    [data-active],
+    :focus-visible
+  )::before {
+  border-top-color: var(--mantine-primary-color-filled);
+  border-left-color: var(--mantine-primary-color-filled);
 }
 
 .main {

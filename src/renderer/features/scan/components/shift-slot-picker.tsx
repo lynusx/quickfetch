@@ -4,13 +4,15 @@ import { CheckboxIndicator, Pill, Text, TreeSelect } from '@mantine/core'
 import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 
 import { Field } from '@/components/field'
+import {
+  TreeGroupRow,
+  getTreeSelectClassNames,
+  treeSelectClasses,
+} from '@/components/tree-select'
 import type { ScanCategory } from '@shared/ipc'
 
 import type { ScanShift } from '../scanScope'
 import { SCAN_SHIFTS, scanScopeOf } from '../scanScope'
-import classes from '../scan.module.css'
-import { TreeGroupRow } from './tree-select-shared'
-import { getTreeSelectClassNames } from './treeSelectClassNames'
 
 const SHIFT_NODE_PREFIX = 'shift:'
 
@@ -145,7 +147,7 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
     }
 
     return (
-      <div className={classes.treeRow}>
+      <div className={treeSelectClasses.treeRow}>
         <CheckboxIndicator checked={checked} size="18px" />
         <Text span fz="xs" ff="monospace">
           {node.label}
@@ -186,7 +188,7 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
         maxDropdownHeight={320}
         classNames={treeClassNames}
         renderPill={({ node }) => (
-          <Pill className={classes.treePill}>{node.label}</Pill>
+          <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
         )}
         renderNode={renderNode}
         placeholder={!hasValue ? '选择班次与时段，支持搜索' : undefined}

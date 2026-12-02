@@ -2,6 +2,7 @@ import { useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
+  FolderOpen,
   Monitor,
   RefreshCw,
   TriangleAlert,
@@ -14,24 +15,25 @@ import {
   Center,
   Code,
   Collapse,
+  EmptyState,
   Group,
   Popover,
+  ScrollArea,
   Stack,
   Text,
   TextInput,
-  Title,
   Tooltip,
 } from '@mantine/core'
 
-import { Panel, PanelBody } from '@/components/panel'
 import { useToast } from '@/hooks/useToast'
 import { selectCategoryConfig, useSettingsStore } from '@/features/settings'
 import type { EntrySetupResult, ScanCategory, SkippedLink } from '@shared/ipc'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 import classes from '../scan.module.css'
 
+const ENTRY_ROOT_LABEL = '入口目录'
+
 interface CategoryBarConfig {
-  label: string
   placeholder: string
   pickTitle: string
   hint: string
@@ -39,28 +41,24 @@ interface CategoryBarConfig {
 
 const CATEGORY_CONFIG: Record<ScanCategory, CategoryBarConfig> = {
   lxt: {
-    label: '入口目录',
     placeholder: '\\\\10.108.x.x\\share\\力禧特',
     pickTitle: '选择力禧特快捷方式入口目录',
     hint: '每个含 .lnk 的子目录识别为一个厂区，机台地址来自快捷方式目标。',
   },
   pl: {
-    label: '入口目录',
     placeholder: '\\\\10.108.x.x\\share\\利珀',
     pickTitle: '选择利珀快捷方式入口目录',
     hint: '每个含 .lnk 的子目录识别为一个厂区，机台地址来自快捷方式目标。',
   },
   aoi: {
-    label: '入口目录',
     placeholder: '\\\\10.108.x.x\\share\\森标-在线AOI',
     pickTitle: '选择森标 AOI 快捷方式入口目录',
     hint: '每个含 .lnk 的子目录识别为一个厂区，机台地址来自快捷方式目标。',
   },
   el: {
-    label: 'DC 根目录',
     placeholder: '\\\\10.108.164.2\\qj-dc-el\\DC',
-    pickTitle: '选择 DC 根目录',
-    hint: '目录层级需为 DC/<机台>/EL/<日期>/<班次>/<时段>/<类型>。',
+    pickTitle: '选择 EL 入口目录',
+    hint: '目录层级需为 <机台>/EL/<日期>/<班次>/<时段>/<类型>。',
   },
 }
 
@@ -97,7 +95,7 @@ const useEntryRootActions = (
 
     if (category === 'el') {
       showToast(
-        path ? 'DC 根目录已更新' : '机台已重新识别',
+        path ? '入口目录已更新' : '机台已重新识别',
         path ?? entryRoot ?? '',
         'info',
       )
@@ -207,7 +205,7 @@ export const ScanEntryRootBar = ({
       <Text fz="xs" maw={160} truncate>
         {configured && entryRoot
           ? extractDirTail(entryRoot)
-          : `配置${config.label}`}
+          : `配置${ENTRY_ROOT_LABEL}`}
       </Text>
     </Button>
   )
@@ -246,7 +244,7 @@ export const ScanEntryRootBar = ({
         <Stack gap="sm">
           <Group justify="space-between" gap="xs">
             <Text fz="sm" fw={500}>
-              {config.label}
+              {ENTRY_ROOT_LABEL}
             </Text>
             {configured ? (
               <Tooltip label={refreshLabel}>
@@ -271,7 +269,7 @@ export const ScanEntryRootBar = ({
               value={draft}
               placeholder={config.placeholder}
               disabled={isDisabled}
-              aria-label={config.label}
+              aria-label={ENTRY_ROOT_LABEL}
               title={draft || undefined}
               onChange={(event) => setDraft(event.currentTarget.value)}
               onKeyDown={(event) => {
@@ -306,10 +304,6 @@ export const ScanEntryRootBar = ({
               {configured ? '更换目录' : '选择目录'}
             </Button>
           </Group>
-
-          <Text fz="xs" c="dimmed">
-            {config.hint}
-          </Text>
 
           {error ? (
             <Alert
@@ -361,134 +355,138 @@ export const ScanEntrySetupCard = ({
 
   const title = noMachines
     ? `${SCAN_CATEGORY_LABEL[category]}入口里没有可用机台`
-    : `配置${SCAN_CATEGORY_LABEL[category]}${config.label}`
+    : `配置${SCAN_CATEGORY_LABEL[category]}${ENTRY_ROOT_LABEL}`
 
   const description = noMachines
     ? category === 'el'
-      ? 'DC 根目录下未识别到机台子目录，请确认路径正确后重试。'
+      ? '入口目录下未识别到机台子目录，请确认路径正确后重试。'
       : '请确认入口目录内包含指向网络路径（\\\\主机）的 .lnk 快捷方式，本地路径会被跳过。'
     : config.hint
 
   return (
-    <Center style={{ flex: 1 }} pt="md" pb="xl">
-      <Box w="100%" maw={560}>
-        <Panel>
-          <PanelBody>
-            <Stack gap="md">
-              <Stack gap={4}>
-                <Title order={4} fw={600}>
-                  {title}
-                </Title>
-                <Text fz="sm" c="dimmed">
-                  {description}
-                </Text>
-              </Stack>
+    <Center style={{ flex: 1, minHeight: 0 }} py="md">
+      <Stack align="center" gap="lg" w="100%" maw={600}>
+        <EmptyState
+          size="md"
+          variant="light"
+          color={noMachines ? 'yellow' : undefined}
+          icon={
+            noMachines ? (
+              <TriangleAlert strokeWidth={1.5} />
+            ) : (
+              <FolderOpen strokeWidth={1.5} />
+            )
+          }
+          title={title}
+          description={description}
+        />
 
-              <Group gap="xs" wrap="nowrap" miw={0}>
-                <TextInput
-                  value={draft}
-                  placeholder={config.placeholder}
-                  disabled={saving}
-                  aria-label={config.label}
-                  title={draft || undefined}
-                  onChange={(event) => setDraft(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') void commitDraft()
-                  }}
-                  className="dir-input"
-                  style={{ flex: '1 1 0', minWidth: 0 }}
-                />
-                {hasDraftChange ? (
-                  <Button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void commitDraft()}
-                    style={{ flexShrink: 0 }}
-                  >
-                    应用
-                  </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  variant={hasDraftChange ? 'light' : 'filled'}
-                  color={hasDraftChange ? 'gray' : undefined}
-                  disabled={saving}
-                  onClick={() => void pickRoot()}
-                  style={{ flexShrink: 0 }}
-                >
-                  {entryRoot ? '更换目录' : '选择目录'}
-                </Button>
-                {noMachines && entryRoot ? (
-                  <Button
-                    type="button"
-                    variant="light"
-                    color="gray"
-                    disabled={saving}
-                    leftSection={<RefreshCw size={14} strokeWidth={1.75} />}
-                    onClick={() => void runRefresh()}
-                    style={{ flexShrink: 0 }}
-                  >
-                    重新识别
-                  </Button>
-                ) : null}
-              </Group>
+        <Stack gap="sm" w="100%">
+          <Group gap="xs" wrap="nowrap" miw={0}>
+            <TextInput
+              value={draft}
+              placeholder={config.placeholder}
+              disabled={saving}
+              aria-label={ENTRY_ROOT_LABEL}
+              title={draft || undefined}
+              onChange={(event) => setDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void commitDraft()
+              }}
+              className="dir-input"
+              style={{ flex: '1 1 0', minWidth: 0 }}
+            />
+            {hasDraftChange ? (
+              <Button
+                type="button"
+                disabled={saving}
+                onClick={() => void commitDraft()}
+                style={{ flexShrink: 0 }}
+              >
+                应用
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant={hasDraftChange ? 'light' : 'filled'}
+              color={hasDraftChange ? 'gray' : undefined}
+              disabled={saving}
+              onClick={() => void pickRoot()}
+              style={{ flexShrink: 0 }}
+            >
+              {entryRoot ? '更换目录' : '选择目录'}
+            </Button>
+            {noMachines && entryRoot ? (
+              <Button
+                type="button"
+                variant="light"
+                color="gray"
+                disabled={saving}
+                leftSection={<RefreshCw size={14} strokeWidth={1.75} />}
+                onClick={() => void runRefresh()}
+                style={{ flexShrink: 0 }}
+              >
+                重新识别
+              </Button>
+            ) : null}
+          </Group>
 
-              {error ? (
-                <Alert
-                  color="red"
-                  variant="light"
-                  py="xs"
-                  icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-                >
-                  <Text fz="xs">{error}</Text>
-                </Alert>
-              ) : null}
+          {error ? (
+            <Alert
+              color="red"
+              variant="light"
+              py="xs"
+              icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+            >
+              <Text fz="xs">{error}</Text>
+            </Alert>
+          ) : null}
 
-              {skipped.length > 0 ? (
-                <Box className={classes.skippedBox} p="xs">
-                  <Button
-                    type="button"
-                    variant="subtle"
-                    color="gray"
-                    size="compact-xs"
-                    leftSection={
-                      skippedOpen ? (
-                        <ChevronDown size={13} strokeWidth={1.75} />
-                      ) : (
-                        <ChevronRight size={13} strokeWidth={1.75} />
-                      )
-                    }
-                    onClick={() => setSkippedOpen((value) => !value)}
-                  >
-                    <Group gap={4}>
-                      <TriangleAlert size={13} strokeWidth={1.75} />
-                      <span>{skipped.length} 个快捷方式已跳过</span>
-                    </Group>
-                  </Button>
-                  <Collapse expanded={skippedOpen}>
-                    <Stack gap={4} mt="xs">
-                      {skipped.map((item) => (
-                        <Group
-                          key={`${item.plant}/${item.file}`}
-                          align="baseline"
-                          gap="xs"
-                        >
-                          <Code fz="xs">
-                            {item.plant}/{item.file}
-                          </Code>
-                          <Text fz="xs" c="dimmed">
-                            {item.reason}
-                          </Text>
-                        </Group>
-                      ))}
-                    </Stack>
-                  </Collapse>
-                </Box>
-              ) : null}
-            </Stack>
-          </PanelBody>
-        </Panel>
-      </Box>
+          {skipped.length > 0 ? (
+            <Box className={classes.skippedBox} p="xs">
+              <Button
+                type="button"
+                variant="subtle"
+                color="gray"
+                size="compact-xs"
+                leftSection={
+                  skippedOpen ? (
+                    <ChevronDown size={13} strokeWidth={1.75} />
+                  ) : (
+                    <ChevronRight size={13} strokeWidth={1.75} />
+                  )
+                }
+                onClick={() => setSkippedOpen((value) => !value)}
+              >
+                <Group gap={4}>
+                  <TriangleAlert size={13} strokeWidth={1.75} />
+                  <span>{skipped.length} 个快捷方式已跳过</span>
+                </Group>
+              </Button>
+              <Collapse expanded={skippedOpen}>
+                <ScrollArea.Autosize mah={160} type="auto" scrollbarSize={6}>
+                  <Stack gap={4} mt="xs">
+                    {skipped.map((item) => (
+                      <Group
+                        key={`${item.plant}/${item.file}`}
+                        align="baseline"
+                        gap="xs"
+                      >
+                        <Code fz="xs">
+                          {item.plant}/{item.file}
+                        </Code>
+                        <Text fz="xs" c="dimmed">
+                          {item.reason}
+                        </Text>
+                      </Group>
+                    ))}
+                  </Stack>
+                </ScrollArea.Autosize>
+              </Collapse>
+            </Box>
+          ) : null}
+        </Stack>
+      </Stack>
     </Center>
   )
 }

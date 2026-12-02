@@ -137,6 +137,7 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
     <PageShell
       title={SCAN_CATEGORY_LABEL[category]}
       badge={task ? <ScanStatusBadge status={task.status} /> : null}
+      fillViewport={showSetupCard}
       actions={
         <>
           {!showSetupCard ? (
