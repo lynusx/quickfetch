@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  # 跳过删除分支或 tag 的推送
+  if [ "$local_sha" = "$ZERO_SHA" ]; then
+    continue
+  fi
+
+  case "$remote_ref" in
+    refs/tags/v*)
+      tag="${remote_ref#refs/tags/}"
+      if printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+        node ./scripts/release-notes.cjs --version "$tag" --ref "$local_sha" --check
+      fi
+      ;;
+  esac
+done
