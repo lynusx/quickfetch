@@ -16,6 +16,7 @@ import { normalizeScanCategory } from '../../../shared/scanCategories'
 import { cleanupTempFiles, writeFileAtomic } from '../../utils/atomicWrite'
 import {
   normalizeHistoryLimit,
+  normalizeHistoryName,
   PREVIEW_LIMIT,
 } from '../../../shared/historyLimit'
 import { toFsPath } from '../../utils/pathx'
@@ -26,6 +27,8 @@ const RECORD_VERSION = 1
 interface HistoryRecord {
   version: typeof RECORD_VERSION
   id: string
+  /** 用户自定义名称；省略时界面展示自动参数摘要 */
+  name?: string
   status: ScanTaskStatus
   params: ScanTaskParams
   branches: ScanBranch[]
@@ -81,6 +84,7 @@ const isHistoryItem = (value: unknown): value is ScanHistoryItem => {
 
 const toItem = (record: HistoryRecord): ScanHistoryItem => ({
   id: record.id,
+  ...(record.name ? { name: record.name } : {}),
   status: record.status,
   params: record.params,
   // 既有记录可能没有 category，它们全是 EL 扫出来的，统一在这里补齐
@@ -130,6 +134,7 @@ export interface HistoryStore {
   listRecords: () => Promise<HistoryRecord[]>
   listHistory: () => Promise<ScanHistoryItem[]>
   readRecord: (id: string) => Promise<HistoryRecord | null>
+  renameRecord: (id: string, name: string) => Promise<boolean>
   deleteRecord: (id: string) => Promise<void>
   clearRecords: (category?: ScanCategory) => Promise<void>
   trimRecords: (limit: number) => Promise<void>
@@ -322,6 +327,32 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     }
   }
 
+  const renameRecord = async (
+    id: string,
+    rawName: string,
+  ): Promise<boolean> => {
+    const existing = await readRecord(id)
+    if (!existing) return false
+
+    const nextName = normalizeHistoryName(rawName)
+    const updated: HistoryRecord = { ...existing }
+    if (nextName) {
+      updated.name = nextName
+    } else {
+      delete updated.name
+    }
+
+    await writeFileAtomic(recordPath(id), JSON.stringify(updated))
+
+    try {
+      await writeFileAtomic(summaryPath(id), JSON.stringify(toItem(updated)))
+    } catch {
+      // 列表回落到完整记录
+    }
+
+    return true
+  }
+
   const deleteRecord = async (id: string): Promise<void> => {
     await rm(toFsPath(recordPath(id)), { force: true })
     await rm(toFsPath(summaryPath(id)), { force: true })
@@ -368,6 +399,7 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     listRecords,
     listHistory,
     readRecord,
+    renameRecord,
     deleteRecord,
     clearRecords,
     trimRecords,

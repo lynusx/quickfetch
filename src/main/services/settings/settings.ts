@@ -22,6 +22,8 @@ import type {
 import {
   DEFAULT_PREFERENCES,
   elPlantOf,
+  EXCEL_LAYOUT_DIRECTIONS,
+  EXCEL_LAYOUT_GROUP_SIZE_RANGE,
   LXT_SHARES,
   PERFORMANCE_PROFILES,
   PREFERENCE_RANGE,
@@ -71,6 +73,7 @@ const emptyCategory = <M>(): CategoryConfig<M> => ({
 export const defaultSettings = (): AppSettings => ({
   version: SETTINGS_VERSION,
   historyLimit: DEFAULT_HISTORY_LIMIT,
+  excelHistoryLimit: DEFAULT_HISTORY_LIMIT,
   preferences: { ...DEFAULT_PREFERENCES },
   categories: {
     el: emptyCategory<MachineInfo>(),
@@ -126,6 +129,24 @@ export const normalizePreferences = (raw: unknown): AppPreferences => {
     copyConflict: conflicts.includes(merged.copyConflict)
       ? merged.copyConflict
       : DEFAULT_PREFERENCES.copyConflict,
+    excelLayoutDirection: EXCEL_LAYOUT_DIRECTIONS.includes(
+      merged.excelLayoutDirection,
+    )
+      ? merged.excelLayoutDirection
+      : DEFAULT_PREFERENCES.excelLayoutDirection,
+    excelLayoutGroupSize: (() => {
+      const parsed =
+        typeof merged.excelLayoutGroupSize === 'number'
+          ? merged.excelLayoutGroupSize
+          : Number(merged.excelLayoutGroupSize)
+      if (!Number.isFinite(parsed)) {
+        return DEFAULT_PREFERENCES.excelLayoutGroupSize
+      }
+      return Math.min(
+        EXCEL_LAYOUT_GROUP_SIZE_RANGE.max,
+        Math.max(EXCEL_LAYOUT_GROUP_SIZE_RANGE.min, Math.round(parsed)),
+      )
+    })(),
     performanceProfile: PERFORMANCE_PROFILES.includes(merged.performanceProfile)
       ? merged.performanceProfile
       : DEFAULT_PREFERENCES.performanceProfile,
@@ -323,6 +344,7 @@ export const normalizeSettings = (
   return {
     version: SETTINGS_VERSION,
     historyLimit: normalizeHistoryLimit(raw.historyLimit),
+    excelHistoryLimit: normalizeHistoryLimit(raw.excelHistoryLimit),
     preferences: normalizePreferences(raw.preferences),
     categories: {
       el: normalizeEl(categories?.el),
@@ -669,6 +691,12 @@ export const saveHistoryLimit = (limit: number): Promise<AppSettings> =>
   updateSettings((current) => ({
     ...current,
     historyLimit: normalizeHistoryLimit(limit),
+  }))
+
+export const saveExcelHistoryLimit = (limit: number): Promise<AppSettings> =>
+  updateSettings((current) => ({
+    ...current,
+    excelHistoryLimit: normalizeHistoryLimit(limit),
   }))
 
 export const savePreferences = (

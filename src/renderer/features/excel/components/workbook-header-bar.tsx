@@ -40,7 +40,8 @@ const WorkbookHeaderBar = () => {
     setFile(null)
   }
 
-  const fileTooltip = `${file.name} · ${file.size} · ${file.sheets.length} 个工作表（点击更换）`
+  const displayName = file.customName ?? file.name
+  const fileTooltip = `${file.customName ? `${file.customName}（原文件：${file.name}）` : file.name} · ${file.size} · ${file.sheets.length} 个工作表（点击更换）`
 
   return (
     <Group gap="xs" wrap="nowrap" miw={0}>
@@ -64,7 +65,7 @@ const WorkbookHeaderBar = () => {
                 rightSection={<RefreshCw size={12} strokeWidth={1.75} />}
               >
                 <Text fz="xs" maw={220} truncate>
-                  {isProcess ? '解析中…' : file.name}
+                  {isProcess ? '解析中…' : displayName}
                 </Text>
               </Button>
             </Box>

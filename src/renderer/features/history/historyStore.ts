@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 
 import type { ScanCategory, ScanHistoryItem } from '@shared/ipc'
+import { normalizeHistoryName } from '@shared/historyLimit'
 
 interface HistoryState {
   items: ScanHistoryItem[]
@@ -17,6 +18,7 @@ interface HistoryState {
 
 interface HistoryAction {
   load: (silent?: boolean) => Promise<void>
+  rename: (taskId: string, name: string) => Promise<void>
   remove: (taskId: string) => Promise<void>
   clear: (category?: ScanCategory) => Promise<void>
   setLoadingTask: (taskId: string | null) => void
@@ -61,6 +63,33 @@ export const useHistoryStore = create<HistoryState & HistoryAction>()(
       })()
 
       return inFlightLoad
+    },
+
+    rename: async (taskId, rawName) => {
+      const previous = get().items
+      const nextName = normalizeHistoryName(rawName)
+
+      set({
+        items: previous.map((item) => {
+          if (item.id !== taskId) return item
+          if (nextName) return { ...item, name: nextName }
+          const { name: _removed, ...rest } = item
+          return rest
+        }),
+      })
+
+      try {
+        const items = await window.electronAPI.renameScanHistory(
+          taskId,
+          rawName,
+        )
+        set({ items, error: null })
+      } catch (cause) {
+        set({
+          items: previous,
+          error: (cause as Error)?.message ?? '重命名历史记录失败',
+        })
+      }
     },
 
     remove: async (taskId) => {

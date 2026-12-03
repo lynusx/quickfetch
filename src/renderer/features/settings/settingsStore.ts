@@ -25,6 +25,7 @@ export interface SettingsClientApi {
     keys?: string[],
   ) => Promise<AppSettings>
   setHistoryLimit: (limit: number) => Promise<AppSettings>
+  setExcelHistoryLimit: (limit: number) => Promise<AppSettings>
   savePreferences: (patch: Partial<AppPreferences>) => Promise<AppSettings>
   setTypeCatalog: (
     category: ScanCategory,
@@ -60,6 +61,8 @@ interface SettingsAction {
   refreshEntry: (category: ScanCategory) => Promise<EntrySetupResult | null>
   /** 调整历史保留条数；界面先改再落盘，写失败会按字段回滚；返回是否保存成功 */
   saveHistoryLimit: (limit: number) => Promise<boolean>
+  /** 调整 Excel 解析历史保留条数；界面先改再落盘，写失败会按字段回滚 */
+  saveExcelHistoryLimit: (limit: number) => Promise<boolean>
   /** 局部更新复制与性能偏好；界面先改再落盘，写失败会按字段回滚；返回是否保存成功 */
   savePreferences: (patch: Partial<AppPreferences>) => Promise<boolean>
   /** 强制重新探测共享目录并写回配置 */
@@ -343,6 +346,21 @@ export const createRendererSettingsStore = (
             rollback: (latest, before) =>
               latest.historyLimit === limit
                 ? { ...latest, historyLimit: before.historyLimit }
+                : latest,
+          }),
+
+        saveExcelHistoryLimit: (limit) =>
+          runOptimistic({
+            errorLabel: '保存 Excel 历史保留条数失败',
+            applyOptimistic: (base) => ({ ...base, excelHistoryLimit: limit }),
+            request: () => api().setExcelHistoryLimit(limit),
+            commitSaved: (latest, saved) =>
+              latest.excelHistoryLimit === limit
+                ? { ...latest, excelHistoryLimit: saved.excelHistoryLimit }
+                : latest,
+            rollback: (latest, before) =>
+              latest.excelHistoryLimit === limit
+                ? { ...latest, excelHistoryLimit: before.excelHistoryLimit }
                 : latest,
           }),
 

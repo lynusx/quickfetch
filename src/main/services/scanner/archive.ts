@@ -59,6 +59,7 @@ export interface TaskArchive {
     limit: number,
   ) => Promise<TaskImagePage>
   remove: (id: string) => Promise<void>
+  rename: (id: string, name: string) => Promise<boolean>
   clear: (category?: ScanCategory) => Promise<void>
   /** 等待所有在途的归档落盘完成（超时后放行，避免阻塞退出/更新安装） */
   flush: (timeoutMs?: number) => Promise<void>
@@ -195,6 +196,7 @@ export const createTaskArchive = ({
       }
     },
     remove: (id) => store.deleteRecord(id),
+    rename: (id, name) => store.renameRecord(id, name),
     clear: (category) => store.clearRecords(category),
     flush,
   }

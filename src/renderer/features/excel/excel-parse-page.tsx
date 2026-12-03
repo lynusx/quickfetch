@@ -1,7 +1,10 @@
+import { useEffect } from 'react'
 import { Box, Transition } from '@mantine/core'
 
 import { HelpTip } from '@/components/help-tip/help-tip'
 import { PageShell } from '@/components/page-shell/page-shell'
+import { useSettingsStore } from '@/features/settings'
+import ExcelHistoryPanel from './components/excel-history-panel'
 import ExcelUploadZone from './components/excel-upload-zone'
 import ExcelViewer from './components/excel-viewer'
 import WorkbookHeaderBar from './components/workbook-header-bar'
@@ -9,6 +12,11 @@ import { useExcelStore } from './stores/excelStore'
 
 const ExcelParsePage = () => {
   const file = useExcelStore((state) => state.file)
+  const loadSettings = useSettingsStore((state) => state.load)
+
+  useEffect(() => {
+    void loadSettings()
+  }, [loadSettings])
 
   return (
     <PageShell
@@ -20,13 +28,16 @@ const ExcelParsePage = () => {
         </HelpTip>
       }
       actions={
-        <Transition mounted={Boolean(file)} transition="fade" duration={150}>
-          {(styles) => (
-            <Box style={styles}>
-              <WorkbookHeaderBar />
-            </Box>
-          )}
-        </Transition>
+        <>
+          <Transition mounted={Boolean(file)} transition="fade" duration={150}>
+            {(styles) => (
+              <Box style={styles}>
+                <WorkbookHeaderBar />
+              </Box>
+            )}
+          </Transition>
+          <ExcelHistoryPanel />
+        </>
       }
       fillViewport
     >

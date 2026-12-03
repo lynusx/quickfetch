@@ -80,10 +80,40 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
     limit: args[2],
   }),
   loadScanHistory: taskIdSummary,
+  renameScanHistory: (args) => ({
+    taskId: args[0],
+    nameLength: typeof args[1] === 'string' ? args[1].length : 0,
+  }),
   deleteScanHistory: taskIdSummary,
   setHistoryLimit: (args) => ({ limit: args[0] }),
   clearScanHistory: (args) => ({ category: args[0] }),
   listScanHistory: emptySummary,
+  listExcelHistory: emptySummary,
+  loadExcelHistory: (args) => ({ id: args[0] }),
+  saveExcelHistory: (args) => {
+    const params = asRecord(args[0])
+    return {
+      id: params.id,
+      fileName: params.fileName,
+      sheetCount: Array.isArray(params.sheets) ? params.sheets.length : 0,
+    }
+  },
+  updateExcelHistoryFilter: (args) => {
+    const filter = asRecord(args[1])
+    return {
+      id: args[0],
+      sheetIndex: filter.sheetIndex,
+      lines: sample(filter.selectedLines),
+      defects: sample(filter.selectedDefects),
+    }
+  },
+  renameExcelHistory: (args) => ({
+    id: args[0],
+    nameLength: typeof args[1] === 'string' ? args[1].length : 0,
+  }),
+  deleteExcelHistory: (args) => ({ id: args[0] }),
+  clearExcelHistory: emptySummary,
+  setExcelHistoryLimit: (args) => ({ limit: args[0] }),
   readSettings: emptySummary,
   getSettingsPath: emptySummary,
   getVersion: emptySummary,

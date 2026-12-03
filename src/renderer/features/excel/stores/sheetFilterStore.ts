@@ -1,17 +1,7 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 
-import {
-  DEFAULT_HORIZONTAL_GROUP_SIZE,
-  DEFAULT_VERTICAL_GROUP_SIZE,
-} from '../pipeline'
-import type { LayoutDirection } from '../pipeline'
-
-const MIN_GROUP_SIZE = 1
-const MAX_GROUP_SIZE = 20
-
-const clampGroupSize = (size: number): number =>
-  Math.min(MAX_GROUP_SIZE, Math.max(MIN_GROUP_SIZE, Math.floor(size)))
+import type { ExcelFilterSnapshot } from '@shared/ipc'
 
 interface SheetFilterState {
   sheetIndex: number
@@ -19,8 +9,6 @@ interface SheetFilterState {
   defects: Set<string>
   selectedLines: string[]
   selectedDefects: string[]
-  layoutDirection: LayoutDirection
-  layoutGroupSize: number
 }
 
 interface SheetFilterActions {
@@ -29,8 +17,7 @@ interface SheetFilterActions {
   setDefects: (defects: Set<string>) => void
   setSelectedLines: (lines: string[]) => void
   setSelectedDefects: (defects: string[]) => void
-  setLayoutDirection: (direction: LayoutDirection) => void
-  setLayoutGroupSize: (size: number) => void
+  restoreFilter: (filter: ExcelFilterSnapshot) => void
   reset: () => void
 }
 
@@ -50,8 +37,6 @@ export const useSheetFilterStore = create<
     defects: new Set<string>(),
     selectedLines: [],
     selectedDefects: [],
-    layoutDirection: 'vertical',
-    layoutGroupSize: DEFAULT_VERTICAL_GROUP_SIZE,
     selectSheet: (sheetIndex) =>
       set((state) =>
         state.sheetIndex === sheetIndex
@@ -78,26 +63,14 @@ export const useSheetFilterStore = create<
           ? state
           : { selectedDefects: defects },
       ),
-    setLayoutDirection: (direction) =>
-      set((state) => {
-        if (state.layoutDirection === direction) return state
-        return {
-          layoutDirection: direction,
-          layoutGroupSize:
-            direction === 'horizontal'
-              ? DEFAULT_HORIZONTAL_GROUP_SIZE
-              : DEFAULT_VERTICAL_GROUP_SIZE,
-        }
+    restoreFilter: (filter) =>
+      set({
+        sheetIndex: filter.sheetIndex,
+        lines: new Set<string>(),
+        defects: new Set<string>(),
+        selectedLines: [...filter.selectedLines],
+        selectedDefects: [...filter.selectedDefects],
       }),
-    setLayoutGroupSize: (size) =>
-      set((state) => {
-        if (!Number.isFinite(size)) return state
-        const next = clampGroupSize(size)
-        return state.layoutGroupSize === next
-          ? state
-          : { layoutGroupSize: next }
-      }),
-    // 换文件时清空工作表筛选，保留用户当前的排列设置
     reset: () =>
       set({
         sheetIndex: 0,

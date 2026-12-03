@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { selectPreferences, useSettingsStore } from '@/features/settings'
 import { useToast } from '@/hooks/useToast'
 import { showExportSuccessNotification } from '../components/export-success-notification'
 import { buildPreview } from '../pipeline'
 import { useExcelOperations } from './useExcelOperations'
+import { useExcelHistoryStore } from '../stores/excelHistoryStore'
 import { useExcelStore } from '../stores/excelStore'
 import { useSheetFilterStore } from '../stores/sheetFilterStore'
 
 import type { ExcelSheet } from '../types'
 
 const COPIED_FEEDBACK_MS = 1500
+const FILTER_SYNC_DEBOUNCE_MS = 400
 
 export const useExcelViewer = () => {
   const { showToast } = useToast()
@@ -20,19 +23,58 @@ export const useExcelViewer = () => {
 
   const { copyToClipboard, exportToExcel } = useExcelOperations()
   const { setSheet, file } = useExcelStore()
+  const preferences = useSettingsStore(selectPreferences)
+  const layoutDirection = preferences.excelLayoutDirection
+  const layoutGroupSize = preferences.excelLayoutGroupSize
   const {
     sheetIndex,
     lines,
     defects,
     selectedLines,
     selectedDefects,
-    layoutDirection,
-    layoutGroupSize,
     setLines,
     setDefects,
     setSelectedLines,
     setSelectedDefects,
   } = useSheetFilterStore()
+
+  const lastSyncedFileIdRef = useRef<string | null>(null)
+  const lastSyncedFilterKeyRef = useRef<string>('')
+
+  useEffect(() => {
+    if (!file) {
+      lastSyncedFileIdRef.current = null
+      lastSyncedFilterKeyRef.current = ''
+      return
+    }
+
+    const filterKey = JSON.stringify({
+      sheetIndex,
+      selectedLines,
+      selectedDefects,
+    })
+
+    // 切换文件或从历史恢复时的首次状态不触发多余回写
+    if (lastSyncedFileIdRef.current !== file.id) {
+      lastSyncedFileIdRef.current = file.id
+      lastSyncedFilterKeyRef.current = filterKey
+      return
+    }
+
+    if (filterKey === lastSyncedFilterKeyRef.current) return
+
+    const fileId = file.id
+    const timer = setTimeout(() => {
+      lastSyncedFilterKeyRef.current = filterKey
+      void useExcelHistoryStore.getState().updateFilter(fileId, {
+        sheetIndex,
+        selectedLines,
+        selectedDefects,
+      })
+    }, FILTER_SYNC_DEBOUNCE_MS)
+
+    return () => clearTimeout(timer)
+  }, [file, sheetIndex, selectedLines, selectedDefects])
 
   useEffect(
     () => () => {

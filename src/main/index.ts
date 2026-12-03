@@ -25,6 +25,7 @@ import {
   readSettings,
 } from './services/settings'
 import { initLogger, logger } from './services/log'
+import { getExcelHistoryStore } from './services/excel'
 import {
   applyUpdatePreferences,
   disposeUpdateService,
@@ -283,6 +284,10 @@ if (!hasSingleInstanceLock) {
 
       if (next.historyLimit !== previous.historyLimit) {
         await getArchive().trim(next.historyLimit)
+      }
+
+      if (next.excelHistoryLimit !== previous.excelHistoryLimit) {
+        await getExcelHistoryStore().trimRecords(next.excelHistoryLimit)
       }
     })
 

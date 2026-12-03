@@ -167,9 +167,11 @@ export const PREFERENCE_ENV: Record<PreferenceKey, string> = {
  */
 export interface AppSettings {
   version: 2
-  /** 历史扫描记录的保留条数，默认 10 */
+  /** 历史扫描记录的保留条数，默认 100 */
   historyLimit: number
-  /** 设置页里的复制与性能偏好 */
+  /** Excel 解析历史记录的保留条数，默认 100 */
+  excelHistoryLimit: number
+  /** 设置页里的复制、Excel 与性能偏好 */
   preferences: AppPreferences
   /**
    * 四类扫描共用的配置形状，类型作为键。
@@ -638,6 +640,28 @@ export const PERFORMANCE_PROFILE_VALUES: Record<
   high: { scanConcurrency: 6, scanBatchSize: 3, copyConcurrency: 10 },
 }
 
+/** Excel 解析结果排列方向：垂直（列优先）/ 水平（行优先） */
+export const EXCEL_LAYOUT_DIRECTIONS = ['vertical', 'horizontal'] as const
+
+export type ExcelLayoutDirection = (typeof EXCEL_LAYOUT_DIRECTIONS)[number]
+
+export const EXCEL_LAYOUT_DIRECTION_LABEL: Record<
+  ExcelLayoutDirection,
+  string
+> = {
+  vertical: '垂直',
+  horizontal: '水平',
+}
+
+export const DEFAULT_EXCEL_VERTICAL_GROUP_SIZE = 3
+export const DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE = 4
+
+export const EXCEL_LAYOUT_GROUP_SIZE_RANGE = {
+  min: 1,
+  max: 20,
+  step: 1,
+} as const
+
 export interface AppPreferences {
   /** 界面明暗主题 */
   appearance: ThemeAppearance
@@ -649,6 +673,10 @@ export interface AppPreferences {
   copyLayout: CopyLayout
   /** 目标已有同名文件时怎么处理 */
   copyConflict: CopyConflictPolicy
+  /** Excel 解析结果排列方向 */
+  excelLayoutDirection: ExcelLayoutDirection
+  /** Excel 解析结果每组数量（垂直：行数；水平：列数） */
+  excelLayoutGroupSize: number
   /** 性能档位：统一决定同时读取目录、每批扫描机台与同时复制文件 */
   performanceProfile: PerformanceProfile
   /** 每批复制的文件数（同时也是单批复制的并发上限） */
@@ -675,6 +703,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   scale: 100,
   copyLayout: 'flat',
   copyConflict: 'skip',
+  excelLayoutDirection: 'vertical',
+  excelLayoutGroupSize: DEFAULT_EXCEL_VERTICAL_GROUP_SIZE,
   performanceProfile: 'standard',
   copyBatchSize: 5,
   debugLogEnabled: false,
@@ -882,6 +912,8 @@ export interface CopyPlanPreview {
  */
 export interface ScanHistoryItem {
   id: string
+  /** 用户自定义名称；省略时展示自动参数摘要 */
+  name?: string
   status: ScanTaskStatus
   params: ScanTaskParams
   /** 类别；老记录没有该字段时按 el 补齐，两个页面各看各的 */
@@ -898,6 +930,59 @@ export interface ScanHistoryItem {
   diagnosed: boolean
   /** 结果明细文件是否存在；文件被删或损坏时加载会返回 null */
   restorable: boolean
+}
+
+/** 持久化用的单个工作表原始二维数据 */
+export interface ExcelSheetData {
+  name: string
+  data: (string | number | null)[][]
+  rowCount: number
+  colCount: number
+}
+
+/** Excel 历史记录的筛选快照 */
+export interface ExcelFilterSnapshot {
+  sheetIndex: number
+  selectedLines: string[]
+  selectedDefects: string[]
+}
+
+/** Excel 解析历史列表项（只带摘要，由 .summary.json 提供） */
+export interface ExcelHistoryItem {
+  id: string
+  /** 原始文件名 */
+  fileName: string
+  /** 用户自定义名称；省略时展示 fileName */
+  name?: string
+  /** 格式化后的文件大小 */
+  size: string
+  /** 工作表总数 */
+  sheetCount: number
+  /** 当前选定工作表名称 */
+  activeSheetName: string
+  /** 创建时间（毫秒时间戳） */
+  createdAt: number
+}
+
+/** Excel 解析历史完整记录（用于恢复工作簿与筛选状态） */
+export interface ExcelHistoryRecord {
+  id: string
+  fileName: string
+  name?: string
+  size: string
+  createdAt: number
+  sheets: ExcelSheetData[]
+  filter: ExcelFilterSnapshot
+}
+
+/** 新增 Excel 解析历史记录参数 */
+export interface SaveExcelHistoryParams {
+  id: string
+  fileName: string
+  size: string
+  createdAt: number
+  sheets: ExcelSheetData[]
+  filter: ExcelFilterSnapshot
 }
 
 export interface ElectronAPI {
@@ -967,17 +1052,44 @@ export interface ElectronAPI {
 
   /**
    * 历史扫描记录，按创建时间倒序。
-   * 默认只保留最近 10 次，可在历史面板里调整。
+   * 默认保留最近 100 次，可在设置页调整。
    */
   listScanHistory: () => Promise<ScanHistoryItem[]>
   /** 读取某次历史任务的完整快照（含各机台结果与前 200 条预览） */
   loadScanHistory: (taskId: string) => Promise<ScanTask | null>
+  /** 重命名单条扫描历史记录；传入空串恢复默认标题 */
+  renameScanHistory: (
+    taskId: string,
+    name: string,
+  ) => Promise<ScanHistoryItem[]>
   /** 删除单条历史记录，连带删除其结果文件 */
   deleteScanHistory: (taskId: string) => Promise<ScanHistoryItem[]>
   /** 清空历史记录；传入 category 时仅清空该类别 */
   clearScanHistory: (category?: ScanCategory) => Promise<ScanHistoryItem[]>
   /** 历史保留条数，写入配置持久化 */
   setHistoryLimit: (limit: number) => Promise<AppSettings>
+
+  /** Excel 解析历史列表，按创建时间倒序 */
+  listExcelHistory: () => Promise<ExcelHistoryItem[]>
+  /** 读取某条 Excel 解析历史的完整记录 */
+  loadExcelHistory: (id: string) => Promise<ExcelHistoryRecord | null>
+  /** 保存一条新的 Excel 解析历史记录并按上限裁剪，返回最新列表 */
+  saveExcelHistory: (
+    params: SaveExcelHistoryParams,
+  ) => Promise<ExcelHistoryItem[]>
+  /** 静默更新指定 Excel 历史记录的筛选快照 */
+  updateExcelHistoryFilter: (
+    id: string,
+    filter: ExcelFilterSnapshot,
+  ) => Promise<ExcelHistoryItem | null>
+  /** 重命名单条 Excel 解析历史；传入空串恢复默认文件名 */
+  renameExcelHistory: (id: string, name: string) => Promise<ExcelHistoryItem[]>
+  /** 删除单条 Excel 解析历史 */
+  deleteExcelHistory: (id: string) => Promise<ExcelHistoryItem[]>
+  /** 清空全部 Excel 解析历史 */
+  clearExcelHistory: () => Promise<ExcelHistoryItem[]>
+  /** Excel 历史保留条数，写入配置持久化 */
+  setExcelHistoryLimit: (limit: number) => Promise<AppSettings>
 
   /**
    * 复制前的预检查：按勾选的机台与分组方式算出会复制多少张、建哪些子目录。
@@ -1085,9 +1197,19 @@ export const IPC_INVOKE = {
 
   listScanHistory: 'history:list',
   loadScanHistory: 'history:load',
+  renameScanHistory: 'history:rename',
   deleteScanHistory: 'history:delete',
   clearScanHistory: 'history:clear',
   setHistoryLimit: 'history:set-limit',
+
+  listExcelHistory: 'excel-history:list',
+  loadExcelHistory: 'excel-history:load',
+  saveExcelHistory: 'excel-history:save',
+  updateExcelHistoryFilter: 'excel-history:update-filter',
+  renameExcelHistory: 'excel-history:rename',
+  deleteExcelHistory: 'excel-history:delete',
+  clearExcelHistory: 'excel-history:clear',
+  setExcelHistoryLimit: 'excel-history:set-limit',
 
   previewCopyPlan: 'copy:preview',
   startCopyTask: 'copy:start',

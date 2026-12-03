@@ -1,4 +1,4 @@
-import { History, Trash2, TriangleAlert } from 'lucide-react'
+import { History, Pencil, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   ActionIcon,
@@ -27,6 +27,7 @@ import { AOI_IMAGE_DIRS, DEFAULT_AOI_IMAGE_KIND } from '@shared/ipc'
 import type { ScanCategory, ScanHistoryItem, ScanTaskStatus } from '@shared/ipc'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 import { useHistoryStore } from './historyStore'
+import { HistoryRenameInput } from './history-rename-input'
 import { ScanStatusBadge } from '../scan/components/scan-status-badge'
 import { formatDuration } from '@/utils/common'
 import { toErrorMessage } from '@/utils/error'
@@ -105,6 +106,7 @@ const HistoryPanel = ({
     error,
     loadingTaskId,
     load,
+    rename,
     remove,
     clear,
     setLoadingTask,
@@ -122,6 +124,8 @@ const HistoryPanel = ({
   const [confirmClear, { open: openConfirmClear, close: closeConfirmClear }] =
     useDisclosure(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
   const prevStatusRef = useRef<ScanTaskStatus | null>(activeStatus)
 
   useEffect(() => {
@@ -164,12 +168,34 @@ const HistoryPanel = ({
 
   const handleRemove = async (id: string): Promise<void> => {
     if (deletingId) return
+    if (editingId === id) setEditingId(null)
     setDeletingId(id)
     try {
       await remove(id)
     } finally {
       setDeletingId(null)
     }
+  }
+
+  const handleRenameCommit = async (
+    item: ScanHistoryItem,
+    rawName: string,
+  ): Promise<void> => {
+    setEditingId(null)
+    const trimmed = rawName.trim()
+    if (trimmed === (item.name ?? '')) return
+
+    setRenamingId(item.id)
+    try {
+      await rename(item.id, trimmed)
+    } finally {
+      setRenamingId(null)
+    }
+  }
+
+  const handleCloseDrawer = () => {
+    setEditingId(null)
+    closeDrawer()
   }
 
   const handleClear = (): void => {
@@ -210,7 +236,7 @@ const HistoryPanel = ({
 
       <Drawer
         opened={open}
-        onClose={closeDrawer}
+        onClose={handleCloseDrawer}
         position="right"
         size={480}
         title={
@@ -291,12 +317,27 @@ const HistoryPanel = ({
                 {visible.map((item) => {
                   const restoring = loadingTaskId === item.id
                   const deleting = deletingId === item.id
-                  const busy = restoring || deleting
+                  const renaming = renamingId === item.id
+                  const editing = editingId === item.id
+                  const busy = restoring || deleting || renaming
                   const isActive = item.id === activeId
                   const restoreDisabled = Boolean(disabledReason) || busy
                   const summaryText = summarize(item)
 
-                  const rowTrigger = (
+                  const rowTrigger = editing ? (
+                    <Stack gap={4} style={{ flex: '1 1 0', minWidth: 0 }}>
+                      <HistoryRenameInput
+                        initialValue={item.name ?? ''}
+                        placeholder={summaryText}
+                        disabled={renaming}
+                        onCommit={(next) => void handleRenameCommit(item, next)}
+                        onCancel={() => setEditingId(null)}
+                      />
+                      <Text fz="xs" c="dimmed" truncate>
+                        {summaryText}
+                      </Text>
+                    </Stack>
+                  ) : (
                     <UnstyledButton
                       type="button"
                       className={classes.trigger}
@@ -316,9 +357,20 @@ const HistoryPanel = ({
                             </Badge>
                           ) : null}
                         </Group>
-                        <Text fz="xs" fw={500} truncate>
-                          {summaryText}
-                        </Text>
+                        {item.name ? (
+                          <>
+                            <Text fz="xs" fw={600} truncate>
+                              {item.name}
+                            </Text>
+                            <Text fz="xs" c="dimmed" truncate>
+                              {summaryText}
+                            </Text>
+                          </>
+                        ) : (
+                          <Text fz="xs" fw={500} truncate>
+                            {summaryText}
+                          </Text>
+                        )}
                       </Stack>
 
                       <Stack
@@ -344,7 +396,7 @@ const HistoryPanel = ({
                       className={classes.row}
                       data-active={isActive || undefined}
                     >
-                      {disabledReason ? (
+                      {disabledReason && !editing ? (
                         <Tooltip label={disabledReason}>
                           <Box
                             style={{ flex: '1 1 0', minWidth: 0 }}
@@ -357,19 +409,35 @@ const HistoryPanel = ({
                         rowTrigger
                       )}
 
-                      <Tooltip label="删除这条记录">
-                        <ActionIcon
-                          variant="subtle"
-                          color="gray"
-                          size="sm"
-                          disabled={busy}
-                          loading={deleting}
-                          onClick={() => void handleRemove(item.id)}
-                          aria-label="删除这条记录"
-                        >
-                          <Trash2 size={14} strokeWidth={1.75} />
-                        </ActionIcon>
-                      </Tooltip>
+                      <Group gap={2} wrap="nowrap" style={{ flexShrink: 0 }}>
+                        <Tooltip label="重命名">
+                          <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            size="sm"
+                            disabled={busy || editing}
+                            loading={renaming}
+                            onClick={() => setEditingId(item.id)}
+                            aria-label="重命名这条记录"
+                          >
+                            <Pencil size={14} strokeWidth={1.75} />
+                          </ActionIcon>
+                        </Tooltip>
+
+                        <Tooltip label="删除这条记录">
+                          <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            size="sm"
+                            disabled={busy}
+                            loading={deleting}
+                            onClick={() => void handleRemove(item.id)}
+                            aria-label="删除这条记录"
+                          >
+                            <Trash2 size={14} strokeWidth={1.75} />
+                          </ActionIcon>
+                        </Tooltip>
+                      </Group>
                     </Box>
                   )
                 })}
@@ -399,7 +467,7 @@ const HistoryPanel = ({
             variant="light"
             color="gray"
             size="xs"
-            onClick={closeDrawer}
+            onClick={handleCloseDrawer}
           >
             关闭
           </Button>

@@ -16,6 +16,7 @@ import {
   Code,
   Collapse,
   Group,
+  NumberInput,
   RollingNumber,
   SegmentedControl,
   Slider,
@@ -42,6 +43,7 @@ import type {
   AppPreferences,
   CopyConflictPolicy,
   CopyLayout,
+  ExcelLayoutDirection,
   PerformanceProfile,
   PreferenceKey,
   ThemeAppearance,
@@ -49,7 +51,12 @@ import type {
   UiScale,
 } from '@shared/ipc'
 import {
+  DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE,
+  DEFAULT_EXCEL_VERTICAL_GROUP_SIZE,
   DEFAULT_PREFERENCES,
+  EXCEL_LAYOUT_DIRECTION_LABEL,
+  EXCEL_LAYOUT_DIRECTIONS,
+  EXCEL_LAYOUT_GROUP_SIZE_RANGE,
   PERFORMANCE_PROFILES,
   PERFORMANCE_PROFILE_LABEL,
   PREFERENCE_ENV,
@@ -218,6 +225,12 @@ const SettingsPage = () => {
     (state) => state.settings?.historyLimit ?? DEFAULT_HISTORY_LIMIT,
   )
   const saveHistoryLimit = useSettingsStore((state) => state.saveHistoryLimit)
+  const excelHistoryLimit = useSettingsStore(
+    (state) => state.settings?.excelHistoryLimit ?? DEFAULT_HISTORY_LIMIT,
+  )
+  const saveExcelHistoryLimit = useSettingsStore(
+    (state) => state.saveExcelHistoryLimit,
+  )
   const load = useSettingsStore((state) => state.load)
   const { showToast } = useToast()
   const [searchParams] = useSearchParams()
@@ -276,6 +289,8 @@ const SettingsPage = () => {
       scale: DEFAULT_PREFERENCES.scale,
       copyLayout: DEFAULT_PREFERENCES.copyLayout,
       copyConflict: DEFAULT_PREFERENCES.copyConflict,
+      excelLayoutDirection: DEFAULT_PREFERENCES.excelLayoutDirection,
+      excelLayoutGroupSize: DEFAULT_PREFERENCES.excelLayoutGroupSize,
       updateAutoCheckEnabled: DEFAULT_PREFERENCES.updateAutoCheckEnabled,
       debugLogEnabled: DEFAULT_PREFERENCES.debugLogEnabled,
     }
@@ -293,8 +308,12 @@ const SettingsPage = () => {
       historyLimit !== DEFAULT_HISTORY_LIMIT
         ? await saveHistoryLimit(DEFAULT_HISTORY_LIMIT)
         : true
+    const excelHistoryOk =
+      excelHistoryLimit !== DEFAULT_HISTORY_LIMIT
+        ? await saveExcelHistoryLimit(DEFAULT_HISTORY_LIMIT)
+        : true
 
-    if (!prefsOk || !historyOk) return
+    if (!prefsOk || !historyOk || !excelHistoryOk) return
 
     const hasSkippedEnv = allProfileOverridden || copyBatchOverridden
     showToast(
@@ -428,6 +447,69 @@ const SettingsPage = () => {
           />
         </SettingsGroup>
 
+        <SettingsGroup id="excel" title="Excel 解析">
+          <SettingsRow
+            label="结果排列方式"
+            help="控制工序统计块的排列方向与每组数量；在 Excel 解析页调整时也会自动同步保存。"
+          >
+            <Group gap="xs" wrap="nowrap">
+              <SettingsSegmentedControl
+                aria-label="结果排列方向"
+                value={preferences.excelLayoutDirection}
+                onChange={(value) => {
+                  const direction = value as ExcelLayoutDirection
+                  if (direction === preferences.excelLayoutDirection) return
+                  patch({
+                    excelLayoutDirection: direction,
+                    excelLayoutGroupSize:
+                      direction === 'horizontal'
+                        ? DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE
+                        : DEFAULT_EXCEL_VERTICAL_GROUP_SIZE,
+                  })
+                }}
+                data={EXCEL_LAYOUT_DIRECTIONS.map((value) => ({
+                  value,
+                  label: EXCEL_LAYOUT_DIRECTION_LABEL[value],
+                }))}
+              />
+              <NumberInput
+                size="xs"
+                w={84}
+                min={EXCEL_LAYOUT_GROUP_SIZE_RANGE.min}
+                max={EXCEL_LAYOUT_GROUP_SIZE_RANGE.max}
+                step={EXCEL_LAYOUT_GROUP_SIZE_RANGE.step}
+                allowDecimal={false}
+                allowNegative={false}
+                clampBehavior="strict"
+                value={preferences.excelLayoutGroupSize}
+                onChange={(value) => {
+                  if (typeof value === 'number') {
+                    patch({ excelLayoutGroupSize: value })
+                  }
+                }}
+                suffix={
+                  preferences.excelLayoutDirection === 'vertical'
+                    ? ' 行'
+                    : ' 列'
+                }
+                aria-label={
+                  preferences.excelLayoutDirection === 'vertical'
+                    ? '设置垂直排列行数'
+                    : '设置水平排列列数'
+                }
+              />
+            </Group>
+          </SettingsRow>
+
+          <SliderRow
+            label="历史记录保留条数"
+            help={`默认保留 ${DEFAULT_HISTORY_LIMIT} 条，超出后自动删除最旧的记录。`}
+            value={excelHistoryLimit}
+            range={HISTORY_LIMIT_RANGE}
+            onChange={(next) => void saveExcelHistoryLimit(next)}
+          />
+        </SettingsGroup>
+
         <SettingsGroup id="performance" title="性能">
           <SettingsRow
             label="性能档位"
@@ -509,7 +591,7 @@ const SettingsPage = () => {
         onClose={closeConfirmReset}
         onConfirm={() => void resetAllSettings()}
         title="重置所有设置？"
-        description="将恢复本页全部外观、扫描与复制、性能、更新与调试日志选项为默认值；扫描历史与各类别的入口和类型清单不受影响。"
+        description="将恢复本页全部外观、扫描与复制、Excel 解析、性能、更新与调试日志选项为默认值；历史记录与各类别的入口和类型清单不受影响。"
         confirmLabel="确认重置"
         confirmColor="red"
         loading={saving}

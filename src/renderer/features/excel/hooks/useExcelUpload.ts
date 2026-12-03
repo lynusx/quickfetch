@@ -2,6 +2,8 @@ import { useCallback, useState } from 'react'
 import * as XLSX from 'xlsx'
 
 import type { ExcelFile, ExcelSheet } from '../types'
+import { parseSheet } from '../pipeline'
+import { useExcelHistoryStore } from '../stores/excelHistoryStore'
 import { useExcelStore } from '../stores/excelStore'
 import { useSheetFilterStore } from '../stores/sheetFilterStore'
 import { useToast } from '@/hooks/useToast'
@@ -135,6 +137,21 @@ export const useExcelUpload = () => {
       // 换文件后清空上一份文件的筛选，让新文件重新全选
       resetFilters()
       setFile(outcome.file)
+
+      const firstSheet = outcome.file.sheets[0]
+      const parsed = firstSheet ? parseSheet(firstSheet) : null
+      void useExcelHistoryStore.getState().save({
+        id: outcome.file.id,
+        fileName: outcome.file.name,
+        size: outcome.file.size,
+        createdAt: Date.now(),
+        sheets: outcome.file.sheets,
+        filter: {
+          sheetIndex: 0,
+          selectedLines: parsed ? Array.from(parsed.lines) : [],
+          selectedDefects: parsed ? Array.from(parsed.defects) : [],
+        },
+      })
     } finally {
       setIsProcess(false)
     }

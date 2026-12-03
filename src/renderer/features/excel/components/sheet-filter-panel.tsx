@@ -26,6 +26,12 @@ import {
   getTreeSelectClassNames,
   treeSelectClasses,
 } from '@/components/tree-select'
+import { selectPreferences, useSettingsStore } from '@/features/settings'
+import {
+  DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE,
+  DEFAULT_EXCEL_VERTICAL_GROUP_SIZE,
+  EXCEL_LAYOUT_GROUP_SIZE_RANGE,
+} from '@shared/ipc'
 import { useExcelStore } from '../stores/excelStore'
 import { useSheetFilterStore } from '../stores/sheetFilterStore'
 
@@ -196,19 +202,19 @@ const SheetFilterPanel = ({
   const hasProcessStructure = useExcelStore(
     (state) => state.hasProcessStructure,
   )
+  const preferences = useSettingsStore(selectPreferences)
+  const savePreferences = useSettingsStore((state) => state.savePreferences)
+  const layoutDirection = preferences.excelLayoutDirection
+  const layoutGroupSize = preferences.excelLayoutGroupSize
   const {
     sheetIndex,
     lines,
     defects,
     selectedLines,
     selectedDefects,
-    layoutDirection,
-    layoutGroupSize,
     selectSheet,
     setSelectedLines,
     setSelectedDefects,
-    setLayoutDirection,
-    setLayoutGroupSize,
   } = useSheetFilterStore()
 
   if (sheets.length === 0) return null
@@ -392,7 +398,14 @@ const SheetFilterPanel = ({
                         value={layoutDirection}
                         onChange={(value) => {
                           if (value === 'vertical' || value === 'horizontal') {
-                            setLayoutDirection(value)
+                            if (value === layoutDirection) return
+                            void savePreferences({
+                              excelLayoutDirection: value,
+                              excelLayoutGroupSize:
+                                value === 'horizontal'
+                                  ? DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE
+                                  : DEFAULT_EXCEL_VERTICAL_GROUP_SIZE,
+                            })
                           }
                         }}
                         data={[
@@ -405,16 +418,18 @@ const SheetFilterPanel = ({
                         size="sm"
                         miw={76}
                         style={{ flex: 1 }}
-                        min={1}
-                        max={20}
-                        step={1}
+                        min={EXCEL_LAYOUT_GROUP_SIZE_RANGE.min}
+                        max={EXCEL_LAYOUT_GROUP_SIZE_RANGE.max}
+                        step={EXCEL_LAYOUT_GROUP_SIZE_RANGE.step}
                         allowDecimal={false}
                         allowNegative={false}
                         clampBehavior="strict"
                         value={layoutGroupSize}
                         onChange={(value) => {
                           if (typeof value === 'number') {
-                            setLayoutGroupSize(value)
+                            void savePreferences({
+                              excelLayoutGroupSize: value,
+                            })
                           }
                         }}
                         suffix={layoutDirection === 'vertical' ? ' 行' : ' 列'}

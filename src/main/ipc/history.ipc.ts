@@ -12,6 +12,13 @@ export const registerHistoryIpc = (): void => {
     getArchive().load(taskId),
   )
 
+  handle('renameScanHistory', async (_event, taskId: string, name: string) => {
+    const archive = getArchive()
+
+    await archive.rename(taskId, name)
+    return archive.list()
+  })
+
   handle('deleteScanHistory', async (_event, taskId: string) => {
     const archive = getArchive()
 
