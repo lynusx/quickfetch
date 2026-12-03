@@ -3173,7 +3173,7 @@ const logIpcTests = async () => {
     )
   })
 
-  await test('settings: performanceProfile 归一化与 copyBatchSize 5-20 步长 5 截断', async () => {
+  await test('settings: performanceProfile 归一化与 copyBatchSize 5-20 步长 1 截断', async () => {
     const defaults = normalizePreferences(undefined)
     assert.equal(defaults.performanceProfile, 'standard')
     assert.equal(defaults.copyBatchSize, 5)
@@ -3193,7 +3193,8 @@ const logIpcTests = async () => {
     )
 
     assert.equal(normalizePreferences({ copyBatchSize: 1 }).copyBatchSize, 5)
-    assert.equal(normalizePreferences({ copyBatchSize: 8 }).copyBatchSize, 10)
+    assert.equal(normalizePreferences({ copyBatchSize: 8 }).copyBatchSize, 8)
+    assert.equal(normalizePreferences({ copyBatchSize: 8.6 }).copyBatchSize, 9)
     assert.equal(normalizePreferences({ copyBatchSize: 15 }).copyBatchSize, 15)
     assert.equal(normalizePreferences({ copyBatchSize: 50 }).copyBatchSize, 20)
   })
@@ -4218,7 +4219,7 @@ const scanScopeTests = async () => {
     ])
     assert.deepEqual(partialView.params.slots, [])
     assert.equal(partialView.params.aoiImageKind, 'partial')
-    assert.ok(partialView.summarySegments.includes('局部'))
+    assert.ok(partialView.summarySegments.includes('SaveSmallImages'))
 
     aoi.setImageKind('whole')
     assert.notEqual(

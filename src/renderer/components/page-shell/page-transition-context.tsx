@@ -47,10 +47,7 @@ export const PageTransitionItem = ({
   return (
     <div
       key={transitionKey}
-      className={cn(
-        transitionKey > 0 && classes.pageEnter,
-        className,
-      )}
+      className={cn(transitionKey > 0 && classes.pageEnter, className)}
     >
       {children}
     </div>
