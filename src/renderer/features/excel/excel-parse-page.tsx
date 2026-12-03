@@ -1,3 +1,5 @@
+import { Box, Transition } from '@mantine/core'
+
 import { HelpTip } from '@/components/help-tip/help-tip'
 import { PageShell } from '@/components/page-shell/page-shell'
 import ExcelUploadZone from './components/excel-upload-zone'
@@ -19,10 +21,29 @@ const ExcelParsePage = () => {
           分组统计；可按线别与不良项筛选后复制到剪贴板或导出为 xlsx 文件。
         </HelpTip>
       }
-      actions={file ? <WorkbookHeaderBar /> : undefined}
+      actions={
+        <Transition mounted={Boolean(file)} transition="fade" duration={150}>
+          {(styles) => (
+            <Box style={styles}>
+              <WorkbookHeaderBar />
+            </Box>
+          )}
+        </Transition>
+      }
       fillViewport
     >
-      {file ? <ExcelViewer /> : <ExcelUploadZone />}
+      <Box
+        key={file ? 'viewer' : 'upload'}
+        className="app-panel-enter"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        {file ? <ExcelViewer /> : <ExcelUploadZone />}
+      </Box>
     </PageShell>
   )
 }

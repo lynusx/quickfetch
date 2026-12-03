@@ -21,6 +21,8 @@ interface PageShellProps {
    *（如 Excel 解析工作区，避免双滚动条与魔法高度计算）。
    */
   fillViewport?: boolean
+  /** 吸附在内容区底部的固定插槽（不随 ScrollArea 滚动，左右与正文内边距对齐） */
+  footer?: ReactNode
   children: ReactNode
 }
 
@@ -35,6 +37,7 @@ export const PageShell = ({
   description,
   contentMaxWidth,
   fillViewport = false,
+  footer,
   children,
 }: PageShellProps) => (
   <Box className={classes.shell}>
@@ -97,8 +100,7 @@ export const PageShell = ({
               maw={contentMaxWidth}
               mx={contentMaxWidth ? 'auto' : undefined}
               px="lg"
-              pt="md"
-              pb={72}
+              py="md"
             >
               {description ? (
                 <Text fz="xs" c="dimmed" mb="md">
@@ -110,6 +112,16 @@ export const PageShell = ({
           </PageTransitionItem>
         </ScrollArea>
       )}
+      {footer ? (
+        <Box
+          className={classes.footer}
+          maw={contentMaxWidth}
+          mx={contentMaxWidth ? 'auto' : undefined}
+          px="lg"
+        >
+          {footer}
+        </Box>
+      ) : null}
     </Box>
   </Box>
 )

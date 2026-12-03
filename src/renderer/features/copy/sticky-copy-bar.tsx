@@ -19,6 +19,7 @@ import {
   Loader,
   Paper,
   Progress,
+  RollingNumber,
   ScrollArea,
   Stack,
   Text,
@@ -38,7 +39,7 @@ import {
   canCopyScanStatus,
 } from '@shared/ipc'
 
-import { previewSizeLabel } from './copyReadModel'
+import { previewSizeLabel, previewSizeNumeric } from './copyReadModel'
 import { useImageCopy } from './useImageCopy'
 import classes from './sticky-copy-bar.module.css'
 
@@ -102,6 +103,7 @@ export const StickyCopyBar = ({
   } = readModel
 
   const sizeLabel = previewSizeLabel(preview, previewing)
+  const sizeNumeric = previewSizeNumeric(preview)
   const failedCount = copyTask?.progress.failed ?? 0
   const hasCopyFailures = copyFinished && failedCount > 0
   const copySucceededClean =
@@ -154,7 +156,17 @@ export const StickyCopyBar = ({
       }
     >
       {copyFinished ? '重新复制' : '开始复制'}
-      {pickedCount > 0 ? ` (${pickedCount}张)` : ''}
+      {pickedCount > 0 ? (
+        <>
+          {' ('}
+          <RollingNumber
+            value={pickedCount}
+            animationDuration={reducedMotion ? 0 : 220}
+            tabularNumbers
+          />
+          {'张)'}
+        </>
+      ) : null}
     </Button>
   )
 
@@ -168,232 +180,288 @@ export const StickyCopyBar = ({
       >
         {(transitionStyles) => (
           <div className={classes.bar} style={transitionStyles}>
-            <Paper
-              withBorder
-              radius="md"
-              shadow="md"
-              p="md"
-              className={classes.card}
-            >
-              <Stack gap="sm">
+            <Paper shadow="sm" py="sm" px="md" className={classes.card}>
+              <Box
+                key={copyRunning || copyPaused ? 'progress' : 'idle'}
+                className="app-fade-enter"
+              >
                 {!copyRunning && !copyPaused ? (
                   <>
-                    <Group gap="xs" wrap="wrap" miw={0}>
-                      <TextInput
-                        value={activeDir ?? ''}
-                        placeholder="点击选择复制目标目录…"
-                        aria-label="复制目标目录"
-                        variant="filled"
-                        readOnly
-                        title={activeDir || undefined}
-                        disabled={copyBusy}
-                        leftSection={
-                          <FolderOpen size={14} strokeWidth={1.75} />
-                        }
-                        leftSectionPointerEvents="none"
-                        onClick={() => void handlePickTarget()}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            void handlePickTarget()
-                          }
-                        }}
-                        className="dir-input"
-                        styles={{
-                          input: {
-                            cursor: copyBusy ? 'not-allowed' : 'pointer',
-                          },
-                        }}
-                        style={{ flex: '1 1 220px', minWidth: 0 }}
-                      />
-
-                      <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
-                        <Button
-                          variant="light"
-                          color="gray"
-                          type="button"
+                    <Stack gap="sm">
+                      <Group gap="xs" wrap="wrap" miw={0}>
+                        <TextInput
+                          value={activeDir ?? ''}
+                          placeholder="点击选择复制目标目录…"
+                          aria-label="复制目标目录"
+                          variant="filled"
+                          readOnly
+                          title={activeDir || undefined}
                           disabled={copyBusy}
+                          leftSection={
+                            <FolderOpen size={14} strokeWidth={1.75} />
+                          }
+                          leftSectionPointerEvents="none"
                           onClick={() => void handlePickTarget()}
-                        >
-                          {activeDir ? '更换目录' : '选择目录'}
-                        </Button>
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault()
+                              void handlePickTarget()
+                            }
+                          }}
+                          className="dir-input"
+                          styles={{
+                            input: {
+                              cursor: copyBusy ? 'not-allowed' : 'pointer',
+                            },
+                          }}
+                          style={{ flex: '1 1 220px', minWidth: 0 }}
+                        />
 
-                        {activeDir && copyFinished ? (
-                          <Tooltip label="在文件资源管理器中打开目标目录">
-                            <Button
-                              variant="light"
-                              color="gray"
-                              type="button"
-                              onClick={() => void handleReveal()}
-                              leftSection={
-                                <ExternalLink size={14} strokeWidth={1.75} />
-                              }
-                            >
-                              打开
-                            </Button>
-                          </Tooltip>
-                        ) : null}
+                        <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+                          <Button
+                            variant="light"
+                            color="gray"
+                            type="button"
+                            disabled={copyBusy}
+                            onClick={() => void handlePickTarget()}
+                          >
+                            {activeDir ? '更换目录' : '选择目录'}
+                          </Button>
 
-                        {startDisabled && startDisabledReason ? (
-                          <Tooltip label={startDisabledReason}>
-                            <Box component="span" tabIndex={0}>
-                              {startButton}
-                            </Box>
-                          </Tooltip>
-                        ) : (
-                          startButton
-                        )}
+                          {activeDir && copyFinished ? (
+                            <Tooltip label="在文件资源管理器中打开目标目录">
+                              <Button
+                                variant="light"
+                                color="gray"
+                                type="button"
+                                onClick={() => void handleReveal()}
+                                leftSection={
+                                  <ExternalLink size={14} strokeWidth={1.75} />
+                                }
+                              >
+                                打开
+                              </Button>
+                            </Tooltip>
+                          ) : null}
+
+                          {startDisabled && startDisabledReason ? (
+                            <Tooltip label={startDisabledReason}>
+                              <Box component="span" tabIndex={0}>
+                                {startButton}
+                              </Box>
+                            </Tooltip>
+                          ) : (
+                            startButton
+                          )}
+                        </Group>
                       </Group>
-                    </Group>
 
-                    <Group justify="space-between" gap="xs" wrap="wrap">
-                      <Group gap="xs" wrap="wrap">
-                        <Text fz="sm" c="dimmed" className="tabular">
-                          已选 {selectedCount}/{machineStats.length} 台
-                          {sizeLabel ? ` · 预估 ${sizeLabel}` : ''} ·{' '}
-                          {COPY_LAYOUT_LABEL[layout]} ·{' '}
-                          {COPY_CONFLICT_LABEL[conflict]}
-                        </Text>
-                        {copySucceededClean && copyTask ? (
-                          <Group gap={4}>
-                            <CircleCheck
-                              size={14}
-                              strokeWidth={1.75}
-                              className={classes.doneIcon}
+                      <Group justify="space-between" gap="xs" wrap="wrap">
+                        <Group gap="xs" wrap="wrap">
+                          <Text fz="sm" c="dimmed" className="tabular">
+                            已选{' '}
+                            <RollingNumber
+                              value={selectedCount}
+                              animationDuration={reducedMotion ? 0 : 220}
+                              tabularNumbers
                             />
-                            <Text fz="sm" c="green" className="tabular">
-                              已复制 {copyTask.progress.copied} 张
-                              {copyTask.progress.alreadyExists > 0
-                                ? ` · 已存在 ${copyTask.progress.alreadyExists}`
-                                : ''}
-                              {copyTask.progress.skipped > 0
-                                ? ` · 跳过 ${copyTask.progress.skipped}`
-                                : ''}
-                            </Text>
-                          </Group>
-                        ) : null}
-                      </Group>
-                      <Button
-                        variant="subtle"
-                        color="gray"
-                        size="xs"
-                        component={Link}
-                        to={ROUTES.SETTINGS}
-                      >
-                        设置
-                      </Button>
-                    </Group>
-
-                    {hasCopyFailures && copyTask ? (
-                      <Stack gap="xs">
-                        <Alert
-                          color="yellow"
-                          variant="light"
-                          py="xs"
-                          icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-                        >
-                          <Group justify="space-between" gap="xs" wrap="wrap">
-                            <Text fz="xs">
-                              已复制 {copyTask.progress.copied} 张，
-                              <Text span fw={600}>
-                                {failedCount} 张复制失败
+                            /{machineStats.length} 台
+                            {sizeNumeric ? (
+                              <Text
+                                component="span"
+                                inherit
+                                className={
+                                  previewing
+                                    ? classes.sizePending
+                                    : classes.sizeValue
+                                }
+                              >
+                                {' · 预估 '}
+                                <RollingNumber
+                                  value={sizeNumeric.value}
+                                  decimalScale={sizeNumeric.decimals}
+                                  fixedDecimalScale={sizeNumeric.decimals > 0}
+                                  animationDuration={reducedMotion ? 0 : 220}
+                                  tabularNumbers
+                                />{' '}
+                                <Text
+                                  component="span"
+                                  inherit
+                                  key={sizeNumeric.unit}
+                                  className="app-fade-enter"
+                                >
+                                  {sizeNumeric.unit}
+                                </Text>
                               </Text>
-                              {copyTask.progress.alreadyExists > 0
-                                ? `（已存在 ${copyTask.progress.alreadyExists}）`
-                                : ''}
-                            </Text>
-                            <Group gap="xs" style={{ flexShrink: 0 }}>
-                              {copyTask.failures.length > 0 ? (
+                            ) : sizeLabel ? (
+                              ` · 预估 ${sizeLabel}`
+                            ) : null}{' '}
+                            · {COPY_LAYOUT_LABEL[layout]} ·{' '}
+                            {COPY_CONFLICT_LABEL[conflict]}
+                          </Text>
+                          {copySucceededClean && copyTask ? (
+                            <Group gap={4}>
+                              <CircleCheck
+                                size={14}
+                                strokeWidth={1.75}
+                                className={classes.doneIcon}
+                              />
+                              <Text fz="sm" c="green" className="tabular">
+                                已复制 {copyTask.progress.copied} 张
+                                {copyTask.progress.alreadyExists > 0
+                                  ? ` · 已存在 ${copyTask.progress.alreadyExists}`
+                                  : ''}
+                                {copyTask.progress.skipped > 0
+                                  ? ` · 跳过 ${copyTask.progress.skipped}`
+                                  : ''}
+                              </Text>
+                            </Group>
+                          ) : null}
+                        </Group>
+                        <Button
+                          variant="subtle"
+                          color="gray"
+                          size="xs"
+                          component={Link}
+                          to={ROUTES.SETTINGS}
+                        >
+                          设置
+                        </Button>
+                      </Group>
+                    </Stack>
+
+                    <Collapse
+                      expanded={Boolean(hasCopyFailures && copyTask)}
+                      keepMounted={false}
+                      transitionDuration={180}
+                    >
+                      {copyTask ? (
+                        <Box pt="sm">
+                          <Alert
+                            color="yellow"
+                            variant="light"
+                            py="xs"
+                            icon={
+                              <TriangleAlert size={14} strokeWidth={1.75} />
+                            }
+                          >
+                            <Group justify="space-between" gap="xs" wrap="wrap">
+                              <Text fz="xs">
+                                已复制 {copyTask.progress.copied} 张，
+                                <Text span fw={600}>
+                                  {failedCount} 张复制失败
+                                </Text>
+                                {copyTask.progress.alreadyExists > 0
+                                  ? `（已存在 ${copyTask.progress.alreadyExists}）`
+                                  : ''}
+                              </Text>
+                              <Group gap="xs" style={{ flexShrink: 0 }}>
+                                {copyTask.failures.length > 0 ? (
+                                  <Button
+                                    type="button"
+                                    variant="subtle"
+                                    color="gray"
+                                    size="compact-xs"
+                                    onClick={() =>
+                                      setShowFailures(!showFailures)
+                                    }
+                                  >
+                                    {showFailures ? '收起明细' : '查看明细'}
+                                  </Button>
+                                ) : null}
                                 <Button
                                   type="button"
-                                  variant="subtle"
-                                  color="gray"
+                                  variant="light"
+                                  color="red"
                                   size="compact-xs"
-                                  onClick={() => setShowFailures(!showFailures)}
+                                  disabled={copyBusy}
+                                  leftSection={
+                                    <RotateCcw size={12} strokeWidth={1.75} />
+                                  }
+                                  onClick={() => void handleRetry()}
                                 >
-                                  {showFailures ? '收起明细' : '查看明细'}
+                                  重试失败项（{failedCount}）
                                 </Button>
-                              ) : null}
+                              </Group>
+                            </Group>
+                          </Alert>
+
+                          <Collapse
+                            expanded={
+                              showFailures && copyTask.failures.length > 0
+                            }
+                            keepMounted={false}
+                          >
+                            <Box pt="xs">
+                              <ScrollArea.Autosize
+                                mah={160}
+                                type="auto"
+                                scrollbarSize={6}
+                                className={classes.failureList}
+                              >
+                                {copyTask.failures.map((failure) => (
+                                  <Stack
+                                    key={`${failure.path}-${failure.to}`}
+                                    gap={2}
+                                    className={classes.failureRow}
+                                  >
+                                    <Text
+                                      fz="xs"
+                                      ff="monospace"
+                                      truncate
+                                      title={failure.path}
+                                    >
+                                      {failure.path}
+                                    </Text>
+                                    <Text
+                                      fz="xs"
+                                      c="red"
+                                      truncate
+                                      title={failure.reason}
+                                    >
+                                      {failure.reason}
+                                    </Text>
+                                  </Stack>
+                                ))}
+                              </ScrollArea.Autosize>
+                            </Box>
+                          </Collapse>
+                        </Box>
+                      ) : null}
+                    </Collapse>
+
+                    <Collapse
+                      expanded={Boolean(copyError)}
+                      keepMounted={false}
+                      transitionDuration={180}
+                    >
+                      {copyError ? (
+                        <Box pt="sm">
+                          <Alert
+                            color="red"
+                            variant="light"
+                            py="xs"
+                            icon={
+                              <TriangleAlert size={14} strokeWidth={1.75} />
+                            }
+                          >
+                            <Group gap="xs" wrap="wrap">
+                              <Text fz="xs">复制失败：{copyError}</Text>
                               <Button
                                 type="button"
                                 variant="light"
                                 color="red"
                                 size="compact-xs"
                                 disabled={copyBusy}
-                                leftSection={
-                                  <RotateCcw size={12} strokeWidth={1.75} />
-                                }
-                                onClick={() => void handleRetry()}
+                                onClick={handleErrorRetry}
                               >
-                                重试失败项（{failedCount}）
+                                重试
                               </Button>
                             </Group>
-                          </Group>
-                        </Alert>
-
-                        <Collapse
-                          expanded={
-                            showFailures && copyTask.failures.length > 0
-                          }
-                          keepMounted={false}
-                        >
-                          <ScrollArea.Autosize
-                            mah={160}
-                            type="auto"
-                            scrollbarSize={6}
-                            className={classes.failureList}
-                          >
-                            {copyTask.failures.map((failure) => (
-                              <Stack
-                                key={`${failure.path}-${failure.to}`}
-                                gap={2}
-                                className={classes.failureRow}
-                              >
-                                <Text
-                                  fz="xs"
-                                  ff="monospace"
-                                  truncate
-                                  title={failure.path}
-                                >
-                                  {failure.path}
-                                </Text>
-                                <Text
-                                  fz="xs"
-                                  c="red"
-                                  truncate
-                                  title={failure.reason}
-                                >
-                                  {failure.reason}
-                                </Text>
-                              </Stack>
-                            ))}
-                          </ScrollArea.Autosize>
-                        </Collapse>
-                      </Stack>
-                    ) : null}
-
-                    {copyError ? (
-                      <Alert
-                        color="red"
-                        variant="light"
-                        py="xs"
-                        icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-                      >
-                        <Group gap="xs" wrap="wrap">
-                          <Text fz="xs">复制失败：{copyError}</Text>
-                          <Button
-                            type="button"
-                            variant="light"
-                            color="red"
-                            size="compact-xs"
-                            disabled={copyBusy}
-                            onClick={handleErrorRetry}
-                          >
-                            重试
-                          </Button>
-                        </Group>
-                      </Alert>
-                    ) : null}
+                          </Alert>
+                        </Box>
+                      ) : null}
+                    </Collapse>
                   </>
                 ) : (
                   <Stack gap="xs">
@@ -404,9 +472,14 @@ export const StickyCopyBar = ({
                           {copyPaused ? '复制已暂停' : '正在复制到本地…'}
                         </Text>
                       </Group>
-                      <Text fz="sm" fw={700} className="tabular">
-                        {copyPercent}%
-                      </Text>
+                      <RollingNumber
+                        value={copyPercent}
+                        suffix="%"
+                        animationDuration={reducedMotion ? 0 : 150}
+                        tabularNumbers
+                        fz="sm"
+                        fw={700}
+                      />
                     </Group>
 
                     <Progress
@@ -462,7 +535,7 @@ export const StickyCopyBar = ({
                     </Group>
                   </Stack>
                 )}
-              </Stack>
+              </Box>
             </Paper>
           </div>
         )}

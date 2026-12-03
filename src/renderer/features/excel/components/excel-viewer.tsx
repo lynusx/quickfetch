@@ -161,6 +161,8 @@ const ExcelViewer = () => {
           />
 
           <PanelBody
+            key={hasResultData ? 'table' : 'empty'}
+            className="app-fade-enter"
             style={{
               flex: 1,
               minHeight: 0,

@@ -17,14 +17,16 @@ import {
   Group,
   Loader,
   Progress,
+  RollingNumber,
   Stack,
   Table,
   Text,
   Tooltip,
 } from '@mantine/core'
+import { useReducedMotion } from '@mantine/hooks'
 
 import { Panel } from '@/components/panel'
-import { StickyCopyBar, useCopyTableSelection } from '@/features/copy'
+import { useCopyTableSelection } from '@/features/copy'
 import type { ScanCategory, ScanTask } from '@shared/ipc'
 
 import { deriveScanTaskView, elapsedLabel } from '../scanReadModel'
@@ -56,11 +58,6 @@ interface ScanTaskPanelProps {
   other?: ScanTask | null
   otherLabel?: string | null
   networkHint: string
-  showToast: (
-    title: string,
-    message: string,
-    type: 'success' | 'error' | 'info',
-  ) => void
   onStart: () => void
   onPause: () => void
   onResume: () => void
@@ -83,13 +80,13 @@ export const ScanTaskPanel = ({
   other,
   otherLabel,
   networkHint,
-  showToast,
   onStart,
   onPause,
   onResume,
   onCancel,
   onClear,
 }: ScanTaskPanelProps) => {
+  const reducedMotion = useReducedMotion()
   const view = deriveScanTaskView(task)
   const {
     machines,
@@ -169,11 +166,15 @@ export const ScanTaskPanel = ({
   )
 
   return (
-    <Stack gap="md">
-      <Panel p="md">
-        <Stack gap="md">
-          {busy ? (
-            <Stack gap="xs">
+    <Panel p="md">
+      <Stack gap="md">
+        <Box>
+          <Collapse
+            expanded={busy}
+            transitionDuration={200}
+            transitionTimingFunction="cubic-bezier(0.2, 0, 0, 1)"
+          >
+            <Stack gap="xs" pb="xs">
               <Group justify="space-between" gap="sm" wrap="nowrap">
                 <Group gap="xs" miw={0}>
                   {task.status !== 'paused' ? <Loader size={14} /> : null}
@@ -181,9 +182,14 @@ export const ScanTaskPanel = ({
                     {progressHeadline}
                   </Text>
                 </Group>
-                <Text fz="sm" fw={700} className="tabular">
-                  {task.progress.percent}%
-                </Text>
+                <RollingNumber
+                  value={task.progress.percent}
+                  suffix="%"
+                  animationDuration={reducedMotion ? 0 : 150}
+                  tabularNumbers
+                  fz="sm"
+                  fw={700}
+                />
               </Group>
 
               <Progress
@@ -192,50 +198,49 @@ export const ScanTaskPanel = ({
                 color={task.status === 'paused' ? 'yellow' : undefined}
                 animated={task.status === 'running'}
               />
+            </Stack>
+          </Collapse>
 
-              <Group justify="space-between" gap="sm" wrap="wrap">
-                {metricsSummary}
-                <Group gap="xs">
-                  {task.status === 'paused' ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="light"
-                      disabled={acting}
-                      leftSection={<Play size={13} strokeWidth={1.75} />}
-                      onClick={onResume}
-                    >
-                      继续
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="light"
-                      onClick={onPause}
-                      disabled={acting || task.status !== 'running'}
-                      leftSection={<Pause size={13} strokeWidth={1.75} />}
-                    >
-                      暂停
-                    </Button>
-                  )}
+          <Group justify="space-between" gap="sm" wrap="wrap">
+            {metricsSummary}
+            {busy ? (
+              <Group gap="xs">
+                {task.status === 'paused' ? (
                   <Button
                     type="button"
                     size="xs"
                     variant="light"
-                    color="red"
                     disabled={acting}
-                    leftSection={<Square size={13} strokeWidth={1.75} />}
-                    onClick={onCancel}
+                    leftSection={<Play size={13} strokeWidth={1.75} />}
+                    onClick={onResume}
                   >
-                    取消
+                    继续
                   </Button>
-                </Group>
+                ) : (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="light"
+                    onClick={onPause}
+                    disabled={acting || task.status !== 'running'}
+                    leftSection={<Pause size={13} strokeWidth={1.75} />}
+                  >
+                    暂停
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="light"
+                  color="red"
+                  disabled={acting}
+                  leftSection={<Square size={13} strokeWidth={1.75} />}
+                  onClick={onCancel}
+                >
+                  取消
+                </Button>
               </Group>
-            </Stack>
-          ) : (
-            <Group justify="space-between" gap="sm" wrap="wrap">
-              {metricsSummary}
+            ) : (
               <Group gap="xs">
                 {!canStart && startDisabledReason ? (
                   <Tooltip label={startDisabledReason}>
@@ -256,11 +261,11 @@ export const ScanTaskPanel = ({
                   clearButton
                 )}
               </Group>
-            </Group>
-          )}
+            )}
+          </Group>
 
           <Collapse expanded={hasCallout} keepMounted={false}>
-            <Stack gap="xs">
+            <Stack gap="xs" pt="md">
               {other && otherLabel ? (
                 <Alert
                   color="blue"
@@ -326,155 +331,145 @@ export const ScanTaskPanel = ({
               ) : null}
             </Stack>
           </Collapse>
+        </Box>
 
-          {task.status !== 'pending' && view.rows.length > 0 ? (
-            <Table.ScrollContainer minWidth={480}>
-              <Table withTableBorder highlightOnHover layout="fixed">
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th w={40}>
-                      <Tooltip label="全选/取消已命中的机台">
-                        <Box
-                          component="span"
-                          style={{ display: 'inline-flex' }}
-                        >
-                          <Checkbox
-                            size="xs"
-                            checked={allSelectableChecked}
-                            indeterminate={
-                              !allSelectableChecked && someSelectableChecked
-                            }
-                            disabled={
-                              copyLocked || selectableMachines.length === 0
-                            }
-                            onChange={(event) =>
-                              toggleAll(event.currentTarget.checked)
-                            }
-                            aria-label="全选或取消已命中的机台"
-                          />
-                        </Box>
-                      </Tooltip>
-                    </Table.Th>
-                    <Table.Th w="24%">机台</Table.Th>
-                    <Table.Th>状态</Table.Th>
-                    <Table.Th ta="right" w={84}>
-                      数量
-                    </Table.Th>
-                    <Table.Th ta="right" w={96}>
-                      大小
-                    </Table.Th>
-                    <Table.Th ta="right" w={84}>
-                      用时
-                    </Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
+        {task.status !== 'pending' && view.rows.length > 0 ? (
+          <Table.ScrollContainer minWidth={480} className="app-fade-enter">
+            <Table withTableBorder highlightOnHover layout="fixed">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th w={40}>
+                    <Tooltip label="全选/取消已命中的机台">
+                      <Box component="span" style={{ display: 'inline-flex' }}>
+                        <Checkbox
+                          size="xs"
+                          checked={allSelectableChecked}
+                          indeterminate={
+                            !allSelectableChecked && someSelectableChecked
+                          }
+                          disabled={
+                            copyLocked || selectableMachines.length === 0
+                          }
+                          onChange={(event) =>
+                            toggleAll(event.currentTarget.checked)
+                          }
+                          aria-label="全选或取消已命中的机台"
+                        />
+                      </Box>
+                    </Tooltip>
+                  </Table.Th>
+                  <Table.Th w="24%">机台</Table.Th>
+                  <Table.Th>状态</Table.Th>
+                  <Table.Th ta="right" w={84}>
+                    数量
+                  </Table.Th>
+                  <Table.Th ta="right" w={96}>
+                    大小
+                  </Table.Th>
+                  <Table.Th ta="right" w={84}>
+                    用时
+                  </Table.Th>
+                </Table.Tr>
+              </Table.Thead>
 
-                <Table.Tbody>
-                  {view.rows.map((row) => {
-                    const hasImages = selectableSet.has(row.machine)
-                    const isChecked = machines.includes(row.machine)
-                    const rowClickable = hasImages && !copyLocked
-                    const statusContent = (
-                      <Group gap="xs" wrap="nowrap" miw={0}>
-                        {row.scanning ? (
-                          <Loader size={12} />
+              <Table.Tbody>
+                {view.rows.map((row) => {
+                  const hasImages = selectableSet.has(row.machine)
+                  const isChecked = machines.includes(row.machine)
+                  const rowClickable = hasImages && !copyLocked
+                  const statusContent = (
+                    <Group gap="xs" wrap="nowrap" miw={0}>
+                      {row.scanning ? (
+                        <Loader size={12} />
+                      ) : (
+                        <ColorSwatch
+                          color={DOT_COLOR[row.tone] ?? DOT_COLOR.muted}
+                          size={7}
+                          withShadow={false}
+                          style={{ flexShrink: 0 }}
+                        />
+                      )}
+                      <Text
+                        fz="sm"
+                        c={
+                          row.scanning
+                            ? 'dimmed'
+                            : (STATUS_TEXT_COLOR[row.tone] ?? 'dimmed')
+                        }
+                        truncate
+                      >
+                        {row.statusText}
+                      </Text>
+                    </Group>
+                  )
+
+                  return (
+                    <Table.Tr
+                      key={row.machine}
+                      className="app-fade-enter"
+                      onClick={
+                        rowClickable
+                          ? () => toggleMachine(row.machine, !isChecked)
+                          : undefined
+                      }
+                      style={{
+                        cursor: rowClickable ? 'pointer' : undefined,
+                      }}
+                    >
+                      <Table.Td onClick={(event) => event.stopPropagation()}>
+                        <Checkbox
+                          size="xs"
+                          checked={isChecked}
+                          disabled={!hasImages || copyLocked}
+                          aria-label={`选择机台 ${row.machine}`}
+                          onChange={(event) =>
+                            toggleMachine(
+                              row.machine,
+                              event.currentTarget.checked,
+                            )
+                          }
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <Text fz="xs" ff="monospace" truncate>
+                          {row.machine}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        {row.detail ? (
+                          <Tooltip label={row.detail}>{statusContent}</Tooltip>
                         ) : (
-                          <ColorSwatch
-                            color={DOT_COLOR[row.tone] ?? DOT_COLOR.muted}
-                            size={7}
-                            withShadow={false}
-                            style={{ flexShrink: 0 }}
-                          />
+                          statusContent
                         )}
+                      </Table.Td>
+                      <Table.Td ta="right">
                         <Text
                           fz="sm"
-                          c={
-                            row.scanning
-                              ? 'dimmed'
-                              : (STATUS_TEXT_COLOR[row.tone] ?? 'dimmed')
-                          }
-                          truncate
+                          fw={500}
+                          className="tabular"
+                          c={hasImages ? undefined : 'dimmed'}
                         >
-                          {row.statusText}
+                          {row.imagesText}
                         </Text>
-                      </Group>
-                    )
-
-                    return (
-                      <Table.Tr
-                        key={row.machine}
-                        onClick={
-                          rowClickable
-                            ? () => toggleMachine(row.machine, !isChecked)
-                            : undefined
-                        }
-                        style={{
-                          cursor: rowClickable ? 'pointer' : undefined,
-                        }}
-                      >
-                        <Table.Td onClick={(event) => event.stopPropagation()}>
-                          <Checkbox
-                            size="xs"
-                            checked={isChecked}
-                            disabled={!hasImages || copyLocked}
-                            aria-label={`选择机台 ${row.machine}`}
-                            onChange={(event) =>
-                              toggleMachine(
-                                row.machine,
-                                event.currentTarget.checked,
-                              )
-                            }
-                          />
-                        </Table.Td>
-                        <Table.Td>
-                          <Text fz="xs" ff="monospace" truncate>
-                            {row.machine}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td>
-                          {row.detail ? (
-                            <Tooltip label={row.detail}>
-                              {statusContent}
-                            </Tooltip>
-                          ) : (
-                            statusContent
-                          )}
-                        </Table.Td>
-                        <Table.Td ta="right">
-                          <Text
-                            fz="sm"
-                            fw={500}
-                            className="tabular"
-                            c={hasImages ? undefined : 'dimmed'}
-                          >
-                            {row.imagesText}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td ta="right">
-                          <Text fz="sm" c="dimmed" className="tabular">
-                            {row.sizeText}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td ta="right">
-                          <Text fz="sm" c="dimmed" className="tabular">
-                            {row.elapsedText}
-                          </Text>
-                        </Table.Td>
-                      </Table.Tr>
-                    )
-                  })}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
-          ) : null}
-        </Stack>
-      </Panel>
-
-      <StickyCopyBar
-        category={category}
-        visible={task.totalImages > 0}
-        showToast={showToast}
-      />
-    </Stack>
+                      </Table.Td>
+                      <Table.Td ta="right">
+                        <Text fz="sm" c="dimmed" className="tabular">
+                          {row.sizeText}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td ta="right">
+                        <Text fz="sm" c="dimmed" className="tabular">
+                          {row.elapsedText}
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  )
+                })}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        ) : null}
+      </Stack>
+    </Panel>
   )
 }

@@ -1,5 +1,14 @@
 import { FileSpreadsheet, TriangleAlert, Upload, X } from 'lucide-react'
-import { Alert, Button, Center, EmptyState, Stack, Text } from '@mantine/core'
+import {
+  Alert,
+  Box,
+  Button,
+  Center,
+  Collapse,
+  EmptyState,
+  Stack,
+  Text,
+} from '@mantine/core'
 import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
 
 import { MAX_EXCEL_SIZE_BYTES, MAX_EXCEL_SIZE_LABEL } from '../constants'
@@ -15,7 +24,7 @@ const ExcelUploadZone = () => {
   const { isProcess, uploadError, uploadFile } = useExcelUpload()
 
   return (
-    <Stack gap="sm" style={{ flex: 1, minHeight: 0 }}>
+    <Stack gap={0} style={{ flex: 1, minHeight: 0 }}>
       <Dropzone
         accept={EXCEL_MIME_TYPES}
         maxSize={MAX_EXCEL_SIZE_BYTES}
@@ -86,18 +95,26 @@ const ExcelUploadZone = () => {
         </Center>
       </Dropzone>
 
-      {uploadError ? (
-        <Alert
-          color="red"
-          variant="light"
-          py="xs"
-          role="alert"
-          style={{ flexShrink: 0 }}
-          icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-        >
-          <Text fz="xs">{uploadError}</Text>
-        </Alert>
-      ) : null}
+      <Collapse
+        expanded={Boolean(uploadError)}
+        keepMounted={false}
+        transitionDuration={160}
+        style={{ flexShrink: 0 }}
+      >
+        {uploadError ? (
+          <Box pt="sm">
+            <Alert
+              color="red"
+              variant="light"
+              py="xs"
+              role="alert"
+              icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+            >
+              <Text fz="xs">{uploadError}</Text>
+            </Alert>
+          </Box>
+        ) : null}
+      </Collapse>
     </Stack>
   )
 }

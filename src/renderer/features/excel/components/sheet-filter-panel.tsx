@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ChevronDown, ChevronUp, Filter, Layers, Table2 } from 'lucide-react'
+import { ChevronDown, Filter, Layers, Table2 } from 'lucide-react'
 import {
   Box,
   Button,
@@ -16,6 +16,8 @@ import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 
 import { Field } from '@/components/field'
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
+import { SummaryHoverCard } from '@/components/summary-hover-card'
+import type { SummaryDetailItem } from '@/components/summary-hover-card'
 import {
   TreeGroupRow,
   getTreeSelectClassNames,
@@ -135,32 +137,42 @@ const FlatTreeSelectField = ({
       icon={icon}
       count={`${value.length}/${options.length}`}
     >
-      <TreeSelect
-        mode="checkbox"
-        checkedStrategy="child"
-        withLines={false}
-        data={treeData}
-        value={value}
-        onChange={handleTreeChange}
-        expandedValues={expandedValues}
-        onExpandedChange={setExpandedValues}
-        onDropdownOpen={handleDropdownOpen}
-        searchable
-        searchValue={searchValue}
-        onSearchChange={setSearchValue}
-        clearable
-        clearSearchOnChange={false}
-        maxDropdownHeight={320}
-        classNames={treeClassNames}
-        renderPill={({ node }) => (
-          <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
-        )}
-        renderNode={renderNode}
-        placeholder={!hasValue ? placeholder : undefined}
-        nothingFoundMessage={nothingFoundMessage}
-        chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
-        aria-label={ariaLabel}
-      />
+      <Tooltip
+        label={value.join('、')}
+        disabled={value.length <= 2}
+        multiline
+        maw={320}
+      >
+        <Box>
+          <TreeSelect
+            mode="checkbox"
+            checkedStrategy="child"
+            withLines={false}
+            data={treeData}
+            value={value}
+            onChange={handleTreeChange}
+            expandedValues={expandedValues}
+            onExpandedChange={setExpandedValues}
+            onDropdownOpen={handleDropdownOpen}
+            searchable
+            searchValue={searchValue}
+            onSearchChange={setSearchValue}
+            clearable
+            clearSearchOnChange={false}
+            maxDropdownHeight={260}
+            maxDisplayedValues={2}
+            classNames={treeClassNames}
+            renderPill={({ node }) => (
+              <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
+            )}
+            renderNode={renderNode}
+            placeholder={!hasValue ? placeholder : undefined}
+            nothingFoundMessage={nothingFoundMessage}
+            chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
+            aria-label={ariaLabel}
+          />
+        </Box>
+      </Tooltip>
     </Field>
   )
 }
@@ -207,39 +219,35 @@ const SheetFilterPanel = ({
   const defectList = Array.from(defects)
 
   const summarySegments: string[] = [currentSheetName]
-  const tooltipParts = [`工作表：${currentSheetName}`]
+  const summaryItems: SummaryDetailItem[] = [
+    { label: '工作表', value: currentSheetName },
+  ]
 
   if (lines.size > 0) {
     if (selectedLines.length === 0) {
       summarySegments.push('未选线别')
-      tooltipParts.push('线别：未选')
+      summaryItems.push({ label: '线别', value: '未选' })
     } else if (allLinesSelected) {
       summarySegments.push('全部线别')
-      tooltipParts.push(`线别：全部（${lines.size}）`)
+      summaryItems.push({ label: '线别', value: `全部（${lines.size}）` })
     } else {
       summarySegments.push(`线别 ${selectedLines.length}/${lines.size}`)
-      tooltipParts.push(`线别：${selectedLines.join('、')}`)
+      summaryItems.push({ label: '线别', value: selectedLines.join('、') })
     }
   }
 
   if (defects.size > 0) {
     if (selectedDefects.length === 0) {
       summarySegments.push('未选不良项')
-      tooltipParts.push('不良项：未选')
+      summaryItems.push({ label: '不良项', value: '未选' })
     } else if (allDefectsSelected) {
       summarySegments.push('全部不良项')
-      tooltipParts.push(`不良项：全部（${defects.size}）`)
+      summaryItems.push({ label: '不良项', value: `全部（${defects.size}）` })
     } else {
       summarySegments.push(`不良项 ${selectedDefects.length}/${defects.size}`)
-      tooltipParts.push(`不良项：${selectedDefects.join('、')}`)
+      summaryItems.push({ label: '不良项', value: selectedDefects.join('、') })
     }
   }
-
-  const summaryTooltip = tooltipParts.join(' · ')
-  const fieldCount =
-    (hasMultiSheets ? 1 : 0) +
-    (lines.size > 0 ? 1 : 0) +
-    (defects.size > 0 ? 1 : 0)
 
   return (
     <Panel>
@@ -249,11 +257,11 @@ const SheetFilterPanel = ({
           expanded ? (
             '筛选条件'
           ) : (
-            <Tooltip label={summaryTooltip || '当前筛选条件'}>
+            <SummaryHoverCard items={summaryItems}>
               <Text fz="sm" fw={500} truncate className="tabular">
                 {summarySegments.join(' · ')}
               </Text>
-            </Tooltip>
+            </SummaryHoverCard>
           )
         }
         pb={!expanded ? 'md' : undefined}
@@ -264,11 +272,12 @@ const SheetFilterPanel = ({
             color="gray"
             size="xs"
             rightSection={
-              expanded ? (
-                <ChevronUp size={14} strokeWidth={1.75} />
-              ) : (
-                <ChevronDown size={14} strokeWidth={1.75} />
-              )
+              <ChevronDown
+                size={14}
+                strokeWidth={1.75}
+                className="app-collapse-chevron"
+                data-expanded={expanded ? 'true' : undefined}
+              />
             }
             onClick={() => onExpandedChange(!expanded)}
           >
@@ -279,63 +288,66 @@ const SheetFilterPanel = ({
 
       <Collapse expanded={expanded}>
         <PanelBody>
-          <Box className={treeSelectClasses.filterGrid} data-count={fieldCount}>
-            {hasMultiSheets ? (
-              <Box className={treeSelectClasses.filterCell}>
-                <Field
-                  label="工作表"
-                  icon={<Table2 size={15} strokeWidth={1.75} />}
-                  count={`${safeIndex + 1}/${sheets.length}`}
-                >
-                  <Select
-                    value={String(safeIndex)}
-                    onChange={(value) => {
-                      if (value !== null) selectSheet(Number(value))
-                    }}
-                    data={sheets.map((item, index) => ({
-                      value: String(index),
-                      label: item.name,
-                    }))}
-                    allowDeselect={false}
-                    aria-label="选择要解析的工作表"
+          <Box className={treeSelectClasses.filterGridWrap}>
+            <Box className={treeSelectClasses.filterGrid}>
+              {hasMultiSheets ? (
+                <Box className={treeSelectClasses.filterCell}>
+                  <Field
+                    label="工作表"
+                    icon={<Table2 size={15} strokeWidth={1.75} />}
+                    count={`${safeIndex + 1}/${sheets.length}`}
+                  >
+                    <Select
+                      value={String(safeIndex)}
+                      onChange={(value) => {
+                        if (value !== null) selectSheet(Number(value))
+                      }}
+                      data={sheets.map((item, index) => ({
+                        value: String(index),
+                        label: item.name,
+                      }))}
+                      maxDropdownHeight={260}
+                      allowDeselect={false}
+                      aria-label="选择要解析的工作表"
+                    />
+                  </Field>
+                </Box>
+              ) : null}
+
+              {lines.size > 0 ? (
+                <Box className={treeSelectClasses.filterCell}>
+                  <FlatTreeSelectField
+                    label="线别"
+                    icon={<Filter size={15} strokeWidth={1.75} />}
+                    allNodeValue="__all_lines__"
+                    allNodeLabel="全部线别"
+                    options={lineList}
+                    value={selectedLines}
+                    onChange={setSelectedLines}
+                    placeholder="选择线别，支持搜索"
+                    nothingFoundMessage="没有匹配的线别"
+                    ariaLabel="选择线别"
                   />
-                </Field>
-              </Box>
-            ) : null}
+                </Box>
+              ) : null}
 
-            {lines.size > 0 ? (
-              <Box className={treeSelectClasses.filterCell}>
-                <FlatTreeSelectField
-                  label="线别"
-                  icon={<Filter size={15} strokeWidth={1.75} />}
-                  allNodeValue="__all_lines__"
-                  allNodeLabel="全部线别"
-                  options={lineList}
-                  value={selectedLines}
-                  onChange={setSelectedLines}
-                  placeholder="选择线别，支持搜索"
-                  nothingFoundMessage="没有匹配的线别"
-                  ariaLabel="选择线别"
-                />
-              </Box>
-            ) : null}
-
-            {defects.size > 0 ? (
-              <Box className={treeSelectClasses.filterCell}>
-                <FlatTreeSelectField
-                  label="不良项"
-                  icon={<Layers size={15} strokeWidth={1.75} />}
-                  allNodeValue="__all_defects__"
-                  allNodeLabel="全部不良项"
-                  options={defectList}
-                  value={selectedDefects}
-                  onChange={setSelectedDefects}
-                  placeholder="选择不良项，支持搜索"
-                  nothingFoundMessage="没有匹配的不良项"
-                  ariaLabel="选择不良项"
-                />
-              </Box>
-            ) : null}
+              {defects.size > 0 ? (
+                <Box className={treeSelectClasses.filterCell}>
+                  <FlatTreeSelectField
+                    label="不良项"
+                    icon={<Layers size={15} strokeWidth={1.75} />}
+                    allNodeValue="__all_defects__"
+                    allNodeLabel="全部不良项"
+                    options={defectList}
+                    value={selectedDefects}
+                    onChange={setSelectedDefects}
+                    placeholder="选择不良项，支持搜索"
+                    nothingFoundMessage="没有匹配的不良项"
+                    ariaLabel="选择不良项"
+                  />
+                </Box>
+              ) : null}
+            </Box>
           </Box>
         </PanelBody>
       </Collapse>

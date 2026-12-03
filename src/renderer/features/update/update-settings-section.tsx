@@ -3,8 +3,10 @@ import { ExternalLink, Info, TriangleAlert } from 'lucide-react'
 import {
   Alert,
   Badge,
+  Box,
   Button,
   Code,
+  Collapse,
   Group,
   Loader,
   Progress,
@@ -179,7 +181,7 @@ export const UpdateSettingsSection = () => {
           />
         </SettingsRow>
 
-        <Stack gap="sm" px="md" py="sm" aria-live="polite">
+        <Box px="md" py="sm" aria-live="polite">
           <Group justify="space-between" gap="sm" wrap="wrap">
             <Stack gap={2} miw={0}>
               <Group gap="xs" miw={0}>
@@ -264,8 +266,12 @@ export const UpdateSettingsSection = () => {
             </Group>
           </Group>
 
-          {phase === 'downloading' ? (
-            <Stack gap={4}>
+          <Collapse
+            expanded={phase === 'downloading'}
+            keepMounted={false}
+            transitionDuration={180}
+          >
+            <Stack gap={4} pt="sm">
               <Progress value={state?.percent ?? 0} size="sm" animated />
               <Text fz="xs" c="dimmed" className="tabular">
                 {state?.percent ?? 0}% ·{' '}
@@ -274,45 +280,68 @@ export const UpdateSettingsSection = () => {
                 {formatFileSize(state?.bytesPerSecond ?? 0)}/s
               </Text>
             </Stack>
-          ) : null}
+          </Collapse>
 
-          {portable && phase === 'available' ? (
-            <Alert
-              color="yellow"
-              variant="light"
-              py="xs"
-              icon={<Info size={14} strokeWidth={1.75} />}
-            >
-              <Text fz="xs">
-                当前为免安装版，无法自动安装。请下载 zip，关闭应用后覆盖原目录；
-                数据保存在 <Code fz="xs">%APPDATA%\QuickFetch</Code>，不会丢失。
-              </Text>
-            </Alert>
-          ) : null}
+          <Collapse
+            expanded={portable && phase === 'available'}
+            keepMounted={false}
+            transitionDuration={180}
+          >
+            <Box pt="sm">
+              <Alert
+                color="yellow"
+                variant="light"
+                py="xs"
+                icon={<Info size={14} strokeWidth={1.75} />}
+              >
+                <Text fz="xs">
+                  当前为免安装版，无法自动安装。请下载
+                  zip，关闭应用后覆盖原目录； 数据保存在{' '}
+                  <Code fz="xs">%APPDATA%\QuickFetch</Code>，不会丢失。
+                </Text>
+              </Alert>
+            </Box>
+          </Collapse>
 
-          {showTaskBlocked && state?.blockedReason ? (
-            <Alert
-              color="yellow"
-              variant="light"
-              py="xs"
-              icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-            >
-              <Text fz="xs">{state.blockedReason}</Text>
-            </Alert>
-          ) : null}
+          <Collapse
+            expanded={Boolean(showTaskBlocked && state?.blockedReason)}
+            keepMounted={false}
+            transitionDuration={180}
+          >
+            {state?.blockedReason ? (
+              <Box pt="sm">
+                <Alert
+                  color="yellow"
+                  variant="light"
+                  py="xs"
+                  icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+                >
+                  <Text fz="xs">{state.blockedReason}</Text>
+                </Alert>
+              </Box>
+            ) : null}
+          </Collapse>
 
-          {phase === 'error' && state?.error ? (
-            <Alert
-              color="red"
-              variant="light"
-              py="xs"
-              role="alert"
-              icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-            >
-              <Text fz="xs">{state.error}</Text>
-            </Alert>
-          ) : null}
-        </Stack>
+          <Collapse
+            expanded={Boolean(phase === 'error' && state?.error)}
+            keepMounted={false}
+            transitionDuration={180}
+          >
+            {state?.error ? (
+              <Box pt="sm">
+                <Alert
+                  color="red"
+                  variant="light"
+                  py="xs"
+                  role="alert"
+                  icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+                >
+                  <Text fz="xs">{state.error}</Text>
+                </Alert>
+              </Box>
+            ) : null}
+          </Collapse>
+        </Box>
       </SettingsGroup>
 
       <ConfirmModal

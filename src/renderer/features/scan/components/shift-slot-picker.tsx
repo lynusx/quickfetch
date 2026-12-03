@@ -47,50 +47,41 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
 
   const selectedSet = useMemo(() => new Set(slots), [slots])
 
-  const { treeData, groupMetaMap, slotOwnerMap, allShiftValues } =
-    useMemo(() => {
-      const groups = new Map<string, ShiftGroupMeta>()
-      const owners = new Map<string, ScanShift>()
-      const expandableValues: string[] = []
+  const { treeData, groupMetaMap, slotOwnerMap } = useMemo(() => {
+    const groups = new Map<string, ShiftGroupMeta>()
+    const owners = new Map<string, ScanShift>()
 
-      const data: TreeNodeData[] = SCAN_SHIFTS.map((shiftItem) => {
-        const nodeVal = shiftNodeValue(shiftItem)
-        const shiftSlots = scope.availableSlots(shiftItem)
+    const data: TreeNodeData[] = SCAN_SHIFTS.map((shiftItem) => {
+      const nodeVal = shiftNodeValue(shiftItem)
+      const shiftSlots = scope.availableSlots(shiftItem)
 
-        expandableValues.push(nodeVal)
-        groups.set(nodeVal, { shift: shiftItem, slots: shiftSlots })
+      groups.set(nodeVal, { shift: shiftItem, slots: shiftSlots })
 
-        for (const slot of shiftSlots) {
-          owners.set(slot, shiftItem)
-        }
-
-        return {
-          value: nodeVal,
-          label: shiftItem,
-          children: shiftSlots.map((slot) => ({
-            value: slot,
-            label: slot,
-          })),
-        }
-      })
+      for (const slot of shiftSlots) {
+        owners.set(slot, shiftItem)
+      }
 
       return {
-        treeData: data,
-        groupMetaMap: groups,
-        slotOwnerMap: owners,
-        allShiftValues: expandableValues,
+        value: nodeVal,
+        label: shiftItem,
+        children: shiftSlots.map((slot) => ({
+          value: slot,
+          label: slot,
+        })),
       }
-    }, [scope])
+    })
+
+    return {
+      treeData: data,
+      groupMetaMap: groups,
+      slotOwnerMap: owners,
+    }
+  }, [scope])
 
   const activeShiftTotal = scope.availableSlots(shift).length
 
   const handleDropdownOpen = () => {
-    if (slots.length > 0) {
-      setExpandedValues([shiftNodeValue(shift)])
-      return
-    }
-
-    setExpandedValues(allShiftValues)
+    setExpandedValues(slots.length > 0 ? [shiftNodeValue(shift)] : [])
   }
 
   const handleTreeChange = (nextSlots: string[]) => {
@@ -185,7 +176,8 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
         onSearchChange={setSearchValue}
         clearable
         clearSearchOnChange={false}
-        maxDropdownHeight={320}
+        maxDropdownHeight={260}
+        maxDisplayedValues={4}
         classNames={treeClassNames}
         renderPill={({ node }) => (
           <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>

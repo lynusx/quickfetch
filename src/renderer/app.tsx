@@ -23,7 +23,7 @@ function App() {
   const loadSettings = useSettingsStore((state) => state.load)
   const hydrated = useSettingsStore((state) => state.settings !== null)
   const { appearance, density, scale } = useSettingsStore(selectPreferences)
-  const resolvedAppearance = useResolvedAppearance(appearance)
+  const resolvedAppearance = useResolvedAppearance(appearance, hydrated)
 
   useApplyDensity(density, hydrated)
   useApplyScale(scale, hydrated)

@@ -304,18 +304,26 @@ export const ScanEntryRootBar = ({
               {configured ? '更换目录' : '选择目录'}
             </Button>
           </Group>
-
-          {error ? (
-            <Alert
-              color="red"
-              variant="light"
-              py="xs"
-              icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-            >
-              <Text fz="xs">{error}</Text>
-            </Alert>
-          ) : null}
         </Stack>
+
+        <Collapse
+          expanded={Boolean(error)}
+          keepMounted={false}
+          transitionDuration={160}
+        >
+          {error ? (
+            <Box pt="xs">
+              <Alert
+                color="red"
+                variant="light"
+                py="xs"
+                icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+              >
+                <Text fz="xs">{error}</Text>
+              </Alert>
+            </Box>
+          ) : null}
+        </Collapse>
       </Popover.Dropdown>
     </Popover>
   )
@@ -382,65 +390,75 @@ export const ScanEntrySetupCard = ({
         />
 
         <Stack gap="sm" w="100%">
-          <Group gap="xs" wrap="nowrap" miw={0}>
-            <TextInput
-              value={draft}
-              placeholder={config.placeholder}
-              disabled={saving}
-              aria-label={ENTRY_ROOT_LABEL}
-              title={draft || undefined}
-              onChange={(event) => setDraft(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') void commitDraft()
-              }}
-              className="dir-input"
-              style={{ flex: '1 1 0', minWidth: 0 }}
-            />
-            {hasDraftChange ? (
+          <Box>
+            <Group gap="xs" wrap="nowrap" miw={0}>
+              <TextInput
+                value={draft}
+                placeholder={config.placeholder}
+                disabled={saving}
+                aria-label={ENTRY_ROOT_LABEL}
+                title={draft || undefined}
+                onChange={(event) => setDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') void commitDraft()
+                }}
+                className="dir-input"
+                style={{ flex: '1 1 0', minWidth: 0 }}
+              />
+              {hasDraftChange ? (
+                <Button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void commitDraft()}
+                  style={{ flexShrink: 0 }}
+                >
+                  应用
+                </Button>
+              ) : null}
               <Button
                 type="button"
+                variant={hasDraftChange ? 'light' : 'filled'}
+                color={hasDraftChange ? 'gray' : undefined}
                 disabled={saving}
-                onClick={() => void commitDraft()}
+                onClick={() => void pickRoot()}
                 style={{ flexShrink: 0 }}
               >
-                应用
+                {entryRoot ? '更换目录' : '选择目录'}
               </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant={hasDraftChange ? 'light' : 'filled'}
-              color={hasDraftChange ? 'gray' : undefined}
-              disabled={saving}
-              onClick={() => void pickRoot()}
-              style={{ flexShrink: 0 }}
-            >
-              {entryRoot ? '更换目录' : '选择目录'}
-            </Button>
-            {noMachines && entryRoot ? (
-              <Button
-                type="button"
-                variant="light"
-                color="gray"
-                disabled={saving}
-                leftSection={<RefreshCw size={14} strokeWidth={1.75} />}
-                onClick={() => void runRefresh()}
-                style={{ flexShrink: 0 }}
-              >
-                重新识别
-              </Button>
-            ) : null}
-          </Group>
+              {noMachines && entryRoot ? (
+                <Button
+                  type="button"
+                  variant="light"
+                  color="gray"
+                  disabled={saving}
+                  leftSection={<RefreshCw size={14} strokeWidth={1.75} />}
+                  onClick={() => void runRefresh()}
+                  style={{ flexShrink: 0 }}
+                >
+                  重新识别
+                </Button>
+              ) : null}
+            </Group>
 
-          {error ? (
-            <Alert
-              color="red"
-              variant="light"
-              py="xs"
-              icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+            <Collapse
+              expanded={Boolean(error)}
+              keepMounted={false}
+              transitionDuration={160}
             >
-              <Text fz="xs">{error}</Text>
-            </Alert>
-          ) : null}
+              {error ? (
+                <Box pt="sm">
+                  <Alert
+                    color="red"
+                    variant="light"
+                    py="xs"
+                    icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+                  >
+                    <Text fz="xs">{error}</Text>
+                  </Alert>
+                </Box>
+              ) : null}
+            </Collapse>
+          </Box>
 
           {skipped.length > 0 ? (
             <Box className={classes.skippedBox} p="xs">

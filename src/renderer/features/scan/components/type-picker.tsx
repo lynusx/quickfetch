@@ -92,7 +92,6 @@ const TypePicker = ({ category }: TypePickerProps) => {
   const {
     treeData,
     groupMetaMap,
-    allExpandableValues,
     existingGroups,
     namedGroups,
     ungroupedTypes,
@@ -128,11 +127,6 @@ const TypePicker = ({ category }: TypePickerProps) => {
       }
     }
 
-    const expandable =
-      catalog.length > 0
-        ? [ALL_TYPES_NODE, ...orderedGroups.map((item) => item.nodeValue)]
-        : []
-
     const data: TreeNodeData[] =
       catalog.length === 0
         ? []
@@ -161,7 +155,6 @@ const TypePicker = ({ category }: TypePickerProps) => {
     return {
       treeData: data,
       groupMetaMap: groupMeta,
-      allExpandableValues: expandable,
       existingGroups: orderedGroups.map((item) => item.name),
       namedGroups: orderedGroups,
       ungroupedTypes: standalone,
@@ -169,7 +162,20 @@ const TypePicker = ({ category }: TypePickerProps) => {
   }, [catalog, typeGroups])
 
   const handleDropdownOpen = () => {
-    setExpandedValues(allExpandableValues)
+    if (catalog.length === 0) {
+      setExpandedValues([])
+      return
+    }
+
+    const nextExpanded = [ALL_TYPES_NODE]
+
+    for (const group of namedGroups) {
+      if (group.types.some((type) => selectedSet.has(type))) {
+        nextExpanded.push(group.nodeValue)
+      }
+    }
+
+    setExpandedValues(nextExpanded)
   }
 
   const handleTreeChange = (nextTypes: string[]) => {
@@ -350,41 +356,51 @@ const TypePicker = ({ category }: TypePickerProps) => {
           </Tooltip>
         }
       >
-        <TreeSelect
-          mode="checkbox"
-          checkedStrategy="child"
-          data={treeData}
-          value={selectedTypes}
-          onChange={handleTreeChange}
-          expandedValues={expandedValues}
-          onExpandedChange={setExpandedValues}
-          onDropdownOpen={handleDropdownOpen}
-          searchable
-          searchValue={searchValue}
-          onSearchChange={setSearchValue}
-          clearable
-          clearSearchOnChange={false}
-          maxDropdownHeight={320}
-          classNames={treeClassNames}
-          renderPill={({ node }) => (
-            <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
-          )}
-          renderNode={renderNode}
-          placeholder={
-            !hasValue
-              ? catalog.length > 0
-                ? '选择类型，支持搜索'
-                : `点右上角添加（如 ${meta.typeExample}）`
-              : undefined
-          }
-          nothingFoundMessage={
-            catalog.length > 0
-              ? '没有匹配的类型'
-              : '还没有类型，点右上角编辑添加'
-          }
-          chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
-          aria-label="选择类型"
-        />
+        <Tooltip
+          label={selectedTypes.join('、')}
+          disabled={selectedTypes.length <= 2}
+          multiline
+          maw={320}
+        >
+          <Box>
+            <TreeSelect
+              mode="checkbox"
+              checkedStrategy="child"
+              data={treeData}
+              value={selectedTypes}
+              onChange={handleTreeChange}
+              expandedValues={expandedValues}
+              onExpandedChange={setExpandedValues}
+              onDropdownOpen={handleDropdownOpen}
+              searchable
+              searchValue={searchValue}
+              onSearchChange={setSearchValue}
+              clearable
+              clearSearchOnChange={false}
+              maxDropdownHeight={260}
+              maxDisplayedValues={2}
+              classNames={treeClassNames}
+              renderPill={({ node }) => (
+                <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
+              )}
+              renderNode={renderNode}
+              placeholder={
+                !hasValue
+                  ? catalog.length > 0
+                    ? '选择类型，支持搜索'
+                    : `点右上角添加（如 ${meta.typeExample}）`
+                  : undefined
+              }
+              nothingFoundMessage={
+                catalog.length > 0
+                  ? '没有匹配的类型'
+                  : '还没有类型，点右上角编辑添加'
+              }
+              chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
+              aria-label="选择类型"
+            />
+          </Box>
+        </Tooltip>
       </Field>
 
       <Modal
@@ -450,6 +466,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
                   value={editingGroup}
                   onChange={setEditingGroup}
                   clearable
+                  maxDropdownHeight={260}
                   comboboxProps={{ withinPortal: false }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') {
@@ -505,6 +522,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
               value={newGroup}
               onChange={setNewGroup}
               clearable
+              maxDropdownHeight={260}
               comboboxProps={{ withinPortal: false }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {

@@ -6,6 +6,7 @@
 
 .navbar {
   background-color: var(--app-shell-bg);
+  transition-property: width, transform, top, height;
 }
 
 /* 对齐内容区卡片（PageShell .surface）左侧边框线，并通过 ::before 贴合左上角圆角弧线 */

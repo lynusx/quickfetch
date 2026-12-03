@@ -1,24 +1,59 @@
-import { useEffect, useLayoutEffect } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useColorScheme } from '@mantine/hooks'
 
 import type { ThemeAppearance, UiDensity, UiScale } from '@shared/ipc'
 
 /**
  * 将用户偏好的明暗选项（system / light / dark）解析为实际生效的 `'light' | 'dark'`，
- * 并同步写入文档 `color-scheme`，让原生滚动条与日期控件跟随切换。
+ * 同步写入文档 `color-scheme`，并在运行期切换时通过 View Transitions API 做柔和淡入淡出。
  */
 export const useResolvedAppearance = (
   appearance: ThemeAppearance,
+  ready = true,
 ): 'light' | 'dark' => {
   const systemScheme = useColorScheme('light')
   const resolved: 'light' | 'dark' =
     appearance === 'system' ? systemScheme : appearance
+  const [displayed, setDisplayed] = useState<'light' | 'dark'>(resolved)
+
+  // 首屏设置尚未水合前直接跟随，避免初始加载闪烁过渡
+  if (!ready && displayed !== resolved) {
+    setDisplayed(resolved)
+  }
 
   useLayoutEffect(() => {
-    document.documentElement.style.colorScheme = resolved
-  }, [resolved])
+    document.documentElement.style.colorScheme = displayed
+  }, [displayed])
 
-  return resolved
+  useEffect(() => {
+    if (!ready || displayed === resolved) return
+
+    const reducedMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)',
+    ).matches
+    const startViewTransition = (
+      document as Document & {
+        startViewTransition?: (cb: () => void) => unknown
+      }
+    ).startViewTransition
+
+    if (reducedMotion || typeof startViewTransition !== 'function') {
+      queueMicrotask(() => {
+        setDisplayed(resolved)
+      })
+      return
+    }
+
+    startViewTransition.call(document, () => {
+      flushSync(() => {
+        document.documentElement.style.colorScheme = resolved
+        setDisplayed(resolved)
+      })
+    })
+  }, [displayed, ready, resolved])
+
+  return displayed
 }
 
 /**

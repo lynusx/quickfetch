@@ -33,6 +33,32 @@ export const previewSizeLabel = (
   return formatFileSize(preview.totalBytes)
 }
 
+export interface PreviewSizeNumeric {
+  value: number
+  unit: string
+  decimals: number
+}
+
+/**
+ * 将已知体积拆分为数值与单位，便于 RollingNumber 原地滚动数字部分。
+ * 重算中（previewing）仍保留上一次有效 preview，避免 RollingNumber 卸载重挂载丢失滚动过渡。
+ */
+export const previewSizeNumeric = (
+  preview: CopyPlanPreview | null,
+): PreviewSizeNumeric | null => {
+  if (!preview) return null
+  if (preview.total > 0 && preview.sizeUnknown >= preview.total) return null
+
+  const formatted = formatFileSize(preview.totalBytes)
+  const match = formatted.match(/^([\d.]+)\s*(.+)$/)
+  if (!match) return null
+  const value = Number(match[1])
+  if (!Number.isFinite(value)) return null
+  const dotIndex = match[1].indexOf('.')
+  const decimals = dotIndex >= 0 ? match[1].length - dotIndex - 1 : 0
+  return { value, unit: match[2], decimals }
+}
+
 export interface CopyReadModelInput {
   /** 复制任务快照 */
   task: CopyTask | null

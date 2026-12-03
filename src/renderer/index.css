@@ -23,8 +23,10 @@ body {
 /* 全局应用令牌、基线与共享工具类 */
 
 :root {
-  /* 应用外壳统一底色（顶栏、侧边栏、右侧页面标题区），与内部内容区 --mantine-color-body 形成层次 */
-  --app-shell-bg: var(--mantine-color-gray-0);
+  /* 应用外壳统一底色（顶栏、侧边栏、右侧页面标题区），与内部内容区 --app-content-bg 形成层次 */
+  --app-shell-bg: var(--mantine-color-body);
+  /* 右侧内容区画布底色，使白色 Paper 面板与画布自然分离 */
+  --app-content-bg: #f4f5f7;
   /* 当前界面缩放倍率，用于反向补偿系统窗口顶带高度 */
   --app-zoom: 1;
   /* 窗口顶部系统控件区高度：按 zoomFactor 反向补偿，保持与主进程 40 DIP 严格对齐 */
@@ -33,11 +35,13 @@ body {
   --app-page-header-height: 56px;
   /* 设置行最小高度：随界面密度切换 */
   --app-settings-row-min-height: 52px;
+  /* 侧边栏导航项固定高度：随界面密度切换，确保折叠/展开时图标零垂直位移 */
+  --app-nav-item-height: 38px;
   --app-transition: 140ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 :root[data-mantine-color-scheme='dark'] {
-  --app-shell-bg: var(--mantine-color-dark-8);
+  --app-content-bg: var(--mantine-color-dark-8);
 }
 
 /*
@@ -52,6 +56,7 @@ body {
   --mantine-spacing-xl: 1.5rem;
   --app-page-header-height: 46px;
   --app-settings-row-min-height: 42px;
+  --app-nav-item-height: 34px;
 }
 
 /*
@@ -94,11 +99,49 @@ body {
   }
 }
 
+@keyframes app-fade-enter {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.app-fade-enter {
+  animation: app-fade-enter 150ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.app-panel-enter {
+  animation: app-page-enter 160ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.app-collapse-chevron {
+  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.app-collapse-chevron[data-expanded='true'] {
+  transform: rotate(180deg);
+}
+
+/* 深浅色切换 View Transitions 柔和交叉淡入淡出 */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
     animation-duration: 0ms !important;
   }
 }

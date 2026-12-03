@@ -2,19 +2,27 @@ import type { ComponentPropsWithRef, ReactNode } from 'react'
 import { Box, Group, Paper, Stack, Text, ThemeIcon, Title } from '@mantine/core'
 import type { BoxProps, PaperProps } from '@mantine/core'
 
+import classes from './panel.module.css'
+
 export type PanelProps = PaperProps &
   Omit<ComponentPropsWithRef<'div'>, keyof PaperProps>
 
 /**
- * 面板外壳（基于 Mantine Paper withBorder，透传 ref 与样式属性）。
+ * 面板外壳（基于 Mantine Paper：浅色无边框 + shadow="xs"，深色保留极淡边框，默认圆角 sm）。
  */
 export const Panel = ({
   children,
-  withBorder = true,
-  radius = 'md',
+  withBorder = false,
+  shadow = 'xs',
+  className,
   ...props
 }: PanelProps) => (
-  <Paper withBorder={withBorder} radius={radius} {...props}>
+  <Paper
+    withBorder={withBorder}
+    shadow={shadow}
+    className={className ? `${classes.panel} ${className}` : classes.panel}
+    {...props}
+  >
     {children}
   </Paper>
 )

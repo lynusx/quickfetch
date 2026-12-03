@@ -1,13 +1,23 @@
+.filterGridWrap {
+  container-type: inline-size;
+}
+
 .filterGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
-  gap: var(--mantine-spacing-md);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--mantine-spacing-md)
+    clamp(
+      var(--mantine-spacing-md),
+      calc(var(--mantine-spacing-md) + (100cqi - 1120px) / 9.472),
+      48px
+    );
   align-items: start;
 }
 
-@media (min-width: 720px) and (max-width: 1180px) {
-  .filterGrid[data-count='5'] {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@container (max-width: 831px) {
+  .filterGrid {
+    grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
+    column-gap: var(--mantine-spacing-md);
   }
 }
 
@@ -50,14 +60,6 @@
   overflow: hidden;
   align-items: center;
   gap: 4px;
-}
-
-.treePillsListFilled {
-  mask-image: linear-gradient(
-    to right,
-    #000 calc(100% - 62px),
-    transparent calc(100% - 48px)
-  );
 }
 
 .treePillsListSearching .treePill {

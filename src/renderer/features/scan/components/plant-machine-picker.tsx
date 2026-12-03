@@ -3,6 +3,7 @@ import { Building2, RefreshCw } from 'lucide-react'
 import {
   ActionIcon,
   Badge,
+  Box,
   CheckboxIndicator,
   Pill,
   Text,
@@ -86,10 +87,9 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
     [selectedMachines],
   )
 
-  const { treeData, groupMetaMap, machineMap, allGroupValues } = useMemo(() => {
+  const { treeData, groupMetaMap, machineMap } = useMemo(() => {
     const groups = new Map<string, GroupMeta>()
     const machines = new Map<string, PickableMachine>()
-    const expandableValues: string[] = []
 
     for (const machine of activeMachines) {
       machines.set(machine.key, machine)
@@ -97,7 +97,6 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
 
     const data: TreeNodeData[] = plants.map((plantItem) => {
       const pVal = plantNodeValue(plantItem.value)
-      expandableValues.push(pVal)
 
       const inPlant = activeMachines.filter(
         (item) => item.plant === plantItem.value,
@@ -123,7 +122,6 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
           if (inSide.length === 0) continue
 
           const sVal = sideNodeValue(plantItem.value, sideGroup)
-          expandableValues.push(sVal)
 
           groups.set(sVal, {
             kind: 'side',
@@ -167,17 +165,28 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
       treeData: data,
       groupMetaMap: groups,
       machineMap: machines,
-      allGroupValues: expandableValues,
     }
   }, [activeMachines, plants, meta.hasSideFilter])
 
   const handleDropdownOpen = () => {
-    if (selectedMachines.length > 0 && plant) {
-      setExpandedValues([plantNodeValue(plant)])
+    if (selectedMachines.length === 0 || !plant) {
+      setExpandedValues([])
       return
     }
 
-    setExpandedValues(allGroupValues)
+    const nextExpanded = [plantNodeValue(plant)]
+
+    if (meta.hasSideFilter) {
+      for (const sideGroup of AOI_SIDE_GROUP_ORDER) {
+        const sideVal = sideNodeValue(plant, sideGroup)
+        const sideMeta = groupMetaMap.get(sideVal)
+        if (sideMeta?.allKeys.some((key) => selectedSet.has(key))) {
+          nextExpanded.push(sideVal)
+        }
+      }
+    }
+
+    setExpandedValues(nextExpanded)
   }
 
   const handleTreeChange = (nextKeys: string[]) => {
@@ -336,31 +345,41 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
         </Tooltip>
       }
     >
-      <TreeSelect
-        mode="checkbox"
-        checkedStrategy="child"
-        data={treeData}
-        value={selectedMachines}
-        onChange={handleTreeChange}
-        expandedValues={expandedValues}
-        onExpandedChange={setExpandedValues}
-        onDropdownOpen={handleDropdownOpen}
-        searchable
-        searchValue={searchValue}
-        onSearchChange={setSearchValue}
-        clearable
-        clearSearchOnChange={false}
-        maxDropdownHeight={320}
-        classNames={treeClassNames}
-        renderPill={({ node }) => (
-          <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
-        )}
-        renderNode={renderNode}
-        placeholder={!hasValue ? meta.searchPlaceholder : undefined}
-        nothingFoundMessage="没有匹配的厂区或机台"
-        chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
-        aria-label="选择厂区与机台"
-      />
+      <Tooltip
+        label={selectedMachines.map((m) => m.split('/').pop() ?? m).join('、')}
+        disabled={selectedMachines.length <= 2}
+        multiline
+        maw={320}
+      >
+        <Box>
+          <TreeSelect
+            mode="checkbox"
+            checkedStrategy="child"
+            data={treeData}
+            value={selectedMachines}
+            onChange={handleTreeChange}
+            expandedValues={expandedValues}
+            onExpandedChange={setExpandedValues}
+            onDropdownOpen={handleDropdownOpen}
+            searchable
+            searchValue={searchValue}
+            onSearchChange={setSearchValue}
+            clearable
+            clearSearchOnChange={false}
+            maxDropdownHeight={260}
+            maxDisplayedValues={2}
+            classNames={treeClassNames}
+            renderPill={({ node }) => (
+              <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
+            )}
+            renderNode={renderNode}
+            placeholder={!hasValue ? meta.searchPlaceholder : undefined}
+            nothingFoundMessage="没有匹配的厂区或机台"
+            chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
+            aria-label="选择厂区与机台"
+          />
+        </Box>
+      </Tooltip>
     </Field>
   )
 }

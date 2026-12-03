@@ -7,6 +7,7 @@ import {
   Box,
   Button,
   Center,
+  Collapse,
   Drawer,
   EmptyState,
   Group,
@@ -231,134 +232,151 @@ const HistoryPanel = ({
           点击记录可回填参数并恢复完整图片清单；保留条数在设置页调整。
         </Text>
 
-        {error ? (
-          <Alert
-            color="red"
-            variant="light"
-            py="xs"
-            mb="sm"
-            icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-          >
-            <Text fz="xs">{error}</Text>
-          </Alert>
-        ) : null}
-
-        {loading ? (
-          <Group justify="center" gap="xs" py="xl">
-            <Loader size="xs" />
-            <Text fz="xs" c="dimmed">
-              正在读取历史记录…
-            </Text>
-          </Group>
-        ) : null}
-
-        {!loading && visible.length === 0 ? (
-          <Center style={{ flex: 1, minHeight: 0 }} py="xl" px="md">
-            <EmptyState
-              size="sm"
-              withIndicatorBackground
-              icon={<History strokeWidth={1.5} />}
-              title="还没有历史记录"
-              description="完成一次扫描后，结果会自动出现在这里，退出前中断的任务也会被保存。"
-            />
-          </Center>
-        ) : null}
-
-        {!loading && visible.length > 0 ? (
-          <Box className={classes.list}>
-            <ScrollArea
-              type="auto"
-              scrollbarSize={6}
-              style={{ flex: 1, minHeight: 0 }}
+        <Collapse
+          expanded={Boolean(error)}
+          keepMounted={false}
+          transitionDuration={160}
+        >
+          {error ? (
+            <Alert
+              color="red"
+              variant="light"
+              py="xs"
+              mb="sm"
+              icon={<TriangleAlert size={14} strokeWidth={1.75} />}
             >
-              {visible.map((item) => {
-                const restoring = loadingTaskId === item.id
-                const deleting = deletingId === item.id
-                const busy = restoring || deleting
-                const isActive = item.id === activeId
-                const restoreDisabled = Boolean(disabledReason) || busy
-                const summaryText = summarize(item)
+              <Text fz="xs">{error}</Text>
+            </Alert>
+          ) : null}
+        </Collapse>
 
-                const rowTrigger = (
-                  <UnstyledButton
-                    type="button"
-                    className={classes.trigger}
-                    disabled={restoreDisabled}
-                    onClick={() => void handleRestore(item)}
-                  >
-                    <Stack gap={4} style={{ flex: '1 1 0', minWidth: 0 }}>
-                      <Group gap="xs" className="tabular">
-                        <Text fz="xs" c="dimmed">
-                          {formatTime(item.createdAt)}
-                        </Text>
-                        <ScanStatusBadge status={item.status} size="xs" />
-                        {item.status === 'completed' &&
-                        item.totalImages === 0 ? (
-                          <Badge color="yellow" variant="light" size="xs">
-                            未命中
-                          </Badge>
-                        ) : null}
-                      </Group>
-                      <Text fz="xs" fw={500} truncate>
-                        {summaryText}
-                      </Text>
-                    </Stack>
+        <Box
+          key={loading ? 'loading' : visible.length === 0 ? 'empty' : 'list'}
+          className="app-fade-enter"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          {loading ? (
+            <Group justify="center" gap="xs" py="xl">
+              <Loader size="xs" />
+              <Text fz="xs" c="dimmed">
+                正在读取历史记录…
+              </Text>
+            </Group>
+          ) : null}
 
-                    <Stack
-                      gap={2}
-                      align="flex-end"
-                      className="tabular"
-                      style={{ flexShrink: 0 }}
+          {!loading && visible.length === 0 ? (
+            <Center style={{ flex: 1, minHeight: 0 }} py="xl" px="md">
+              <EmptyState
+                size="sm"
+                withIndicatorBackground
+                icon={<History strokeWidth={1.5} />}
+                title="还没有历史记录"
+                description="完成一次扫描后，结果会自动出现在这里，退出前中断的任务也会被保存。"
+              />
+            </Center>
+          ) : null}
+
+          {!loading && visible.length > 0 ? (
+            <Box className={classes.list}>
+              <ScrollArea
+                type="auto"
+                scrollbarSize={6}
+                style={{ flex: 1, minHeight: 0 }}
+              >
+                {visible.map((item) => {
+                  const restoring = loadingTaskId === item.id
+                  const deleting = deletingId === item.id
+                  const busy = restoring || deleting
+                  const isActive = item.id === activeId
+                  const restoreDisabled = Boolean(disabledReason) || busy
+                  const summaryText = summarize(item)
+
+                  const rowTrigger = (
+                    <UnstyledButton
+                      type="button"
+                      className={classes.trigger}
+                      disabled={restoreDisabled}
+                      onClick={() => void handleRestore(item)}
                     >
-                      <Text fz="xs" c="dimmed" ta="right">
-                        {item.totalImages} 张 · {item.hitMachines}/
-                        {item.machineCount} 台
-                      </Text>
-                      <Text fz="xs" c="dimmed" ta="right">
-                        {formatDuration(item.elapsedMs)}
-                      </Text>
-                    </Stack>
-                  </UnstyledButton>
-                )
+                      <Stack gap={4} style={{ flex: '1 1 0', minWidth: 0 }}>
+                        <Group gap="xs" className="tabular">
+                          <Text fz="xs" c="dimmed">
+                            {formatTime(item.createdAt)}
+                          </Text>
+                          <ScanStatusBadge status={item.status} size="xs" />
+                          {item.status === 'completed' &&
+                          item.totalImages === 0 ? (
+                            <Badge color="yellow" variant="light" size="xs">
+                              未命中
+                            </Badge>
+                          ) : null}
+                        </Group>
+                        <Text fz="xs" fw={500} truncate>
+                          {summaryText}
+                        </Text>
+                      </Stack>
 
-                return (
-                  <Box
-                    key={item.id}
-                    className={classes.row}
-                    data-active={isActive || undefined}
-                  >
-                    {disabledReason ? (
-                      <Tooltip label={disabledReason}>
-                        <Box
-                          style={{ flex: '1 1 0', minWidth: 0 }}
-                          tabIndex={0}
-                        >
-                          {rowTrigger}
-                        </Box>
-                      </Tooltip>
-                    ) : (
-                      rowTrigger
-                    )}
-
-                    <Tooltip label="删除这条记录">
-                      <ActionIcon
-                        variant="subtle"
-                        color="gray"
-                        size="sm"
-                        disabled={busy}
-                        loading={deleting}
-                        onClick={() => void handleRemove(item.id)}
-                        aria-label="删除这条记录"
+                      <Stack
+                        gap={2}
+                        align="flex-end"
+                        className="tabular"
+                        style={{ flexShrink: 0 }}
                       >
-                        <Trash2 size={14} strokeWidth={1.75} />
-                      </ActionIcon>
-                    </Tooltip>
-                  </Box>
-                )
-              })}
-            </ScrollArea>
-          </Box>
-        ) : null}
+                        <Text fz="xs" c="dimmed" ta="right">
+                          {item.totalImages} 张 · {item.hitMachines}/
+                          {item.machineCount} 台
+                        </Text>
+                        <Text fz="xs" c="dimmed" ta="right">
+                          {formatDuration(item.elapsedMs)}
+                        </Text>
+                      </Stack>
+                    </UnstyledButton>
+                  )
+
+                  return (
+                    <Box
+                      key={item.id}
+                      className={classes.row}
+                      data-active={isActive || undefined}
+                    >
+                      {disabledReason ? (
+                        <Tooltip label={disabledReason}>
+                          <Box
+                            style={{ flex: '1 1 0', minWidth: 0 }}
+                            tabIndex={0}
+                          >
+                            {rowTrigger}
+                          </Box>
+                        </Tooltip>
+                      ) : (
+                        rowTrigger
+                      )}
+
+                      <Tooltip label="删除这条记录">
+                        <ActionIcon
+                          variant="subtle"
+                          color="gray"
+                          size="sm"
+                          disabled={busy}
+                          loading={deleting}
+                          onClick={() => void handleRemove(item.id)}
+                          aria-label="删除这条记录"
+                        >
+                          <Trash2 size={14} strokeWidth={1.75} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Box>
+                  )
+                })}
+              </ScrollArea>
+            </Box>
+          ) : null}
+        </Box>
 
         <Box className={classes.footer}>
           {visible.length > 0 ? (

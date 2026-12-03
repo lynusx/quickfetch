@@ -14,6 +14,7 @@ import {
   Box,
   Button,
   Code,
+  Collapse,
   Group,
   RollingNumber,
   SegmentedControl,
@@ -308,7 +309,7 @@ const SettingsPage = () => {
   return (
     <PageShell
       title="设置"
-      contentMaxWidth="760px"
+      contentMaxWidth="clamp(760px, 68%, 1080px)"
       actions={
         <Button
           type="button"
@@ -323,21 +324,27 @@ const SettingsPage = () => {
         </Button>
       }
     >
-      {error ? (
-        <Box ref={errorCalloutRef} mb="md">
-          <Alert
-            color="red"
-            variant="light"
-            role="alert"
-            title="保存失败"
-            withCloseButton
-            onClose={clearError}
-            icon={<TriangleAlert size={16} strokeWidth={1.75} />}
-          >
-            <Text fz="xs">{error}</Text>
-          </Alert>
-        </Box>
-      ) : null}
+      <Collapse
+        expanded={Boolean(error)}
+        keepMounted={false}
+        transitionDuration={160}
+      >
+        {error ? (
+          <Box ref={errorCalloutRef} mb="md">
+            <Alert
+              color="red"
+              variant="light"
+              role="alert"
+              title="保存失败"
+              withCloseButton
+              onClose={clearError}
+              icon={<TriangleAlert size={16} strokeWidth={1.75} />}
+            >
+              <Text fz="xs">{error}</Text>
+            </Alert>
+          </Box>
+        ) : null}
+      </Collapse>
 
       <Stack gap="lg">
         <SettingsGroup id="appearance" title="外观">

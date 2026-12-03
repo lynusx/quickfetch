@@ -4,6 +4,10 @@
   background: var(--mantine-color-default-hover);
 }
 
+.scopeMatrix {
+  transition: opacity 150ms ease;
+}
+
 .scopeMatrix[data-readonly='true'] {
   opacity: 0.72;
   pointer-events: none;

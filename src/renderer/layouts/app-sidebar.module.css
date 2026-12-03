@@ -66,9 +66,10 @@
 }
 
 .navLink {
+  height: var(--app-nav-item-height);
   border-radius: var(--mantine-radius-sm);
-  /* 64px 侧边栏减去两侧 10px(xs) 为 44px，16px 图标居中需 14px 左内边距，全程固定确保零水平位移 */
-  padding-inline: 14px;
+  /* 64px 侧边栏减去两侧 10px(xs) 为 44px，16px 图标居中需 14px 左内边距，全程固定确保零水平与垂直位移 */
+  padding: 0 14px;
   overflow: hidden;
   transition:
     background-color 150ms ease,

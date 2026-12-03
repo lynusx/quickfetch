@@ -12,9 +12,9 @@ import type { ThemeAppearance, UiScale } from '../../shared/ipc'
  */
 export const WINDOW_CHROME_HEIGHT = 40
 
-/** 应用外壳底色（对应渲染层 --app-shell-bg：浅色 gray-0 / 深色 dark-8），避免窗口首屏或切主题时闪色 */
-const WINDOW_BG_LIGHT = '#f8f9fa'
-const WINDOW_BG_DARK = '#1f1f1f'
+/** 应用外壳底色（对应渲染层 --app-shell-bg：浅色 #ffffff / 深色 dark-7 #242424），避免窗口首屏或切主题时闪色 */
+const WINDOW_BG_LIGHT = '#ffffff'
+const WINDOW_BG_DARK = '#242424'
 
 /** Windows 标题栏按钮符号色（对应 Mantine 默认 --mantine-color-text） */
 const OVERLAY_SYMBOL_LIGHT = '#212529'

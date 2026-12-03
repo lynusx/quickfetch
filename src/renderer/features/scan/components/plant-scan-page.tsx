@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import {
-  ChevronDown,
-  ChevronUp,
-  Info,
-  Play,
-  Search,
-  TriangleAlert,
-} from 'lucide-react'
+import { ChevronDown, Info, Play, Search, TriangleAlert } from 'lucide-react'
 import {
   Alert,
   Badge,
@@ -17,11 +10,12 @@ import {
   Group,
   Stack,
   Text,
-  Tooltip,
 } from '@mantine/core'
 
 import { PageShell } from '@/components/page-shell/page-shell'
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
+import { SummaryHoverCard } from '@/components/summary-hover-card'
+import { StickyCopyBar } from '@/features/copy'
 import { HistoryPanel } from '@/features/history'
 import { useSettingsStore } from '@/features/settings'
 import { useToast } from '@/hooks/useToast'
@@ -57,7 +51,7 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
     filterSignature,
     params,
     summarySegments,
-    summaryTooltip,
+    summaryItems,
   } = useScanScopeView(category, settings)
 
   useEffect(() => {
@@ -138,6 +132,15 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
       title={SCAN_CATEGORY_LABEL[category]}
       badge={task ? <ScanStatusBadge status={task.status} /> : null}
       fillViewport={showSetupCard}
+      footer={
+        !showSetupCard ? (
+          <StickyCopyBar
+            category={category}
+            visible={Boolean(task && task.totalImages > 0)}
+            showToast={showToast}
+          />
+        ) : null
+      }
       actions={
         <>
           {!showSetupCard ? (
@@ -159,12 +162,23 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
       }
     >
       {showSetupCard ? (
-        <ScanEntrySetupCard
-          category={category}
-          noMachines={configured && !hasMachines}
-        />
+        <Box
+          key="setup"
+          className="app-panel-enter"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <ScanEntrySetupCard
+            category={category}
+            noMachines={configured && !hasMachines}
+          />
+        </Box>
       ) : (
-        <Stack gap="md">
+        <Stack key="workspace" gap="md" className="app-panel-enter">
           <Panel>
             <PanelHeader
               icon={<Search size={14} strokeWidth={1.75} />}
@@ -172,11 +186,11 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                 isScopeExpanded ? (
                   '扫描范围'
                 ) : (
-                  <Tooltip label={summaryTooltip || '当前扫描范围'}>
+                  <SummaryHoverCard items={summaryItems}>
                     <Text fz="sm" fw={500} truncate className="tabular">
                       {summarySegments.join(' · ')}
                     </Text>
-                  </Tooltip>
+                  </SummaryHoverCard>
                 )
               }
               pb={!isScopeExpanded ? 'md' : undefined}
@@ -194,11 +208,12 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                       color="gray"
                       size="xs"
                       rightSection={
-                        isScopeExpanded ? (
-                          <ChevronUp size={14} strokeWidth={1.75} />
-                        ) : (
-                          <ChevronDown size={14} strokeWidth={1.75} />
-                        )
+                        <ChevronDown
+                          size={14}
+                          strokeWidth={1.75}
+                          className="app-collapse-chevron"
+                          data-expanded={isScopeExpanded ? 'true' : undefined}
+                        />
                       }
                       onClick={() => setScopeExpanded((prev) => !prev)}
                     >
@@ -215,47 +230,61 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
             <Collapse expanded={isScopeExpanded}>
               <PanelBody>
                 <Stack gap="md">
-                  <Stack
-                    gap="md"
-                    className={classes.scopeMatrix}
-                    data-readonly={locked ? 'true' : undefined}
-                    aria-disabled={locked || undefined}
-                    inert={locked}
-                  >
-                    <PlantFilterPanel category={category} />
-                  </Stack>
-
-                  {!task && other && otherLabel ? (
-                    <Alert
-                      color="blue"
-                      variant="light"
-                      py="xs"
-                      icon={<Info size={14} strokeWidth={1.75} />}
+                  <Box>
+                    <Stack
+                      gap="md"
+                      className={classes.scopeMatrix}
+                      data-readonly={locked ? 'true' : undefined}
+                      aria-disabled={locked || undefined}
+                      inert={locked}
                     >
-                      <Text fz="xs">
-                        <Text span fw={600}>
-                          另一类扫描正在进行：
-                        </Text>{' '}
-                        {otherLabel}
-                      </Text>
-                    </Alert>
-                  ) : null}
+                      <PlantFilterPanel category={category} />
+                    </Stack>
 
-                  {!task && error ? (
-                    <Alert
-                      color="red"
-                      variant="light"
-                      py="xs"
-                      icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+                    <Collapse
+                      expanded={Boolean(
+                        !task && ((other && otherLabel) || error),
+                      )}
+                      keepMounted={false}
+                      transitionDuration={180}
                     >
-                      <Text fz="xs">
-                        <Text span fw={600}>
-                          启动扫描失败：
-                        </Text>{' '}
-                        {error}
-                      </Text>
-                    </Alert>
-                  ) : null}
+                      <Stack gap="xs" pt="md">
+                        {!task && other && otherLabel ? (
+                          <Alert
+                            color="blue"
+                            variant="light"
+                            py="xs"
+                            icon={<Info size={14} strokeWidth={1.75} />}
+                          >
+                            <Text fz="xs">
+                              <Text span fw={600}>
+                                另一类扫描正在进行：
+                              </Text>{' '}
+                              {otherLabel}
+                            </Text>
+                          </Alert>
+                        ) : null}
+
+                        {!task && error ? (
+                          <Alert
+                            color="red"
+                            variant="light"
+                            py="xs"
+                            icon={
+                              <TriangleAlert size={14} strokeWidth={1.75} />
+                            }
+                          >
+                            <Text fz="xs">
+                              <Text span fw={600}>
+                                启动扫描失败：
+                              </Text>{' '}
+                              {error}
+                            </Text>
+                          </Alert>
+                        ) : null}
+                      </Stack>
+                    </Collapse>
+                  </Box>
 
                   {!task && !locked ? (
                     <>
@@ -290,25 +319,26 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
           </Panel>
 
           {task ? (
-            <ScanTaskPanel
-              category={category}
-              task={task}
-              creating={creating}
-              acting={acting}
-              busy={busy}
-              canStart={canStart}
-              startDisabledReason={startDisabledReason}
-              error={error}
-              other={other}
-              otherLabel={otherLabel}
-              networkHint={NETWORK_RESUME_HINT}
-              showToast={showToast}
-              onStart={() => void start()}
-              onPause={() => void pause()}
-              onResume={() => void resume()}
-              onCancel={() => void cancel()}
-              onClear={clearResult}
-            />
+            <Box key={task.id} className="app-panel-enter">
+              <ScanTaskPanel
+                category={category}
+                task={task}
+                creating={creating}
+                acting={acting}
+                busy={busy}
+                canStart={canStart}
+                startDisabledReason={startDisabledReason}
+                error={error}
+                other={other}
+                otherLabel={otherLabel}
+                networkHint={NETWORK_RESUME_HINT}
+                onStart={() => void start()}
+                onPause={() => void pause()}
+                onResume={() => void resume()}
+                onCancel={() => void cancel()}
+                onClear={clearResult}
+              />
+            </Box>
           ) : null}
         </Stack>
       )}

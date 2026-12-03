@@ -84,6 +84,7 @@ export interface ScanScopeDerived {
   params: Omit<ScanTaskParams, 'category'>
   summarySegments: string[]
   summaryTooltip: string
+  summaryItems: Array<{ label: string; value: string }>
 }
 
 export interface ScanScopeMachineView {
@@ -255,6 +256,41 @@ export const deriveScopeView = (
     .filter(Boolean)
     .join('\n')
 
+  const machineDisplayNames = slice.selectedMachines.map((item) => {
+    const slash = item.indexOf('/')
+    return slash >= 0 ? item.slice(slash + 1) : item
+  })
+
+  const summaryItems: Array<{ label: string; value: string }> = []
+  if (plantText) {
+    summaryItems.push({ label: '厂区', value: plantText })
+  }
+  if (slice.date) {
+    summaryItems.push({ label: '日期', value: formatDateLabel(slice.date) })
+  }
+  summaryItems.push({ label: '班次', value: slice.shift })
+  if (meta.hasSlots && slice.slots.length > 0) {
+    summaryItems.push({ label: '时段', value: slice.slots.join('、') })
+  }
+  if (meta.requiresLevels && slice.levels.length > 0) {
+    summaryItems.push({ label: '等级', value: slice.levels.join('、') })
+  }
+  if (meta.hasImageKind) {
+    summaryItems.push({
+      label: '图片类型',
+      value: AOI_IMAGE_DIRS[slice.imageKind],
+    })
+  }
+  if (machineDisplayNames.length > 0) {
+    summaryItems.push({
+      label: '机台',
+      value: machineDisplayNames.join('、'),
+    })
+  }
+  if (slice.types.length > 0) {
+    summaryItems.push({ label: '类型', value: slice.types.join('、') })
+  }
+
   return {
     configured,
     hasMachines,
@@ -264,6 +300,7 @@ export const deriveScopeView = (
     params,
     summarySegments,
     summaryTooltip,
+    summaryItems,
   }
 }
 

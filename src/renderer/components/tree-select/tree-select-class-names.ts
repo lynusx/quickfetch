@@ -10,7 +10,6 @@ export const getTreeSelectClassNames = (
 ) => ({
   pillsList: cn(
     classes.treePillsList,
-    hasValue && !isSearching && classes.treePillsListFilled,
     isSearching && classes.treePillsListSearching,
   ),
   inputField: cn(

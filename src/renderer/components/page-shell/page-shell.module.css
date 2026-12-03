@@ -25,7 +25,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background-color: var(--mantine-color-body);
+  background-color: var(--app-content-bg);
   border-top: 1px solid var(--mantine-color-default-border);
   border-left: 1px solid var(--mantine-color-default-border);
   border-top-left-radius: var(--mantine-radius-md);
@@ -41,7 +41,7 @@
 
 .viewport {
   scroll-padding-top: var(--mantine-spacing-md);
-  scroll-padding-bottom: 88px;
+  scroll-padding-bottom: var(--mantine-spacing-md);
 }
 
 /* 让空态/引导态可以在滚动视口内通过 flex: 1 自然垂直居中，无需硬编码 calc(100vh - ...) */
@@ -79,6 +79,12 @@
   width: 100%;
   min-width: 0;
   min-height: 0;
+}
+
+.footer {
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
 }
 
 .pageEnter {
