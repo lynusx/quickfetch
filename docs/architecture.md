@@ -1,0 +1,85 @@
+# 架构与开发约定
+
+本文档说明 QuickFetch 的代码目录结构、主/渲染进程架构边界、并发硬约束与 UI 约定。
+
+## 目录结构
+
+```text
+src/
+├── main/                 # 主进程（领域引擎内聚）
+│   ├── index.ts          # 窗口创建、应用生命周期
+│   ├── ipc/              # 按模块划分的 IPC 注册层（index.ts 聚合各模块 handler）
+│   ├── services/         # 核心服务
+│   │   ├── appearance.ts # 窗口外观与主题背景同步
+│   │   ├── copy/         # 复制任务引擎（平铺复制、命名冲突策略、任务表）
+│   │   ├── discovery/    # 机台与快捷方式识别（LXT / PL / AOI / lnk）
+│   │   ├── excel/        # Excel 解析与导出服务
+│   │   ├── log/          # 按天滚动的调试日志服务
+│   │   ├── scanner/      # 扫描任务引擎（任务表、各类 resolver、探测、收图、历史落盘）
+│   │   ├── settings/     # 配置管理与环境变量覆盖持久化（userData/settings.json）
+│   │   └── update/       # 自动更新（electron-updater 接线、状态机、安装前任务闸门）
+│   └── utils/            # 通用工具（自适应并发采样、并发闸门、原子写、UNC 路径规范化）
+├── preload/index.ts      # contextBridge 暴露 window.electronAPI
+├── shared/               # 主进程 ↔ preload ↔ 渲染层共用的类型契约与常量
+│                         # （ipc.ts、imageExtensions.ts、historyLimit.ts、networkHint.ts、scanCategories.ts）
+└── renderer/             # 渲染层（Feature-First 特性优先架构）
+    ├── index.html
+    ├── main.tsx          # 挂载入口（HashRouter）
+    ├── app.tsx           # MantineProvider + DatesProvider + Notifications
+    ├── theme.ts          # Mantine v9 全局主题配置（字体栈、组件默认 props）
+    ├── index.css         # 全局应用令牌、基线样式、密度变量与共享工具类
+    ├── routes/           # 路径常量与懒加载路由表（paths.ts、app-routes.tsx）
+    ├── layouts/          # 框架布局（app-layout、app-sidebar 及同名 CSS Modules）
+    ├── features/         # 业务特性模块（页面、组件、Hook、Store、样式高内聚）
+    │   ├── scan/         # 图片扫描（EL / 力禧特EL / 利珀PL / 森标 AOI 页面、组件与状态）
+    │   ├── copy/         # 复制管理（复制面板、任务控制与状态）
+    │   ├── history/      # 历史记录（面板与状态）
+    │   ├── excel/        # Excel 解析（上传、解析、筛选、表格与状态）
+    │   ├── update/       # 自动更新（设置分区、侧边栏标记、状态同步）
+    │   └── settings/     # 应用设置（设置页与偏好状态）
+    ├── components/       # 全局跨模块组件（kebab-case 目录 + 同名组件与 CSS Modules）
+    │   ├── brand-mark/
+    │   ├── confirm-modal/
+    │   ├── field/
+    │   ├── help-tip/
+    │   ├── page-shell/   # 统一页面滚动容器与页头骨架
+    │   ├── panel/
+    │   ├── summary-hover-card/
+    │   └── tree-select/
+    ├── hooks/            # 全局 UI 辅助 Hook（useToast）
+    ├── lib/              # 外观/缩放/密度 Hook（appearance.ts）与 cn()（utils.ts）
+    ├── utils/            # 全局通用工具函数（common.ts、error.ts、log.ts）
+    └── public/img/       # 静态资源
+```
+
+构建产物输出到 `out/main`、`out/preload`、`out/renderer`；安装包、免安装 zip 与更新清单输出到 `release/`。
+
+## 架构约定
+
+- **文件系统隔离**：渲染层不做任何文件系统操作，全部经 `window.electronAPI` 走 IPC，由主进程使用 `node:fs` 执行。
+- **配置单一真相**：配置（根目录、机台列表、偏好）只有主进程一份，落盘在 `userData/settings.json`；渲染层只持有镜像。
+- **全量结果留主进程**：扫描结果全量留在主进程，按 `taskId` 引用；渲染层只接收统计与前 200 条预览，复制时传 `taskId` 让主进程取全量，避免上万条路径在 IPC 上来回搬运。
+- **模块格式**：主进程与 preload 打包为 CommonJS（`.cjs`），渲染层为 ESM；仓库本身是 `"type": "module"`。
+- **路由模式**：使用 `HashRouter`（生产环境通过 `file://` 加载，history 路由会 404）。
+- **路径别名**：`@/*` → `src/renderer/*`（`tsconfig*.json` 与 `electron.vite.config.ts` 同步配置）。
+
+## 并发与资源硬约束
+
+- **并发闸门不可嵌套**：已占用名额的任务里不要再通过 `limiter(...)` 调用自己，并发降到 1 时会死锁。因此第 5 层采用「先并发读、再串行处理结果」两步走，机台层也不再包一层 limiter。
+- **探测与收尾共用同一个闸门**：总并发不会叠加。探测阶段只拿目录名（几 MB），文件明细统一在 `collectDetails` 补读，避免几万张图的路径同时驻留内存。
+- **失败率自适应降档**：每 20 次读取统计一次，不可达超过 25% 就降一档（下限 1），单次超时同步从 20 秒收紧到 8 秒。只降不升——反复试探只会让吃紧的机器更抖。
+
+## UI 约定
+
+- **组件库**：**Mantine v9**（`@mantine/core`、`@mantine/dates`、`@mantine/dropzone`、`@mantine/notifications`），根节点在 `src/renderer/app.tsx` 由 `MantineProvider` + `DatesProvider`（`zh-cn`，周一为每周首日）+ `Notifications` 包裹。
+- **主题与明暗/密度/缩放**：
+  - 全局主题定义在 `src/renderer/theme.ts`，使用 Mantine 默认色板与圆角，集中声明 `Modal`、`Tooltip`、`ScrollArea` 等高频组件默认 props。
+  - 字体：拉丁使用 `@fontsource-variable/public-sans`，中文回退到系统字体（微软雅黑 / PingFang SC / Noto Sans CJK），不打包 CJK 字体。
+  - 支持在设置页切换「明暗外观」（跟随系统 / 浅色 / 深色）、「界面密度」（通过 `:root[data-density='compact']` 调整间距变量）与「界面缩放」（`--app-zoom` 反向补偿顶带高度）。
+- **样式组织**：全局令牌与工具类放在 `src/renderer/index.css`，组件和布局样式采用 CSS Modules（`*.module.css`）与组件同目录存放，kebab-case 命名；不引入 Tailwind 或其它组件库。
+- **窗口顶带与布局**：
+  - 窗口顶部 40 DIP 为系统控件与拖拽区（`--app-topbar-height: calc(40px / var(--app-zoom))`），Modal / Drawer / 全屏 Dropzone 遮罩统一从顶带下沿开始，避免遮挡窗口控制按钮。
+  - 外壳（顶栏、侧边栏、页头）使用 `--app-shell-bg`，内容区画布使用 `--app-content-bg`。
+  - 新增页面统一使用 `components/page-shell` 承载骨架与滚动区。
+- **图标与提示**：图标统一使用 `lucide-react`，全局轻提示通过 `@mantine/notifications`（封装在 `hooks/useToast.ts`），设置项说明统一放在名称旁的 `components/help-tip`。
+- **品牌资源**：Windows 图标取 `build/icon.ico`（16–256 多尺寸）；标志源文件、配色版本（靛蓝 / 墨黑）与使用规范见 [`brand/brand-guidelines.md`](../brand/brand-guidelines.md)。
