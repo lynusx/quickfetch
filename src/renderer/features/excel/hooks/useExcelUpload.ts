@@ -2,7 +2,6 @@ import { useCallback, useState } from 'react'
 import * as XLSX from 'xlsx'
 
 import type { ExcelFile, ExcelSheet } from '../types'
-import { MAX_EXCEL_SIZE_BYTES, MAX_EXCEL_SIZE_LABEL } from '../constants'
 import { useExcelStore } from '../stores/excelStore'
 import { useSheetFilterStore } from '../stores/sheetFilterStore'
 import { useToast } from '@/hooks/useToast'
@@ -30,10 +29,6 @@ export const useExcelUpload = () => {
       !file.name.match(/\.(xlsx|xls)$/i)
     ) {
       return '不支持的文件格式，请上传 .xlsx 或 .xls 格式的 Excel 文件。'
-    }
-
-    if (file.size > MAX_EXCEL_SIZE_BYTES) {
-      return `文件大小超过限制，请上传小于 ${MAX_EXCEL_SIZE_LABEL} 的 Excel 文件。`
     }
 
     return null

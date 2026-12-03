@@ -11,7 +11,6 @@ import {
 } from '@mantine/core'
 import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
 
-import { MAX_EXCEL_SIZE_BYTES, MAX_EXCEL_SIZE_LABEL } from '../constants'
 import classes from '../excel.module.css'
 import { useExcelUpload } from '../hooks/useExcelUpload'
 
@@ -27,7 +26,6 @@ const ExcelUploadZone = () => {
     <Stack gap={0} style={{ flex: 1, minHeight: 0 }}>
       <Dropzone
         accept={EXCEL_MIME_TYPES}
-        maxSize={MAX_EXCEL_SIZE_BYTES}
         multiple={false}
         loading={isProcess}
         radius="md"
@@ -55,7 +53,7 @@ const ExcelUploadZone = () => {
               variant="light"
               icon={<Upload strokeWidth={1.5} />}
               title="释放以上传 Excel 文件"
-              description={`支持 .xlsx、.xls，最大 ${MAX_EXCEL_SIZE_LABEL}`}
+              description="支持 .xlsx、.xls 文件"
             />
           </Dropzone.Accept>
 
@@ -66,7 +64,7 @@ const ExcelUploadZone = () => {
               color="red"
               icon={<X strokeWidth={1.5} />}
               title="不支持该文件"
-              description={`请选择 .xlsx 或 .xls 文件，且不超过 ${MAX_EXCEL_SIZE_LABEL}`}
+              description="请选择 .xlsx 或 .xls 文件"
             />
           </Dropzone.Reject>
 
@@ -78,7 +76,7 @@ const ExcelUploadZone = () => {
               title={
                 isProcess ? '正在解析 Excel 文件…' : '拖拽或选择 Excel 文件'
               }
-              description={`支持 .xlsx、.xls，最大 ${MAX_EXCEL_SIZE_LABEL}`}
+              description="支持 .xlsx、.xls 文件"
             >
               <EmptyState.Actions>
                 <Button

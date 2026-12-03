@@ -88,12 +88,11 @@ import {
 } from '../src/renderer/features/copy/copyReadModel'
 import {
   buildPreview,
-  counterWith,
-  filterWith,
-  generateHeaders,
+  buildProcessStatBlocks,
+  filterRows,
   generateSheetData,
-  groupArray,
-  sheet2json,
+  layoutBlocksToMatrix,
+  parseSheet,
 } from '../src/renderer/features/excel/pipeline'
 import type {
   ExcelFile,
@@ -4632,16 +4631,61 @@ const scanReadModelTests = async () => {
 }
 
 const excelPipelineTests = async () => {
-  const sheet = (): ExcelSheet => ({
+  const doubleHeaderSheet = (): ExcelSheet => ({
     name: 'S1',
     data: [
-      ['WaferID', '线别', '不良项', '制绒', '', '碱抛', ''],
-      ['', '', '', '设备ID', '数量', '设备ID', '数量'],
-      ['W1', 'L1', 'D1', 'EQ1', 5, 'EQ2', 3],
-      ['W2', 'L2', 'D1', 'EQ1', 2, 'EQ2', 1],
+      [
+        'RunID',
+        'WaferID',
+        '线别',
+        '不良项',
+        '制绒',
+        '',
+        '碱抛',
+        '',
+        '丝网印刷',
+        '',
+      ],
+      [
+        '',
+        '',
+        '',
+        '',
+        '进站时间',
+        '设备ID',
+        '进站时间',
+        '设备ID',
+        '进站时间',
+        '设备',
+      ],
+      ['R1', 'W1', 'L1', 'D1', 't1', 'EQ_B', 't2', 'JP_1', 't3', 'YS_1'],
+      ['R2', 'W2', 'L2', 'D1', 't1', 'EQ_A', 't2', '', 't3', 'YS_1'],
+      ['R3', 'W3', 'L1', 'D2', 't1', 'EQ_A', 't2', 'JP_2', 't3', 'YS_2'],
+      ['', '', '', '', '', '', '', '', '', ''],
+    ],
+    rowCount: 6,
+    colCount: 10,
+  })
+
+  const singleHeaderSheet = (): ExcelSheet => ({
+    name: 'Single',
+    data: [
+      [
+        'WaferID',
+        '线别',
+        '等级',
+        '不良项',
+        '制绒进站时间',
+        '制绒设备ID',
+        '丝网印刷进站时间',
+        '丝网印刷设备',
+      ],
+      ['W1', 'B01', 'A', '顶齿印', 't1', 'ZR_2', 't2', 'YS_1'],
+      ['W2', 'B02', 'A', '顶齿印', 't1', '', 't2', 'YS_1'],
+      ['W3', 'B01', 'A', '划伤', 't1', 'ZR_1', 't2', 'YS_2'],
     ],
     rowCount: 4,
-    colCount: 7,
+    colCount: 8,
   })
 
   const excelFile = (sheets: ExcelSheet[]): ExcelFile =>
@@ -4654,65 +4698,106 @@ const excelPipelineTests = async () => {
       sheets,
     }) as unknown as ExcelFile
 
-  await test('excel: 解析制程、线别与不良项', async () => {
-    const parsed = sheet2json(sheet())
+  await test('excel: 双行与单行表头自动识别、保留全部工序且跳过全空行', async () => {
+    const dbl = parseSheet(doubleHeaderSheet())
+    assert.equal(dbl.headerMode, 'double')
+    assert.deepEqual([...dbl.lines], ['L1', 'L2'])
+    assert.deepEqual([...dbl.defects], ['D1', 'D2'])
+    assert.deepEqual(
+      dbl.processes.map((p) => p.name),
+      ['制绒', '碱抛', '丝网印刷'],
+    )
+    assert.equal(dbl.rows.length, 3)
+    assert.deepEqual(dbl.rows[0].devices, ['EQ_B', 'JP_1', 'YS_1'])
+    assert.deepEqual(dbl.rows[1].devices, ['EQ_A', '', 'YS_1'])
 
-    assert.deepEqual([...parsed.lines], ['L1', 'L2'])
-    assert.deepEqual([...parsed.defects], ['D1'])
-    assert.deepEqual(Object.keys(parsed.jsonSheet), ['制绒', '碱抛'])
-    assert.equal(parsed.jsonSheet['制绒'][0].设备ID, 'EQ1')
-    assert.equal(parsed.jsonSheet['制绒'][0].数量, 5)
-    assert.equal(parsed.jsonSheet['碱抛'][1].数量, 1)
+    const sgl = parseSheet(singleHeaderSheet())
+    assert.equal(sgl.headerMode, 'single')
+    assert.deepEqual([...sgl.lines], ['B01', 'B02'])
+    assert.deepEqual([...sgl.defects], ['顶齿印', '划伤'])
+    assert.deepEqual(
+      sgl.processes.map((p) => p.name),
+      ['制绒', '丝网印刷'],
+    )
+    assert.equal(sgl.rows.length, 3)
+    assert.deepEqual(sgl.rows[1].devices, ['', 'YS_1'])
 
-    const small = sheet2json({ ...sheet(), rowCount: 2 })
-    assert.deepEqual(Object.keys(small.jsonSheet), [])
+    const small = parseSheet({ ...doubleHeaderSheet(), rowCount: 2 })
+    assert.equal(small.processes.length, 0)
     assert.equal(small.lines.size, 0)
   })
 
-  await test('excel: 空选择表示不过滤', async () => {
-    const parsed = sheet2json(sheet())
-    const all = filterWith({ jsonSheet: parsed.jsonSheet })
-    const onlyL1 = filterWith({
-      jsonSheet: parsed.jsonSheet,
-      targetLines: ['L1'],
+  await test('excel: 纯函数组合过滤满足交换律', async () => {
+    const parsed = parseSheet(doubleHeaderSheet())
+    const lineThenDefect = filterRows(
+      filterRows(parsed.rows, { selectedLines: ['L1'] }),
+      { selectedDefects: ['D2'] },
+    )
+    const defectThenLine = filterRows(
+      filterRows(parsed.rows, { selectedDefects: ['D2'] }),
+      { selectedLines: ['L1'] },
+    )
+    const combined = filterRows(parsed.rows, {
+      selectedLines: ['L1'],
+      selectedDefects: ['D2'],
     })
 
-    assert.equal(all['制绒'].length, 2)
-    assert.equal(onlyL1['制绒'].length, 1)
-    assert.equal(onlyL1['制绒'][0].WaferID, 'W1')
-    assert.deepEqual(filterWith({ jsonSheet: {} }), {})
+    assert.deepEqual(lineThenDefect, defectThenLine)
+    assert.deepEqual(lineThenDefect, combined)
+    assert.equal(combined.length, 1)
+    assert.equal(combined[0].waferId, 'W3')
   })
 
-  await test('excel: 计数、表头与 9 工序分组', async () => {
-    const parsed = sheet2json(sheet())
+  await test('excel: 工序统计块排序、(空白) 规则与垂直/水平排列', async () => {
+    const parsed = parseSheet(doubleHeaderSheet())
+    const blocks = buildProcessStatBlocks(parsed.processes, parsed.rows)
 
-    assert.deepEqual(counterWith(parsed.jsonSheet), [{ EQ1: 2 }, { EQ2: 2 }])
-    assert.deepEqual(counterWith({}), [])
-    assert.deepEqual(generateHeaders(5), [
-      '设备ID',
-      '数量',
-      '',
-      '设备ID',
-      '数量',
-    ])
+    assert.equal(blocks.length, 3)
+    // 制绒无空白：不生成 (空白) 行，机台按字母升序
+    assert.deepEqual(blocks[0], {
+      processName: '制绒',
+      items: [
+        { device: 'EQ_A', count: 2 },
+        { device: 'EQ_B', count: 1 },
+      ],
+      total: 3,
+    })
+    // 碱抛有 1 条空白：(空白) 固定在普通机台之后、总计之前
+    assert.deepEqual(blocks[1], {
+      processName: '碱抛',
+      items: [
+        { device: 'JP_1', count: 1 },
+        { device: 'JP_2', count: 1 },
+        { device: '(空白)', count: 1 },
+      ],
+      total: 3,
+    })
 
-    const nine = Array.from(
-      { length: 9 },
-      (_, index) => [[`g${index}`, index]] as (string | number)[][],
-    )
-    const grouped = groupArray(nine)
+    // 垂直排列（每列 2 个）：列 0 = 制绒 + 空行 + 碱抛；列 1 = 丝网印刷
+    const vertical = layoutBlocksToMatrix(blocks, {
+      direction: 'vertical',
+      groupSize: 2,
+    })
+    assert.equal(vertical[0].length, 5)
+    assert.deepEqual(vertical[0], ['制绒', '数量', '', '丝网印刷', '数量'])
+    assert.deepEqual(vertical[3], ['总计', 3, '', '总计', 3])
+    assert.deepEqual(vertical[4], ['', '', '', '', ''])
+    assert.deepEqual(vertical[5], ['碱抛', '数量', '', '', ''])
+    assert.deepEqual(vertical[9], ['总计', 3, '', '', ''])
 
-    assert.equal(grouped.length, 4)
-    assert.deepEqual(
-      grouped.map((group) => group.length),
-      [4, 4, 7, 4],
-    )
+    // 水平排列（每行 2 个）：行优先分列 + 列内紧排
+    // 列 0 = 制绒(0..3) + 空1行(4) + 丝网印刷(5..8)；列 1 = 碱抛(0..4)
+    const horizontal = layoutBlocksToMatrix(blocks, {
+      direction: 'horizontal',
+      groupSize: 2,
+    })
+    assert.equal(horizontal[0].length, 5)
+    assert.deepEqual(horizontal[0], ['制绒', '数量', '', '碱抛', '数量'])
+    assert.deepEqual(horizontal[3], ['总计', 3, '', '(空白)', 1])
+    assert.deepEqual(horizontal[4], ['', '', '', '总计', 3])
+    assert.deepEqual(horizontal[5], ['丝网印刷', '数量', '', '', ''])
+    assert.deepEqual(horizontal[8], ['总计', 3, '', '', ''])
 
-    const table = generateSheetData(counterWith(parsed.jsonSheet), 'S1')
-
-    assert.deepEqual(table.data[0], ['设备ID', '数量', '', '设备ID', '数量'])
-    assert.equal(table.rowCount, 2)
-    assert.equal(table.colCount, 5)
     assert.deepEqual(generateSheetData([], 'S1'), {
       name: 'S1',
       data: [],
@@ -4721,7 +4806,7 @@ const excelPipelineTests = async () => {
     })
   })
 
-  await test('excel: 首次加载全选、清空任一维度返回空结果', async () => {
+  await test('excel: 首次加载全选、清空任一维度返回空结果与空值行保留', async () => {
     const none = buildPreview({
       file: null,
       lines: new Set(),
@@ -4738,7 +4823,7 @@ const excelPipelineTests = async () => {
     })
 
     const first = buildPreview({
-      file: excelFile([sheet()]),
+      file: excelFile([doubleHeaderSheet()]),
       lines: new Set(),
       defects: new Set(),
       selectedLines: [],
@@ -4746,14 +4831,16 @@ const excelPipelineTests = async () => {
     })
 
     assert.deepEqual(first.nextSelectedLines, ['L1', 'L2'])
-    assert.deepEqual(first.nextSelectedDefects, ['D1'])
+    assert.deepEqual(first.nextSelectedDefects, ['D1', 'D2'])
     assert.deepEqual(first.allLines, new Set(['L1', 'L2']))
-    assert.equal(first.sheet.rowCount, 2)
+    // 默认垂直每列 3 个：3 个工序全在一列
+    assert.equal(first.sheet.colCount, 2)
+    assert.deepEqual(first.sheet.data[0], ['制绒', '数量'])
 
     const clearedBoth = buildPreview({
-      file: excelFile([sheet()]),
+      file: excelFile([doubleHeaderSheet()]),
       lines: new Set(['L1', 'L2']),
-      defects: new Set(['D1']),
+      defects: new Set(['D1', 'D2']),
       selectedLines: [],
       selectedDefects: [],
     })
@@ -4762,40 +4849,86 @@ const excelPipelineTests = async () => {
     assert.equal(clearedBoth.nextSelectedDefects, undefined)
     assert.equal(clearedBoth.hasProcessStructure, true)
     assert.equal(clearedBoth.sheet.data.length, 0)
-    assert.equal(clearedBoth.sheet.rowCount, 0)
 
     const clearedLinesOnly = buildPreview({
-      file: excelFile([sheet()]),
+      file: excelFile([doubleHeaderSheet()]),
       lines: new Set(['L1', 'L2']),
-      defects: new Set(['D1']),
+      defects: new Set(['D1', 'D2']),
       selectedLines: [],
       selectedDefects: ['D1'],
     })
-
     assert.equal(clearedLinesOnly.hasProcessStructure, true)
     assert.equal(clearedLinesOnly.sheet.data.length, 0)
 
     const clearedDefectsOnly = buildPreview({
-      file: excelFile([sheet()]),
+      file: excelFile([doubleHeaderSheet()]),
       lines: new Set(['L1', 'L2']),
-      defects: new Set(['D1']),
+      defects: new Set(['D1', 'D2']),
       selectedLines: ['L1'],
       selectedDefects: [],
     })
-
     assert.equal(clearedDefectsOnly.hasProcessStructure, true)
     assert.equal(clearedDefectsOnly.sheet.data.length, 0)
 
     const picked = buildPreview({
-      file: excelFile([sheet()]),
+      file: excelFile([doubleHeaderSheet()]),
       lines: new Set(['L1', 'L2']),
+      defects: new Set(['D1', 'D2']),
+      selectedLines: ['L1'],
+      selectedDefects: ['D1'],
+      layout: { direction: 'horizontal', groupSize: 4 },
+    })
+    assert.equal(picked.hasProcessStructure, true)
+    assert.deepEqual(picked.sheet.data[0], [
+      '制绒',
+      '数量',
+      '',
+      '碱抛',
+      '数量',
+      '',
+      '丝网印刷',
+      '数量',
+    ])
+    assert.deepEqual(picked.sheet.data[1], [
+      'EQ_B',
+      1,
+      '',
+      'JP_1',
+      1,
+      '',
+      'YS_1',
+      1,
+    ])
+    assert.deepEqual(picked.sheet.data[2], [
+      '总计',
+      1,
+      '',
+      '总计',
+      1,
+      '',
+      '总计',
+      1,
+    ])
+
+    // 全选维度时保留线别为空的行，确保全量总计一致
+    const withBlankLine: ExcelSheet = {
+      name: 'BlankLine',
+      data: [
+        ['WaferID', '线别', '不良项', '制绒进站时间', '制绒设备ID'],
+        ['W1', 'L1', 'D1', 't1', 'EQ1'],
+        ['W2', '', 'D1', 't1', 'EQ2'],
+      ],
+      rowCount: 3,
+      colCount: 5,
+    }
+    const fullWithBlank = buildPreview({
+      file: excelFile([withBlankLine]),
+      lines: new Set(['L1']),
       defects: new Set(['D1']),
       selectedLines: ['L1'],
       selectedDefects: ['D1'],
     })
-
-    assert.deepEqual(picked.sheet.data[1], ['EQ1', 1, '', 'EQ2', 1])
-    assert.equal(picked.hasProcessStructure, true)
+    assert.deepEqual(fullWithBlank.sheet.data[3], ['总计', 2])
   })
 
   await test('excel: 多工作表按 sheetIndex 切换、非制程表识别与首尾空格裁剪匹配', async () => {
@@ -4812,8 +4945,8 @@ const excelPipelineTests = async () => {
       name: '二车间明细',
       data: [
         ['WaferID', '线别', '不良项', '退火', ''],
-        ['', '', '', '设备ID', '数量'],
-        ['W9', ' L3 ', ' D9 ', 'EQ9', 4],
+        ['', '', '', '进站时间', '设备ID'],
+        ['W9', ' L3 ', ' D9 ', 't1', ' EQ9 '],
       ],
       rowCount: 3,
       colCount: 5,
@@ -4844,7 +4977,11 @@ const excelPipelineTests = async () => {
     assert.equal(secondPreview.sheet.name, '二车间明细')
     assert.deepEqual(secondPreview.nextSelectedLines, ['L3'])
     assert.deepEqual(secondPreview.nextSelectedDefects, ['D9'])
-    assert.deepEqual(secondPreview.sheet.data[1], ['EQ9', 1])
+    assert.deepEqual(secondPreview.sheet.data, [
+      ['退火', '数量'],
+      ['EQ9', 1],
+      ['总计', 1],
+    ])
 
     const filteredWithTrim = buildPreview({
       file: multiFile,

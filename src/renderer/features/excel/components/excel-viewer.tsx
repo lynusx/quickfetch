@@ -21,7 +21,6 @@ import {
 import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
 
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
-import { MAX_EXCEL_SIZE_BYTES, MAX_EXCEL_SIZE_LABEL } from '../constants'
 import SheetFilterPanel from './sheet-filter-panel'
 import SheetTablePreview from './sheet-table-preview'
 import { useExcelUpload } from '../hooks/useExcelUpload'
@@ -56,11 +55,11 @@ const ExcelViewer = () => {
 
   const fileId = file?.id ?? null
   const [prevFileId, setPrevFileId] = useState<string | null>(fileId)
-  const [filterExpanded, setFilterExpanded] = useState(true)
+  const [filterExpanded, setFilterExpanded] = useState(false)
 
   if (fileId !== prevFileId) {
     setPrevFileId(fileId)
-    setFilterExpanded(true)
+    setFilterExpanded(false)
   }
 
   useEffect(() => {
@@ -242,7 +241,6 @@ const ExcelViewer = () => {
       <Dropzone.FullScreen
         active={!isProcess}
         accept={EXCEL_MIME_TYPES}
-        maxSize={MAX_EXCEL_SIZE_BYTES}
         multiple={false}
         onDrop={(files) => {
           if (files.length > 0) {
@@ -263,7 +261,7 @@ const ExcelViewer = () => {
               variant="light"
               icon={<Upload strokeWidth={1.5} />}
               title="释放以替换当前工作簿"
-              description={`支持 .xlsx、.xls，最大 ${MAX_EXCEL_SIZE_LABEL}`}
+              description="支持 .xlsx、.xls 文件"
             />
           </Dropzone.Accept>
           <Dropzone.Reject>
@@ -273,7 +271,7 @@ const ExcelViewer = () => {
               color="red"
               icon={<X strokeWidth={1.5} />}
               title="不支持该文件"
-              description={`请选择 .xlsx 或 .xls 文件，且不超过 ${MAX_EXCEL_SIZE_LABEL}`}
+              description="请选择 .xlsx 或 .xls 文件"
             />
           </Dropzone.Reject>
           <Dropzone.Idle>
@@ -282,7 +280,7 @@ const ExcelViewer = () => {
               variant="light"
               icon={<FileSpreadsheet strokeWidth={1.5} />}
               title="释放以替换当前工作簿"
-              description={`支持 .xlsx、.xls，最大 ${MAX_EXCEL_SIZE_LABEL}`}
+              description="支持 .xlsx、.xls 文件"
             />
           </Dropzone.Idle>
         </Center>

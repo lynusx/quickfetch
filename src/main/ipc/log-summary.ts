@@ -135,6 +135,7 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
       dataBytes: ArrayBuffer.isView(data) ? data.byteLength : undefined,
     }
   },
+  showItemInFolder: (args) => ({ filePath: truncatePath(args[0]) }),
 }
 
 export const summarizeIpcArgs = (

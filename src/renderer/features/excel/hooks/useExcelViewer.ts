@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useToast } from '@/hooks/useToast'
+import { showExportSuccessNotification } from '../components/export-success-notification'
 import { buildPreview } from '../pipeline'
 import { useExcelOperations } from './useExcelOperations'
 import { useExcelStore } from '../stores/excelStore'
@@ -25,6 +26,8 @@ export const useExcelViewer = () => {
     defects,
     selectedLines,
     selectedDefects,
+    layoutDirection,
+    layoutGroupSize,
     setLines,
     setDefects,
     setSelectedLines,
@@ -64,9 +67,9 @@ export const useExcelViewer = () => {
   const handleExportToExcel = async (sheet: ExcelSheet) => {
     try {
       setIsExport(true)
-      const saved = await exportToExcel(sheet)
-      if (saved) {
-        showToast('导出成功', `已导出「${sheet.name}」解析结果`, 'success')
+      const savedPath = await exportToExcel(sheet)
+      if (savedPath) {
+        showExportSuccessNotification(sheet.name, savedPath)
       }
     } catch (error) {
       showToast(
@@ -88,6 +91,10 @@ export const useExcelViewer = () => {
       defects,
       selectedLines,
       selectedDefects,
+      layout: {
+        direction: layoutDirection,
+        groupSize: layoutGroupSize,
+      },
     })
 
     setLines(result.allLines)
@@ -109,6 +116,8 @@ export const useExcelViewer = () => {
     defects,
     selectedLines,
     selectedDefects,
+    layoutDirection,
+    layoutGroupSize,
     setLines,
     setDefects,
     setSelectedLines,

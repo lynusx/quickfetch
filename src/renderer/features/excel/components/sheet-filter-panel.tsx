@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ChevronDown, Filter, Layers, Table2 } from 'lucide-react'
+import { ChevronDown, Filter, Layers, LayoutGrid, Table2 } from 'lucide-react'
 import {
   Box,
   Button,
   CheckboxIndicator,
   Collapse,
+  Group,
+  NumberInput,
   Pill,
+  SegmentedControl,
   Select,
   Text,
   Tooltip,
@@ -190,15 +193,22 @@ const SheetFilterPanel = ({
   onExpandedChange,
 }: SheetFilterPanelProps) => {
   const sheets = useExcelStore((state) => state.file?.sheets ?? [])
+  const hasProcessStructure = useExcelStore(
+    (state) => state.hasProcessStructure,
+  )
   const {
     sheetIndex,
     lines,
     defects,
     selectedLines,
     selectedDefects,
+    layoutDirection,
+    layoutGroupSize,
     selectSheet,
     setSelectedLines,
     setSelectedDefects,
+    setLayoutDirection,
+    setLayoutGroupSize,
   } = useSheetFilterStore()
 
   if (sheets.length === 0) return null
@@ -209,7 +219,7 @@ const SheetFilterPanel = ({
   const hasMultiSheets = sheets.length > 1
   const hasFilters = lines.size > 0 || defects.size > 0
 
-  if (!hasFilters && !hasMultiSheets) return null
+  if (!hasFilters && !hasMultiSheets && !hasProcessStructure) return null
 
   const allLinesSelected = lines.size > 0 && selectedLines.length === lines.size
   const allDefectsSelected =
@@ -229,7 +239,7 @@ const SheetFilterPanel = ({
       summaryItems.push({ label: '线别', value: '未选' })
     } else if (allLinesSelected) {
       summarySegments.push('全部线别')
-      summaryItems.push({ label: '线别', value: `全部（${lines.size}）` })
+      summaryItems.push({ label: '线别', value: selectedLines.join('、') })
     } else {
       summarySegments.push(`线别 ${selectedLines.length}/${lines.size}`)
       summaryItems.push({ label: '线别', value: selectedLines.join('、') })
@@ -242,11 +252,26 @@ const SheetFilterPanel = ({
       summaryItems.push({ label: '不良项', value: '未选' })
     } else if (allDefectsSelected) {
       summarySegments.push('全部不良项')
-      summaryItems.push({ label: '不良项', value: `全部（${defects.size}）` })
+      summaryItems.push({ label: '不良项', value: selectedDefects.join('、') })
     } else {
       summarySegments.push(`不良项 ${selectedDefects.length}/${defects.size}`)
       summaryItems.push({ label: '不良项', value: selectedDefects.join('、') })
     }
+  }
+
+  if (hasProcessStructure) {
+    summarySegments.push(
+      layoutDirection === 'vertical'
+        ? `垂直 ${layoutGroupSize} 行`
+        : `水平 ${layoutGroupSize} 列`,
+    )
+    summaryItems.push({
+      label: '结果排列',
+      value:
+        layoutDirection === 'vertical'
+          ? `垂直方向 · 排 ${layoutGroupSize} 行`
+          : `水平方向 · 排 ${layoutGroupSize} 列`,
+    })
   }
 
   return (
@@ -345,6 +370,62 @@ const SheetFilterPanel = ({
                     nothingFoundMessage="没有匹配的不良项"
                     ariaLabel="选择不良项"
                   />
+                </Box>
+              ) : null}
+
+              {hasProcessStructure ? (
+                <Box className={treeSelectClasses.filterCell}>
+                  <Field
+                    label="结果排列"
+                    icon={<LayoutGrid size={15} strokeWidth={1.75} />}
+                    count={
+                      layoutDirection === 'vertical'
+                        ? `排 ${layoutGroupSize} 行`
+                        : `排 ${layoutGroupSize} 列`
+                    }
+                  >
+                    <Group gap="xs" wrap="nowrap" w="100%">
+                      <SegmentedControl
+                        size="sm"
+                        maw={120}
+                        style={{ flexShrink: 0 }}
+                        value={layoutDirection}
+                        onChange={(value) => {
+                          if (value === 'vertical' || value === 'horizontal') {
+                            setLayoutDirection(value)
+                          }
+                        }}
+                        data={[
+                          { label: '垂直', value: 'vertical' },
+                          { label: '水平', value: 'horizontal' },
+                        ]}
+                        aria-label="选择结果排列方向"
+                      />
+                      <NumberInput
+                        size="sm"
+                        miw={76}
+                        style={{ flex: 1 }}
+                        min={1}
+                        max={20}
+                        step={1}
+                        allowDecimal={false}
+                        allowNegative={false}
+                        clampBehavior="strict"
+                        value={layoutGroupSize}
+                        onChange={(value) => {
+                          if (typeof value === 'number') {
+                            setLayoutGroupSize(value)
+                          }
+                        }}
+                        suffix={layoutDirection === 'vertical' ? ' 行' : ' 列'}
+                        aria-label={
+                          layoutDirection === 'vertical'
+                            ? '设置垂直排列行数'
+                            : '设置水平排列列数'
+                        }
+                      />
+                    </Group>
+                  </Field>
                 </Box>
               ) : null}
             </Box>

@@ -9,6 +9,7 @@ import {
   Text,
 } from '@mantine/core'
 
+import { COUNT_COLUMN_HEADER, TOTAL_ROW_LABEL } from '../pipeline'
 import type { ExcelSheet } from '../types'
 import classes from '../excel.module.css'
 
@@ -37,28 +38,22 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
 
   if (sheet.data.length === 0) return null
 
-  const totalDataRows = Math.max(0, sheet.data.length - 1)
+  const totalDataRows = sheet.data.length
   let displayData = sheet.data
   let showRowTruncation = false
   let hiddenRowsCount = 0
 
   if (totalDataRows > rowLimit) {
-    displayData = displayData.slice(0, rowLimit + 1)
+    displayData = displayData.slice(0, rowLimit)
     showRowTruncation = true
     hiddenRowsCount = totalDataRows - rowLimit
   }
 
-  const headerRow = displayData[0]
-  const rawDataRows = displayData.slice(1)
-
-  const spacerCols = headerRow.map((cell) => isEmptyCell(cell))
-  const countCols = headerRow.map(
-    (cell) => String(cell ?? '').trim() === '数量',
-  )
+  const colCount = sheet.colCount || displayData[0]?.length || 0
 
   const displayRows: DisplayRow[] = []
   let prevWasSpacer = false
-  rawDataRows.forEach((row, index) => {
+  displayData.forEach((row, index) => {
     const isRowEmpty = row.every((cell) => isEmptyCell(cell))
     if (isRowEmpty) {
       if (!prevWasSpacer) {
@@ -79,29 +74,7 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
           scrollbarSize={8}
           style={{ flex: 1, minHeight: 0 }}
         >
-          <Table stickyHeader highlightOnHover withColumnBorders={false}>
-            <Table.Thead>
-              <Table.Tr>
-                {headerRow.map((cell, index) =>
-                  spacerCols[index] ? (
-                    <Table.Th
-                      key={index}
-                      className={classes.spacerCol}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Table.Th
-                      key={index}
-                      ta={countCols[index] ? 'right' : undefined}
-                      className={classes.cellNowrap}
-                    >
-                      {cell}
-                    </Table.Th>
-                  ),
-                )}
-              </Table.Tr>
-            </Table.Thead>
-
+          <Table highlightOnHover withColumnBorders={false}>
             <Table.Tbody>
               {displayRows.map((row) =>
                 row.kind === 'spacer' ? (
@@ -110,27 +83,54 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
                     className={classes.spacerRow}
                     aria-hidden="true"
                   >
-                    <Table.Td colSpan={headerRow.length} />
+                    <Table.Td colSpan={colCount + 1} />
                   </Table.Tr>
                 ) : (
                   <Table.Tr key={row.key}>
-                    {row.cells.map((cell, cellIndex) =>
-                      spacerCols[cellIndex] ? (
+                    {row.cells.map((cell, cellIndex) => {
+                      const mod = cellIndex % 3
+                      if (mod === 2) {
+                        return (
+                          <Table.Td
+                            key={cellIndex}
+                            className={classes.spacerCol}
+                            aria-hidden="true"
+                          />
+                        )
+                      }
+
+                      const pairBase = cellIndex - mod
+                      const leftVal = String(row.cells[pairBase] ?? '').trim()
+                      const rightVal = String(
+                        row.cells[pairBase + 1] ?? '',
+                      ).trim()
+                      const isBlockHeader =
+                        leftVal !== '' && rightVal === COUNT_COLUMN_HEADER
+                      const isBlockTotal =
+                        leftVal === TOTAL_ROW_LABEL && rightVal !== ''
+
+                      const cellClassName = [
+                        classes.cellNowrap,
+                        mod === 0 ? classes.nameCol : classes.valueCol,
+                        'tabular',
+                        isBlockHeader ? classes.blockHeaderCell : '',
+                        isBlockTotal ? classes.blockTotalCell : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')
+
+                      return (
                         <Table.Td
                           key={cellIndex}
-                          className={classes.spacerCol}
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Table.Td
-                          key={cellIndex}
-                          ta={countCols[cellIndex] ? 'right' : undefined}
-                          className={`${classes.cellNowrap} tabular`}
+                          ta={mod === 1 ? 'right' : undefined}
+                          className={cellClassName}
                         >
                           {cell}
                         </Table.Td>
-                      ),
-                    )}
+                      )
+                    })}
+                    <Table.Td className={classes.ghostCol} aria-hidden="true" />
+                    <Table.Td className={classes.ghostCol} aria-hidden="true" />
                   </Table.Tr>
                 ),
               )}

@@ -1,4 +1,4 @@
-import { dialog } from 'electron'
+import { dialog, shell } from 'electron'
 
 import { writeFileAtomic } from '../utils/atomicWrite'
 import { handle } from './handle'
@@ -30,4 +30,10 @@ export const registerExcelIpc = (): void => {
       return target
     },
   )
+
+  handle('showItemInFolder', (_event, filePath: string): void => {
+    if (filePath) {
+      shell.showItemInFolder(filePath)
+    }
+  })
 }

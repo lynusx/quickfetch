@@ -1026,6 +1026,8 @@ export interface ElectronAPI {
     defaultName: string
     data: Uint8Array
   }) => Promise<string | null>
+  /** 在系统文件管理器中打开文件所在目录并高亮定位该文件 */
+  showItemInFolder: (filePath: string) => Promise<void>
 
   /** 渲染进程内同步设置缩放倍率（webFrame.setZoomFactor），供缩放动画逐帧调用 */
   setZoomFactor: (factor: number) => void
@@ -1099,6 +1101,7 @@ export const IPC_INVOKE = {
   reprobeShares: 'share:reprobe',
 
   saveExcel: 'fs:save-excel',
+  showItemInFolder: 'fs:show-item-in-folder',
 } as const satisfies Record<InvokeMethod, string>
 
 export type IpcInvokeMethod = keyof typeof IPC_INVOKE
