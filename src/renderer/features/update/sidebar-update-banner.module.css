@@ -1,0 +1,140 @@
+.banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--app-nav-item-height);
+  /* 64px 侧边栏减去两侧 10px(xs) 为 44px，16px 图标居中需 14px 左内边距，全程固定确保零水平位移 */
+  padding: 6px 12px 6px 14px;
+  border-radius: var(--mantine-radius-sm);
+  border: 1px solid transparent;
+  text-decoration: none;
+  color: inherit;
+  overflow: hidden;
+  user-select: none;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.banner:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+.banner[data-collapsed] {
+  height: var(--app-nav-item-height);
+  padding: 0 14px;
+}
+
+.banner[data-phase='available'] {
+  background-color: var(--mantine-color-green-light);
+
+  @mixin hover {
+    background-color: var(--mantine-color-green-light-hover);
+  }
+}
+
+.banner[data-phase='downloading'],
+.banner[data-phase='installing'] {
+  background-color: var(--mantine-color-blue-light);
+
+  @mixin hover {
+    background-color: var(--mantine-color-blue-light-hover);
+  }
+}
+
+.banner[data-phase='downloaded'] {
+  background-color: var(--mantine-color-green-light);
+
+  @mixin light {
+    border-color: var(--mantine-color-green-3);
+  }
+
+  @mixin dark {
+    border-color: var(--mantine-color-green-8);
+  }
+
+  @mixin hover {
+    background-color: var(--mantine-color-green-light-hover);
+  }
+}
+
+.banner[data-phase='downloading']:not([data-collapsed]) {
+  padding-bottom: 9px;
+}
+
+.iconSlot {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.iconGreen {
+  color: var(--mantine-color-green-filled);
+}
+
+.iconIndicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.body {
+  min-width: 0;
+  flex: 1;
+  padding-inline-start: var(--mantine-spacing-sm);
+  overflow: hidden;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtitle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.percent {
+  flex-shrink: 0;
+  color: var(--mantine-color-blue-filled);
+}
+
+.progressTrack {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 3px;
+
+  @mixin light {
+    background-color: var(--mantine-color-blue-1);
+  }
+
+  @mixin dark {
+    background-color: var(--mantine-color-dark-5);
+  }
+}
+
+.progressBar {
+  height: 100%;
+  background-color: var(--mantine-color-blue-filled);
+  transition: width 180ms ease;
+}

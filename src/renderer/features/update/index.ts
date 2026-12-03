@@ -1,3 +1,2 @@
-export { UpdateBadge } from './update-badge'
-export { useHasAvailableUpdate } from './updateStore'
+export { SidebarUpdateBanner } from './sidebar-update-banner'
 export { UpdateSettingsSection } from './update-settings-section'

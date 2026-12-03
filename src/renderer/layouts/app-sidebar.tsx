@@ -14,7 +14,6 @@ import {
   Divider,
   FloatingIndicator,
   Group,
-  Indicator,
   NavLink,
   ScrollArea,
   Stack,
@@ -26,7 +25,7 @@ import {
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 
 import { BrandMark } from '@/components/brand-mark/brand-mark'
-import { UpdateBadge, useHasAvailableUpdate } from '@/features/update'
+import { SidebarUpdateBanner } from '@/features/update'
 import { ROUTES } from '@/routes/paths'
 import classes from './app-sidebar.module.css'
 
@@ -258,12 +257,8 @@ export const AppSidebar = ({
   onToggleCollapsed,
 }: AppSidebarProps) => {
   const { pathname } = useLocation()
-  const hasUpdate = useHasAvailableUpdate()
 
   const isSettingsActive = pathname === ROUTES.SETTINGS
-  const settingsTo = hasUpdate
-    ? `${ROUTES.SETTINGS}?section=update`
-    : ROUTES.SETTINGS
 
   const toggleLabel = collapsed ? '展开侧边栏' : '折叠侧边栏'
 
@@ -315,48 +310,33 @@ export const AppSidebar = ({
       </AppShell.Section>
 
       <AppShell.Section className={classes.footerSection} px="xs" pb="xs">
-        <Tooltip
-          label={hasUpdate ? '设置（有新版本）' : '设置'}
-          position="right"
-          disabled={!collapsed}
-        >
-          <NavLink
-            component={RouterNavLink}
-            to={settingsTo}
-            active={isSettingsActive}
-            label={
-              <Transition
-                mounted={!collapsed}
-                transition="fade"
-                duration={LABEL_TRANSITION_DURATION}
-                timingFunction="ease"
-              >
-                {(styles) => (
-                  <span className={classes.settingsLabel} style={styles}>
-                    <span>设置</span>
-                    <UpdateBadge />
-                  </span>
-                )}
-              </Transition>
-            }
-            leftSection={
-              <Indicator
-                inline
-                color="green"
-                size={7}
-                offset={1}
-                disabled={!(collapsed && hasUpdate)}
-                className={classes.iconIndicator}
-              >
-                <Settings size={16} strokeWidth={1.75} />
-              </Indicator>
-            }
-            classNames={footerNavLinkClassNames}
-            aria-label={
-              collapsed ? (hasUpdate ? '设置（有新版本）' : '设置') : undefined
-            }
-          />
-        </Tooltip>
+        <Stack gap={6}>
+          <SidebarUpdateBanner collapsed={collapsed} />
+          <Tooltip label="设置" position="right" disabled={!collapsed}>
+            <NavLink
+              component={RouterNavLink}
+              to={ROUTES.SETTINGS}
+              active={isSettingsActive}
+              label={
+                <Transition
+                  mounted={!collapsed}
+                  transition="fade"
+                  duration={LABEL_TRANSITION_DURATION}
+                  timingFunction="ease"
+                >
+                  {(styles) => (
+                    <span className={classes.navLabel} style={styles}>
+                      设置
+                    </span>
+                  )}
+                </Transition>
+              }
+              leftSection={<Settings size={16} strokeWidth={1.75} />}
+              classNames={footerNavLinkClassNames}
+              aria-label={collapsed ? '设置' : undefined}
+            />
+          </Tooltip>
+        </Stack>
       </AppShell.Section>
     </>
   )

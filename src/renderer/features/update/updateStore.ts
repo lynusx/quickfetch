@@ -110,13 +110,3 @@ export const useUpdateStore = create<UpdateStoreState & UpdateStoreAction>()(
     { name: 'UpdateStore' },
   ),
 )
-
-export const useHasAvailableUpdate = (): boolean => {
-  const state = useUpdateStore((store) => store.state)
-  if (!state?.availableVersion) return false
-  return (
-    state.phase === 'available' ||
-    state.phase === 'downloading' ||
-    state.phase === 'downloaded'
-  )
-}
