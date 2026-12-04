@@ -8,6 +8,7 @@ import type {
 } from '../../../shared/ipc'
 import { isFinalScanStatus } from '../../../shared/ipc'
 import { IPC_EVENTS } from '../../../shared/ipc'
+import { normalizeScanCategory } from '../../../shared/scanCategories'
 
 import { DEFAULT_HISTORY_LIMIT } from '../../../shared/historyLimit'
 import { readSettings } from '../settings'
@@ -88,14 +89,19 @@ export const createTask = (
   params: ScanTaskParams,
   context: TaskContext,
 ): ScanTask => {
-  const runner = new ScanTaskRunner(params, context, broadcast)
+  // 建任务入口是实时路径的唯一归一化点：之后的广播、历史与 store 都读这里
+  const normalized: ScanTaskParams = {
+    ...params,
+    category: normalizeScanCategory(params.category),
+  }
+  const runner = new ScanTaskRunner(normalized, context, broadcast)
 
   tasks.add(runner)
 
   logger.info('scan', 'scan.task.created', {
     taskId: runner.id,
-    category: params.category,
-    machines: params.machines.length,
+    category: normalized.category,
+    machines: normalized.machines.length,
   })
 
   // 创建瞬间就推送一次，前端进度条立即进入 0% 的待开始状态
@@ -120,31 +126,15 @@ export const hasRunningScanTasks = (): boolean =>
     return status === 'running' || status === 'paused'
   })
 
-/** 已经启动、尚未写完历史的落盘任务；安装前要等它们收尾 */
-const persistenceTasks = new Set<Promise<void>>()
-
-const trackPersistence = (promise: Promise<void>): void => {
-  persistenceTasks.add(promise)
-  void promise.then(
-    () => persistenceTasks.delete(promise),
-    () => persistenceTasks.delete(promise),
-  )
-}
-
 /**
- * 等待所有正在收尾的历史写入。
+ * 等待所有正在收尾的历史写入（统一由 TaskArchive 追踪在途写入）。
  *
  * 任务刚跑完时 persistWhenSettled 可能还在写盘，安装会直接退出进程；
  * 不等待就会丢最后一条历史。超时后放行，不能为了写盘卡住安装。
  */
 export const flushScanPersistence = async (timeoutMs = 3000): Promise<void> => {
-  if (persistenceTasks.size === 0) return
-
-  const timeout = new Promise<void>((resolve) => {
-    setTimeout(resolve, timeoutMs)
-  })
-
-  await Promise.race([Promise.allSettled([...persistenceTasks]), timeout])
+  if (!archive) return
+  await archive.flush(timeoutMs)
 }
 
 export const startTask = (id: string): ScanTask | null => {
@@ -159,12 +149,14 @@ export const startTask = (id: string): ScanTask | null => {
 
   if (active) {
     throw new Error(
-      `已有扫描任务在进行（${active.params.category ?? 'el'}），请先完成或取消`,
+      `已有扫描任务在进行（${normalizeScanCategory(
+        active.params.category,
+      )}），请先完成或取消`,
     )
   }
 
   const snapshot = runner.start()
-  trackPersistence(persistWhenSettled(runner))
+  void persistWhenSettled(runner)
 
   return snapshot
 }

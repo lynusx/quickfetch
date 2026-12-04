@@ -1,11 +1,10 @@
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 
 import type {
   ScanBranch,
   ScanCategory,
   ScanTask,
   ScanTaskParams,
-  ScanTaskProgress,
   ScanTaskStatus,
   ScannedImage,
 } from '../../../shared/ipc'
@@ -16,12 +15,12 @@ import { timeoutForConcurrency, createAdaptiveGate } from '../../utils/adaptive'
 import type { AdaptiveGate } from '../../utils/adaptive'
 import { createTaskLifecycle } from '../../utils/taskLifecycle'
 import type { TaskLifecycle } from '../../utils/taskLifecycle'
-import { isNetworkError, readDirSafe } from './fsx'
-import type { DirReadResult } from './fsx'
+import { isNetworkError, realScanFs } from './fsx'
+import type { DirReadResult, ScanFs } from './fsx'
 import { describeLeafFailure, summarize } from './diagnosis'
 import { isImageFile } from '../../../shared/imageExtensions'
-import { createLimiter } from './limiter'
-import type { Limiter } from './limiter'
+import { createLimiter } from '../../utils/limiter'
+import type { Limiter } from '../../utils/limiter'
 import { createScanLedger } from './ledger'
 import type { ScanLedger } from './ledger'
 import { createBreaker } from './breaker'
@@ -47,6 +46,27 @@ const chunk = <T>(items: T[], size: number): T[][] => {
   }
   return result
 }
+
+/** 机台键末段名称（EL 是纯机台名，其余是「厂区/机台」复合键） */
+const machineDisplayName = (key: string): string => {
+  const idx = key.lastIndexOf('/')
+  return idx === -1 ? key : key.slice(idx + 1)
+}
+
+/** 与前端机台选择器一致：普通机台自然数字升序在前，LX 机台自然升序置后 */
+const compareMachineKey = (a: string, b: string): number => {
+  const nameA = machineDisplayName(a)
+  const nameB = machineDisplayName(b)
+  const lxDiff = Number(/lx/i.test(nameA)) - Number(/lx/i.test(nameB))
+  if (lxDiff !== 0) return lxDiff
+
+  return nameA.localeCompare(nameB, 'zh-CN', { numeric: true })
+}
+
+/** 单张图片 stat 超时（毫秒）；避免偶发慢盘拖死整台收图 */
+const IMAGE_STAT_TIMEOUT_MS = 2_000
+/** 单目录内图片 stat 的局部并发上限，兼顾吞吐与 libuv 线程池余量 */
+const IMAGE_STAT_CONCURRENCY = 4
 
 /** 并发档位上下限 */
 const MIN_CONCURRENCY = 1
@@ -104,6 +124,10 @@ export interface TaskContext {
   resolver: MachineResolver
   /** 并发与分批参数，缺省走现场机器的保守档 */
   load?: LoadOptions
+  /** 内部文件系统 seam：缺省走真实 fsx，测试可注入确定性 stand-in */
+  fs?: ScanFs
+  /** 扫描结束后的收尾钩子（如批量落盘本次探测到的共享名） */
+  onAfterScan?: () => Promise<void>
 }
 
 /** 现场机器资源有限，读写强度集中在这里调 */
@@ -113,25 +137,6 @@ export interface LoadOptions {
   /** 每批并行处理的机台数 */
   machineBatchSize?: number
 }
-
-const emptyProgress = (): ScanTaskProgress => ({
-  phase: 'probe',
-  percent: 0,
-  dirsScanned: 0,
-  dirsHit: 0,
-  dirsSkipped: 0,
-  dirsUnreachable: 0,
-  images: 0,
-  currentPath: '',
-  detailsPending: 0,
-  concurrency: DEFAULT_READ_CONCURRENCY,
-  batchIndex: 0,
-  batchTotal: 0,
-  detailTotal: 0,
-  detailDone: 0,
-  machinesPending: 0,
-  etaMs: null,
-})
 
 interface BrokenDetail {
   /** 该层期望的目录名，如 EL、20261030、白班 */
@@ -155,6 +160,7 @@ export class ScanTaskRunner {
   readonly createdAt = Date.now()
 
   private readonly context: TaskContext
+  private readonly fs: ScanFs
   private readonly emit: (task: ScanTask) => void
 
   /** 状态、暂停、中断信号、终态与推送节流统一由 lifecycle 维护 */
@@ -163,9 +169,8 @@ export class ScanTaskRunner {
 
   private branches: ScanBranch[] = []
   private images: ScannedImage[] = []
-  private progress: ScanTaskProgress = emptyProgress()
 
-  /** leaf / 机台 / 明细计数器与 percent、phase、ETA 的唯一 owner */
+  /** `ScanTaskProgress` 全部字段与单机台单调百分比的唯一 owner */
   private readonly ledger: ScanLedger
   /**
    * 最近若干次读取结果（true = 不可达），判断整片断网用。
@@ -188,8 +193,6 @@ export class ScanTaskRunner {
   private batchSize = DEFAULT_MACHINE_BATCH_SIZE
   /** 失败率采样器，与复制任务共用同一套降档逻辑 */
   private readonly gate: AdaptiveGate
-  /** 已探测完但文件明细还没读的目录，分批清尾用 */
-  private readonly pendingDetails: { dir: string; machine: string }[] = []
 
   /** 前缀之后的层级差异（日期格式、机台名层、Fail/等级层），由解析器声明 */
   private readonly shape: PathShape
@@ -206,8 +209,11 @@ export class ScanTaskRunner {
     emit: (task: ScanTask) => void,
   ) {
     this.id = crypto.randomUUID()
-    this.params = params
+    // 按机台自然升序（LX 置后）规范扫描顺序，保证前后端与历史记录顺序一致
+    const sortedMachines = [...params.machines].sort(compareMachineKey)
+    this.params = { ...params, machines: sortedMachines }
     this.context = context
+    this.fs = context.fs ?? realScanFs
     this.emit = emit
 
     this.lifecycle = createTaskLifecycle({
@@ -236,18 +242,13 @@ export class ScanTaskRunner {
       this.levels.length *
       params.types.length
 
-    // 分支顺序与机台选择顺序一致，并发完成时也不会乱序
-    this.branches = params.machines.map((machine) => ({
+    // 分支顺序与升序排列后的机台顺序一致，并发完成时也不会乱序
+    this.branches = sortedMachines.map((machine) => ({
       machine,
       status: 'skipped',
       matchedDirs: 0,
       images: 0,
     }))
-
-    this.ledger = createScanLedger({
-      machines: params.machines.length,
-      leavesPerBranch: this.leavesPerBranch,
-    })
 
     // 现场机器为 8G 内存，并发按保守档起步，必要时再按失败率下调
     this.readConcurrency = clamp(
@@ -261,13 +262,26 @@ export class ScanTaskRunner {
       MAX_BATCH_SIZE,
     )
     this.timeoutMs = timeoutFor(this.readConcurrency)
+
+    const batchTotal = Math.max(
+      1,
+      Math.ceil(sortedMachines.length / this.batchSize),
+    )
+
+    this.ledger = createScanLedger({
+      machines: sortedMachines,
+      leavesPerBranch: this.leavesPerBranch,
+      concurrency: this.readConcurrency,
+      batchTotal,
+    })
+
     this.gate = createAdaptiveGate({
       initial: this.readConcurrency,
       min: MIN_CONCURRENCY,
       onChange: (concurrency, ratio) => {
         this.readConcurrency = concurrency
         this.timeoutMs = timeoutFor(concurrency)
-        this.progress.concurrency = concurrency
+        this.ledger.setConcurrency(concurrency)
         this.limiter?.setConcurrency(concurrency)
 
         console.warn(
@@ -283,13 +297,6 @@ export class ScanTaskRunner {
         this.touch('', true)
       },
     })
-
-    this.progress.concurrency = this.readConcurrency
-    this.progress.batchTotal = Math.max(
-      1,
-      Math.ceil(params.machines.length / this.batchSize),
-    )
-    this.progress.batchIndex = params.machines.length > 0 ? 1 : 0
   }
 
   // ---------------------------------------------------------------- 对外操作
@@ -298,6 +305,8 @@ export class ScanTaskRunner {
     // 扫描只启动一次；复制允许 retry，所以 begin() 本身不限制终态
     if (this.lifecycle.status !== 'pending') return this.snapshot()
     if (!this.lifecycle.begin()) return this.snapshot()
+
+    const progress = this.ledger.snapshot(Date.now(), this.lifecycle.startedAt)
 
     logger.info('scan', 'scan.start', {
       taskId: this.id,
@@ -310,7 +319,7 @@ export class ScanTaskRunner {
       readConcurrency: this.readConcurrency,
       machineBatchSize: this.batchSize,
       timeoutMs: this.timeoutMs,
-      batchTotal: this.progress.batchTotal,
+      batchTotal: progress.batchTotal,
     })
 
     this.touch('', true)
@@ -322,12 +331,14 @@ export class ScanTaskRunner {
   pause(reason: 'user' | 'network' = 'user'): ScanTask {
     if (!this.lifecycle.pause(reason)) return this.snapshot()
 
+    const progress = this.ledger.snapshot(Date.now(), this.lifecycle.startedAt)
+
     logger.info('scan', 'scan.pause', {
       taskId: this.id,
       reason,
-      percent: this.progress.percent,
-      machinesPending: this.progress.machinesPending,
-      currentPath: this.progress.currentPath,
+      percent: progress.percent,
+      machinesPending: progress.machinesPending,
+      currentPath: progress.currentPath,
     })
 
     this.touch('', true)
@@ -336,15 +347,19 @@ export class ScanTaskRunner {
   }
 
   resume(): ScanTask {
+    const afterNetworkPause = this.lifecycle.pauseReason === 'network'
+
     if (!this.lifecycle.resume()) return this.snapshot()
 
-    // 清空样本窗口：用户点「继续」就是在说「网络已经好了」，
-    // 带着旧样本继续统计，接回网络后的头几次读取仍然会被算成失败
-    this.breaker.reset()
+    // 清空样本窗口：用户点「继续」就是在说「网络已经好了 / 接受部分离线」，
+    // 断网暂停后手动继续时倍增连续不可达门槛，避免半数机台离线时反复打断。
+    this.breaker.reset({ afterNetworkPause })
+
+    const progress = this.ledger.snapshot(Date.now(), this.lifecycle.startedAt)
 
     logger.info('scan', 'scan.resume', {
       taskId: this.id,
-      percent: this.progress.percent,
+      percent: progress.percent,
     })
 
     this.touch('', true)
@@ -355,10 +370,12 @@ export class ScanTaskRunner {
   cancel(): ScanTask {
     if (!this.lifecycle.cancel()) return this.snapshot()
 
+    const progress = this.ledger.snapshot(Date.now(), this.lifecycle.startedAt)
+
     logger.info('scan', 'scan.cancel', {
       taskId: this.id,
-      percent: this.progress.percent,
-      images: this.progress.images,
+      percent: progress.percent,
+      images: progress.images,
     })
 
     this.touch('', true)
@@ -368,12 +385,13 @@ export class ScanTaskRunner {
 
   snapshot(): ScanTask {
     const { status, pauseReason, startedAt, finishedAt } = this.lifecycle
+    const now = finishedAt ?? Date.now()
 
     return {
       id: this.id,
       status,
       params: this.params,
-      progress: { ...this.progress },
+      progress: this.ledger.snapshot(now, startedAt),
       branches: this.branches.map((branch) => ({ ...branch })),
       pauseReason,
       error: this.error,
@@ -382,7 +400,7 @@ export class ScanTaskRunner {
       finishedAt,
       totalImages: this.images.length,
       preview: this.images.slice(0, PREVIEW_LIMIT),
-      elapsedMs: (finishedAt ?? Date.now()) - (startedAt ?? this.createdAt),
+      elapsedMs: now - (startedAt ?? this.createdAt),
     }
   }
 
@@ -430,7 +448,7 @@ export class ScanTaskRunner {
       for (let index = 0; index < batches.length; index += 1) {
         await this.checkpoint()
 
-        this.progress.batchIndex = index + 1
+        this.ledger.setBatch(index + 1)
         // 每批开始前清空批内计数；跨批的连续不可达由 breaker 维护
         this.breaker.beginBatch()
         this.touch('', true)
@@ -451,6 +469,10 @@ export class ScanTaskRunner {
         // "失败数 === 已完成数"成立，会被误判成整片断网。
         this.breaker.endBatch()
         const reachability = this.breaker.stats()
+        const batchProgress = this.ledger.snapshot(
+          Date.now(),
+          this.lifecycle.startedAt,
+        )
 
         logger.debug('scan', 'scan.batch.end', {
           taskId: this.id,
@@ -458,11 +480,11 @@ export class ScanTaskRunner {
           batchReachable: reachability.batchReachable,
           batchFailed: reachability.batchFailed,
           unreachableMachineStreak: reachability.unreachableMachineStreak,
-          dirsScanned: this.progress.dirsScanned,
-          dirsHit: this.progress.dirsHit,
-          dirsSkipped: this.progress.dirsSkipped,
-          dirsUnreachable: this.progress.dirsUnreachable,
-          images: this.progress.images,
+          dirsScanned: batchProgress.dirsScanned,
+          dirsHit: batchProgress.dirsHit,
+          dirsSkipped: batchProgress.dirsSkipped,
+          dirsUnreachable: batchProgress.dirsUnreachable,
+          images: batchProgress.images,
         })
 
         // 整批都不通就停下来等用户接网络，不必继续跑下一批去等超时
@@ -473,10 +495,6 @@ export class ScanTaskRunner {
       // 少了这个检查点，刚暂停的任务会被“完成”覆盖，界面看不到断网提示
       await this.checkpoint()
 
-      // 探测完成后逐目录补读文件明细，同样走闸门，不再另开并发
-      await this.collectDetails(limiter)
-
-      this.progress.currentPath = ''
       this.ledger.finish()
     } catch (error) {
       if (isAbortError(error)) {
@@ -492,6 +510,7 @@ export class ScanTaskRunner {
 
       const { status, startedAt } = this.lifecycle
       const finishedAt = this.lifecycle.finishedAt ?? Date.now()
+      const progress = this.ledger.snapshot(finishedAt, startedAt)
 
       const branches = this.branches.reduce<Record<string, number>>(
         (counts, branch) => {
@@ -505,12 +524,12 @@ export class ScanTaskRunner {
         taskId: this.id,
         status,
         elapsedMs: finishedAt - (startedAt ?? finishedAt),
-        images: this.progress.images,
-        dirsScanned: this.progress.dirsScanned,
-        dirsHit: this.progress.dirsHit,
-        dirsSkipped: this.progress.dirsSkipped,
-        dirsUnreachable: this.progress.dirsUnreachable,
-        batchTotal: this.progress.batchTotal,
+        images: progress.images,
+        dirsScanned: progress.dirsScanned,
+        dirsHit: progress.dirsHit,
+        dirsSkipped: progress.dirsSkipped,
+        dirsUnreachable: progress.dirsUnreachable,
+        batchTotal: progress.batchTotal,
         branches,
       })
 
@@ -518,6 +537,16 @@ export class ScanTaskRunner {
       // 进度事件可能被节流丢掉，界面停在 70% 而任务其实已经结束了 ——
       // 现场看到的「卡住，点继续立刻出结果」有一部分就是这么来的
       this.touch('', true)
+      if (this.context.onAfterScan) {
+        try {
+          await this.context.onAfterScan()
+        } catch (error) {
+          logger.error('scan', 'scan.after.failed', {
+            taskId: this.id,
+            error,
+          })
+        }
+      }
       // 通知等待方：快照已定稿，可以落盘了
       this.lifecycle.settle()
     }
@@ -526,19 +555,48 @@ export class ScanTaskRunner {
   private fail(message: string, error?: unknown): void {
     this.lifecycle.finish('failed')
     this.error = message
+    const progress = this.ledger.snapshot(Date.now(), this.lifecycle.startedAt)
 
     logger.error('scan', 'scan.fail', {
       taskId: this.id,
       error: error ?? message,
-      percent: this.progress.percent,
+      percent: progress.percent,
     })
   }
 
-  /** 单个机台分支：机台 → 解析出的路径前缀 → 日期 → 班次 → 时段 → 类型 */
+  /** 单个机台分支：进入即标 scanning，完成探测 + 收图 + stat 后定性并记录用时 */
   private async scanMachine(machine: string, limiter: Limiter): Promise<void> {
     const branch = this.branches.find((item) => item.machine === machine)
     if (!branch) return
 
+    await this.checkpoint()
+
+    const branchStartedAt = Date.now()
+    branch.status = 'scanning'
+    branch.bytes = 0
+    this.touch(machine, true)
+
+    try {
+      await this.runMachinePipeline(branch, machine, limiter)
+    } finally {
+      if (branch.status === 'scanning') {
+        // 中途取消/异常未得出结论时还原为 skipped，避免界面残留转圈行
+        branch.status = 'skipped'
+        branch.elapsedMs = undefined
+      } else {
+        branch.elapsedMs = Math.max(0, Date.now() - branchStartedAt)
+        this.ledger.machineConcluded(machine)
+      }
+      this.touch(machine, true)
+    }
+  }
+
+  /** 单台机台完整流水线：前缀探测 → 时段/类型展开 → 本台目录收图与图片 stat */
+  private async runMachinePipeline(
+    branch: ScanBranch,
+    machine: string,
+    limiter: Limiter,
+  ): Promise<void> {
     // 第 1 步：把机台换成绝对路径前缀。
     // EL 会校验「根/机台/EL」存在；力禧特要先探出这台机器用的是
     // el 还是 SaveImages。解析本身含网络读取，所以也走闸门。
@@ -646,12 +704,17 @@ export class ScanTaskRunner {
       return
     }
 
-    this.ledger.machineProbed()
-    this.ledger.machineConcluded()
+    this.ledger.machineProbed(machine)
     // 这台机台一路读到了班次目录，网络是通的
     this.breaker.sampleMachine(true)
     if (this.slotless) {
-      this.collectSlotlessTypes(branch, machine, shiftDir, shiftRead.dirs)
+      await this.collectSlotlessTypes(
+        branch,
+        machine,
+        shiftDir,
+        shiftRead.dirs,
+        limiter,
+      )
       return
     }
 
@@ -668,7 +731,7 @@ export class ScanTaskRunner {
     if (missedSlots.length) {
       const skipped =
         missedSlots.length * this.levels.length * this.params.types.length
-      this.ledger.leavesConcluded(0, skipped)
+      this.ledger.leavesConcluded(machine, 0, skipped)
     }
 
     if (!hitSlots.length) {
@@ -681,10 +744,11 @@ export class ScanTaskRunner {
     }
 
     const typeSeen = new Set<string>()
+    const detailDirs: string[] = []
 
     // 第 5 层：时段 → 实际存在的类型目录。
-    // 这里只 readdir 确认类型目录存在并把路径挂进待收队列，
-    // 真正的文件明细在整棵树探测完之后统一补读（collectDetails）。
+    // 探测完本台命中的类型目录后，立即在本台内部收图并 stat，
+    // 让每台机台按升序完整呈现「扫描中 → 数量/大小/用时」。
     //
     // 注意不要在已占用闸门名额的任务里再嵌套 limiter() 调用：
     // 并发为 1 时外层任务拿着唯一名额等内层，内层在等名额，直接死锁。
@@ -703,6 +767,7 @@ export class ScanTaskRunner {
       if (slotRead.status !== 'ok') {
         // 时段目录在列举后被删、或恰好无权限：按跳过处理，不阻断整次任务
         this.ledger.leavesConcluded(
+          machine,
           0,
           this.levels.length * this.params.types.length,
         )
@@ -724,6 +789,7 @@ export class ScanTaskRunner {
 
         if (failRead.status !== 'ok') {
           this.ledger.leavesConcluded(
+            machine,
             0,
             this.levels.length * this.params.types.length,
           )
@@ -740,7 +806,7 @@ export class ScanTaskRunner {
       if (this.shape.hasLevel) {
         for (const level of this.levels) {
           if (!typeRootDirs.includes(level)) {
-            this.ledger.leavesConcluded(0, this.params.types.length)
+            this.ledger.leavesConcluded(machine, 0, this.params.types.length)
             continue
           }
 
@@ -751,7 +817,7 @@ export class ScanTaskRunner {
           })
 
           if (levelRead.status !== 'ok') {
-            this.ledger.leavesConcluded(0, this.params.types.length)
+            this.ledger.leavesConcluded(machine, 0, this.params.types.length)
             continue
           }
 
@@ -766,13 +832,13 @@ export class ScanTaskRunner {
 
         for (const type of this.params.types) {
           if (!level.dirs.includes(type)) {
-            this.ledger.leavesConcluded(0, 1)
+            this.ledger.leavesConcluded(machine, 0, 1)
             continue
           }
 
-          this.ledger.leavesConcluded(1, 0)
-          this.pendingDetails.push({ dir: join(level.dir, type), machine })
-          this.ledger.detailQueued(1)
+          this.ledger.leavesConcluded(machine, 1, 0)
+          detailDirs.push(join(level.dir, type))
+          this.ledger.detailQueued(machine, 1)
         }
       }
 
@@ -781,184 +847,112 @@ export class ScanTaskRunner {
 
     branch.availableTypes = [...typeSeen]
 
-    // 最终状态在 collectDetails 里判定：只有真读到图片才算命中。
-    // 但“所选类型一个都不存在”要在这里定性 —— 这类分支不会进待读队列，
-    // 留给兜底会被写成“类型目录存在，但里面没有图片文件”，与实际相反。
     const matchedTypes = this.params.types.filter((type) => typeSeen.has(type))
 
     if (!matchedTypes.length) {
       branch.status = 'empty'
+      branch.emptyReason = 'types-missing'
       branch.brokenAt = '类型'
       branch.message = typeSeen.size
         ? `所选时段下没有所选类型，实际存在：${summarize([...typeSeen])}`
         : '所选时段下没有类型目录'
-    } else {
-      // 类型目录确实找到了，只是还没读文件明细；先占位，
-      // 由 collectDetails 决定是“目录在但没图”还是命中。
-      branch.brokenAt = '未命中'
+      return
     }
 
-    this.touch(shiftDir, true)
+    await this.collectMachineDetails(branch, machine, detailDirs, limiter)
   }
 
   /**
    * 无时段层的收尾：班次目录下的子目录就是类型目录。
    *
-   * 每个所选类型算一个叶子；命中的类型挂进待收队列，
+   * 每个所选类型算一个叶子；命中的类型立即在本台内收图与 stat，
    * 目录不存在的直接计入跳过，不发无效请求。
    */
-  private collectSlotlessTypes(
+  private async collectSlotlessTypes(
     branch: ScanBranch,
     machine: string,
     shiftDir: string,
     typeDirs: string[],
-  ): void {
+    limiter: Limiter,
+  ): Promise<void> {
     const seen = new Set(typeDirs)
     branch.availableTypes = [...seen]
 
-    let matched = 0
+    const detailDirs: string[] = []
 
     for (const type of this.params.types) {
       if (!seen.has(type)) {
-        this.ledger.leavesConcluded(0, 1)
+        this.ledger.leavesConcluded(machine, 0, 1)
         continue
       }
 
-      matched += 1
-      this.ledger.leavesConcluded(1, 0)
-      this.pendingDetails.push({ dir: join(shiftDir, type), machine })
-      this.ledger.detailQueued(1)
+      this.ledger.leavesConcluded(machine, 1, 0)
+      detailDirs.push(join(shiftDir, type))
+      this.ledger.detailQueued(machine, 1)
     }
 
-    if (!matched) {
+    if (!detailDirs.length) {
       branch.status = 'empty'
+      branch.emptyReason = 'types-missing'
       branch.brokenAt = '类型'
       branch.message = seen.size
         ? `该班次下没有所选类型，实际存在：${summarize(typeDirs)}`
         : '该班次下没有类型目录'
-    } else {
-      // 类型目录确实找到了，只是还没读文件明细。
-      // 这里必须把 brokenAt 标成「未命中」，否则下面 collectDetails 的兜底
-      // 会把这一格留在「类型」上，界面显示成"没有所选类型"——
-      // 现场看到的"明明有色斑B- 却说没有这个类型"就是这么来的。
-      branch.brokenAt = '未命中'
+      return
     }
 
-    this.touch(shiftDir, true)
+    await this.collectMachineDetails(branch, machine, detailDirs, limiter)
   }
 
-  /**
-   * 收尾阶段：逐目录读取文件明细并收集图片。
-   *
-   * 与探测分开的理由是内存而非速度 —— 探测只拿目录名，几百个机台的
-   * 目录列表加起来也不过几 MB；而每读一个目录就把文件名、绝对路径全留在
-   * 进程里，几万张图会占掉上百 MB。所以探测跑完整批，再统一按闸门收尾，
-   * 闸门上限同时约束探测和收尾，总并发不会叠加。
-   */
-  private async collectDetails(limiter: Limiter): Promise<void> {
-    // 没有待读目录也要走一遍兜底：探测阶段"类型目录为空"的分支已经
-    // 自己写过文案了，但"类型目录在、只是还没读"的分支要在这里才定性。
-    // 以前这里直接 return，全靠 run() 里的 phase 切换兜住，容易被后续
-    // 改动带偏成"明细读完了但状态还挂着探测阶段"。
+  /** 读取单台机台命中的全部类型目录，收集图片与 stat，并定性该分支 */
+  private async collectMachineDetails(
+    branch: ScanBranch,
+    machine: string,
+    dirs: string[],
+    limiter: Limiter,
+  ): Promise<void> {
+    this.touch(dirs[0] ?? machine)
 
-    const queue = this.pendingDetails.splice(0)
+    for (const dir of dirs) {
+      await this.checkpoint()
+      if (this.lifecycle.signal.aborted) throw abortError()
 
-    // 切阶段要在开始读第一个明细之前：界面上"探测目录 / 收集图片"
-    // 与实际动作对不上，用户会以为卡在探测
-    this.ledger.enterCollect(queue.length > 0)
-    this.touch('', true)
-
-    // 不用 Promise.all(queue.map(...))：那样会把整个队列一次性派发下去，
-    // 取消后已排队的读取仍会全部跑完，用户看到的「取消」要等几十秒才生效。
-    // 改成 N 条泳道各自领活，每条泳道在领活前过 checkpoint，
-    // 取消时立刻停下，只有正在读的那几个目录会自然收尾。
-    let next = 0
-    const lanes = Math.max(1, Math.min(this.readConcurrency, queue.length))
-
-    logger.info('scan', 'scan.phase.collect', {
-      taskId: this.id,
-      detailTotal: queue.length,
-      lanes,
-    })
-
-    const worker = async (): Promise<void> => {
-      while (next < queue.length) {
-        await this.checkpoint()
-
-        if (this.lifecycle.signal.aborted) return
-
-        const index = next
-        next += 1
-
-        await limiter(() => this.readDetail(queue[index]))
-      }
+      await this.readDetail(branch, machine, dir, limiter)
     }
 
-    await Promise.all(Array.from({ length: lanes }, worker))
-
-    for (const branch of this.branches) {
-      // 断链（missing / unreachable）与已命中的分支不动：
-      // 断链分支的诊断文案在 markBroken 里写好了，不能被兜底逻辑覆盖
-      if (branch.status === 'hit' || branch.status === 'skipped') continue
-      if (branch.status === 'missing' || branch.status === 'unreachable')
-        continue
-
-      // 探测阶段已经定性的「没有所选类型 / 该班次下没有类型」不要动：
-      // 这类分支压根没排进待读队列，一张图都没有是必然的，
-      // 硬改成「未命中」会把正确的诊断文案覆盖成"目录在、只是没图"，
-      // 用户照着去查那个类型目录，结果那里根本不存在。
-      if (branch.brokenAt === '类型') continue
-
-      // 走到这里说明类型目录找到了、但逐目录读下来一张图都没有。
-      // 必须改写而不是沿用旧状态：探测阶段留下的「未命中」只是占位，
-      // 在这一步才能确定是"目录在、没图"。
-      branch.status = 'empty'
-      branch.brokenAt = '未命中'
+    if (branch.images > 0) {
+      branch.status = 'hit'
+      branch.emptyReason = undefined
+      return
     }
 
-    // 兜底文案统一在最后写，而不是塞在上面的循环里：
-    // 「到底检查了几个所选目录」只跟探测结果有关，单独一段算不容易漏，
-    // 也不会被后面新加的状态分支搅乱。
-    //
-    // 数字要写人话：第一版写成「已匹配 0 个目录，共 0 张」，现场反馈
-    // 看了不知道是"目录没找到"还是"目录空"；这里改用「已检查 N 个目录」
-    // 并附上实际存在的类型，一眼能看出目录是在的、只是没图。
-    for (const branch of this.branches) {
-      if (branch.status !== 'empty') continue
-      // 「类型目录不存在」「该班次下没有类型」这两类结论在探测阶段就定了，
-      // 与"目录在但没图"不是一回事，保持原样
-      if (branch.brokenAt !== '未命中') continue
-
-      branch.message = noImageMessage(
-        this.params.types.filter((type) =>
-          branch.availableTypes?.includes(type),
-        ).length,
-        branch.availableTypes ?? [],
-      )
-    }
+    // 走到这里说明类型目录存在，但逐目录读下来一张图都没有
+    branch.status = 'empty'
+    branch.emptyReason = 'no-images'
+    branch.message = noImageMessage(
+      this.params.types.filter((type) => branch.availableTypes?.includes(type))
+        .length,
+      branch.availableTypes ?? [],
+    )
   }
 
-  /** 读一个类型目录的文件明细，并把图片挂到结果集上 */
-  private async readDetail(item: {
-    dir: string
-    machine: string
-  }): Promise<void> {
-    // this.read() 里还会检查一次，但那是在拿到并发名额之后；
-    // 这里先挡一道，取消后连名额都不必去抢
+  /** 读一个类型目录的文件明细，顺带收集每张图片的 stat 并汇总到机台字节数 */
+  private async readDetail(
+    branch: ScanBranch,
+    machine: string,
+    dir: string,
+    limiter: Limiter,
+  ): Promise<void> {
     if (this.lifecycle.signal.aborted) throw abortError()
 
-    const branch = this.branches.find((entry) => entry.machine === item.machine)
-    const typeRead = await this.read(item.dir)
-
-    this.ledger.detailConcluded(typeRead.status === 'ok')
-
-    if (!branch) return
+    const typeRead = await limiter(() => this.read(dir))
 
     if (typeRead.status !== 'ok') {
+      this.ledger.detailConcluded(machine, { ok: false })
       logger.debug('scan', 'scan.detail.failed', {
         taskId: this.id,
-        machine: item.machine,
-        dir: item.dir,
+        machine,
+        dir,
         status: typeRead.status,
         code: typeRead.code,
         error: typeRead.raw,
@@ -966,39 +960,62 @@ export class ScanTaskRunner {
       return
     }
 
-    const images = typeRead.files.filter(isImageFile)
+    const imageNames = typeRead.files.filter(isImageFile)
 
-    if (!images.length) {
-      branch.status = branch.status === 'hit' ? 'hit' : 'empty'
+    if (!imageNames.length) {
+      this.ledger.detailConcluded(machine, { ok: true, hitImages: 0 })
+      this.touch(dir)
       return
     }
 
     logger.debug('scan', 'scan.detail.hit', {
       taskId: this.id,
-      machine: item.machine,
-      dir: item.dir,
-      images: images.length,
+      machine,
+      dir,
+      images: imageNames.length,
     })
 
-    branch.matchedDirs += 1
-    branch.images += images.length
-    branch.status = 'hit'
-    this.progress.dirsHit += 1
+    const segments = this.context.resolver.segments(machine, dir)
+    const statLimiter = createLimiter(IMAGE_STAT_CONCURRENCY)
+    const collected = await Promise.all(
+      imageNames.map((name) =>
+        statLimiter(async (): Promise<ScannedImage> => {
+          const absolutePath = join(dir, name)
+          const ext = extname(name).toLowerCase()
+          const meta = await this.fs.statFile(
+            absolutePath,
+            IMAGE_STAT_TIMEOUT_MS,
+          )
 
-    const segments = this.context.resolver.segments(item.machine, item.dir)
+          return {
+            path: [...segments, name].join('/'),
+            absolutePath,
+            name,
+            ext,
+            ...(meta.size !== undefined ? { size: meta.size } : {}),
+            ...(meta.mtimeMs !== undefined ? { mtimeMs: meta.mtimeMs } : {}),
+            // 复制按机台筛选/分组时用这个字段，路径第 0 段对力禧特、利珀、森标 AOI 是厂区
+            machine,
+          }
+        }),
+      ),
+    )
 
-    for (const name of images) {
-      this.images.push({
-        path: [...segments, name].join('/'),
-        absolutePath: join(item.dir, name),
-        name,
-        // 复制按机台筛选/分组时用这个字段，路径第 0 段对力禧特、利珀、森标 AOI 是厂区
-        machine: item.machine,
-      })
+    let dirBytes = 0
+
+    for (const img of collected) {
+      this.images.push(img)
+      if (img.size !== undefined) dirBytes += img.size
     }
 
-    this.progress.images = this.images.length
-    this.touch(item.dir)
+    branch.matchedDirs += 1
+    branch.images += collected.length
+    branch.bytes = (branch.bytes ?? 0) + dirBytes
+    this.ledger.detailConcluded(machine, {
+      ok: true,
+      hitImages: collected.length,
+    })
+    this.touch(dir)
   }
 
   /**
@@ -1013,14 +1030,13 @@ export class ScanTaskRunner {
   ): Promise<DirReadResult> {
     await this.checkpoint()
 
-    const result = await readDirSafe(path, { timeoutMs })
+    const result = await this.fs.readDir(path, { timeoutMs })
 
     if (result.status === 'ok') {
-      this.progress.dirsScanned += 1
       this.breaker.sampleRead(false)
       this.recordSample(false)
     } else if (isNetworkError(result.status)) {
-      this.progress.dirsUnreachable += 1
+      this.ledger.recordUnreachable()
       this.breaker.sampleRead(true)
       this.recordSample(true)
     } else {
@@ -1047,8 +1063,7 @@ export class ScanTaskRunner {
     where: string,
     detail?: BrokenDetail,
   ): void {
-    this.ledger.leavesConcluded(0, this.leavesPerBranch)
-    this.ledger.machineConcluded()
+    this.ledger.leavesConcluded(branch.machine, 0, this.leavesPerBranch)
 
     // 分类、文案、断网样本统一由 diagnosis 决定；这里只落到 branch
     const diagnosis = describeLeafFailure({
@@ -1070,7 +1085,7 @@ export class ScanTaskRunner {
     branch.message = diagnosis.message
     branch.detail = diagnosis.detail
 
-    this.ledger.machineProbed()
+    this.ledger.machineProbed(branch.machine)
 
     const fields = {
       taskId: this.id,
@@ -1108,7 +1123,7 @@ export class ScanTaskRunner {
       unreachable?: ScanBranch['unreachableReason']
     },
   ): void {
-    this.ledger.leavesConcluded(0, this.leavesPerBranch)
+    this.ledger.leavesConcluded(branch.machine, 0, this.leavesPerBranch)
 
     branch.brokenAt = resolved.brokenAt ?? '共享名'
     branch.status = resolved.unreachable ? 'unreachable' : 'missing'
@@ -1117,15 +1132,14 @@ export class ScanTaskRunner {
 
     // 解析阶段的不可达也要计入熔断；否则整片断网时会逐台等超时
     if (resolved.unreachable === 'network') {
-      this.progress.dirsUnreachable += 1
+      this.ledger.recordUnreachable()
     }
     this.breaker.sampleRead(resolved.unreachable === 'network')
     // 只有网络不通才算「这台机台连不上」。未认证/无权限/无共享只是这台
     // 机台自身的问题，把它们算成失败会让新阈值在 39 台未认证时误判断网。
     this.breaker.sampleMachine(resolved.unreachable !== 'network')
 
-    this.ledger.machineProbed()
-    this.ledger.machineConcluded()
+    this.ledger.machineProbed(branch.machine)
 
     logger.warn('scan', 'scan.machine.unresolved', {
       taskId: this.id,
@@ -1141,14 +1155,7 @@ export class ScanTaskRunner {
   // ---------------------------------------------------------------- 进度与节流
 
   private touch(currentPath: string, force = false): void {
-    if (currentPath) this.progress.currentPath = currentPath
-
-    // 计数器与派生值都由 ledger 维护，这里只把结果并进快照
-    Object.assign(
-      this.progress,
-      this.ledger.project(Date.now(), this.lifecycle.startedAt),
-    )
-
+    if (currentPath) this.ledger.setCurrentPath(currentPath)
     this.lifecycle.touch(force)
   }
 

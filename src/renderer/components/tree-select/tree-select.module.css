@@ -1,0 +1,84 @@
+.filterGridWrap {
+  container-type: inline-size;
+}
+
+.filterGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--mantine-spacing-md)
+    clamp(
+      var(--mantine-spacing-md),
+      calc(var(--mantine-spacing-md) + (100cqi - 1120px) / 9.472),
+      48px
+    );
+  align-items: start;
+}
+
+@container (max-width: 831px) {
+  .filterGrid {
+    grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
+    column-gap: var(--mantine-spacing-md);
+  }
+}
+
+.filterCell {
+  min-width: 0;
+}
+
+.treeRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 1px 0;
+}
+
+.treeExpandBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: var(--mantine-radius-xs);
+  color: var(--mantine-color-dimmed);
+  transition: transform 150ms ease;
+}
+
+.treeExpandBtn[data-expanded='true'] {
+  transform: rotate(90deg);
+}
+
+.treeExpandBtn:hover {
+  background: var(--mantine-color-default-hover);
+  color: var(--mantine-color-text);
+}
+
+.treePillsList {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  align-items: center;
+  gap: 4px;
+}
+
+.treePillsListSearching .treePill {
+  display: none;
+}
+
+.treePill {
+  flex-shrink: 0;
+  max-width: 140px;
+}
+
+.treeInputField {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.treeInputFieldCompact {
+  min-width: 1px;
+  width: 1px;
+  flex: 0 0 1px;
+  padding: 0;
+}

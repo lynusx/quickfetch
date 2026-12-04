@@ -1,5 +1,4 @@
 import { shell } from 'electron'
-import { normalize, resolve } from 'node:path'
 
 import type {
   CopyPlanPreview,
@@ -7,13 +6,14 @@ import type {
   CopyTaskParams,
 } from '../../shared/ipc'
 import {
-  planPreview,
+  getActiveCopyForScan,
   getCopyRunner,
-  selectCopyImages,
+  prepareCopyPreview,
+  prepareCopyTask,
   startCopy,
 } from '../services/copy'
 import { getArchive } from '../services/scanner'
-import { readSettings, loadFrom } from '../services/settings'
+import { readSettings } from '../services/settings'
 import { toFsPath } from '../utils/pathx'
 import { handle } from './handle'
 
@@ -37,16 +37,7 @@ export const registerCopyIpc = (): void => {
       targetDir?: string,
     ): Promise<CopyPlanPreview> => {
       const images = await getArchive().images(taskId)
-
-      if (!images.length) {
-        throw new Error('该任务没有可复制的图片，请重新扫描')
-      }
-
-      const target = targetDir?.trim()
-        ? resolve(normalize(targetDir))
-        : undefined
-
-      return planPreview(images, params, target)
+      return prepareCopyPreview({ images, params, targetDir })
     },
   )
 
@@ -58,39 +49,23 @@ export const registerCopyIpc = (): void => {
       targetDir: string,
       params: CopyTaskParams,
     ): Promise<CopyTask> => {
-      if (!targetDir || !targetDir.trim()) {
-        throw new Error('请先选择复制目标目录')
-      }
+      const [scanTask, images, settings] = await Promise.all([
+        getArchive().load(taskId),
+        getArchive().images(taskId),
+        readSettings(),
+      ])
 
-      if (!params.machines.length) {
-        throw new Error('请至少勾选一个机台')
-      }
-
-      const images = await getArchive().images(taskId)
-
-      if (!images.length) {
-        throw new Error('该任务没有可复制的图片，请重新扫描')
-      }
-
-      const target = resolve(normalize(targetDir))
-      const picked = selectCopyImages(images, params.machines)
-
-      if (!picked.length) {
-        throw new Error('所选机台在当前任务里没有图片，请重新勾选')
-      }
-
-      const profile = loadFrom((await readSettings()).preferences)
-
-      return startCopy({
-        scanTaskId: taskId,
-        targetDir: target,
+      const prepared = prepareCopyTask({
+        taskId,
+        targetDir,
         params,
+        scanTask,
         images,
-        load: {
-          concurrency: profile.copyConcurrency,
-          batchSize: profile.copyBatchSize,
-        },
+        hasActiveCopy: Boolean(getActiveCopyForScan(taskId)),
+        preferences: settings.preferences,
       })
+
+      return startCopy(prepared)
     },
   )
 

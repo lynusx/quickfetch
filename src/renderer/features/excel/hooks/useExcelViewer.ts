@@ -1,22 +1,33 @@
-import { useCallback, useState } from 'react'
-import { toast } from 'sonner'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { useExcelDataProcessor } from './useExcelDataProcessor'
+import { selectPreferences, useSettingsStore } from '@/features/settings'
+import { useToast } from '@/hooks/useToast'
+import { showExportSuccessNotification } from '../components/export-success-notification'
+import { buildPreview } from '../pipeline'
 import { useExcelOperations } from './useExcelOperations'
+import { useExcelHistoryStore } from '../stores/excelHistoryStore'
 import { useExcelStore } from '../stores/excelStore'
 import { useSheetFilterStore } from '../stores/sheetFilterStore'
 
 import type { ExcelSheet } from '../types'
 
-export const useExcelViewer = () => {
-  const [isCopy, setIsCopy] = useState(false)
-  const [isExport, setIsExport] = useState(false)
+const COPIED_FEEDBACK_MS = 1500
+const FILTER_SYNC_DEBOUNCE_MS = 400
 
-  const { sheet2json, filterWith, counterWith, generateSheetData } =
-    useExcelDataProcessor()
+export const useExcelViewer = () => {
+  const { showToast } = useToast()
+  const [isCopy, setIsCopy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [isExport, setIsExport] = useState(false)
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
   const { copyToClipboard, exportToExcel } = useExcelOperations()
   const { setSheet, file } = useExcelStore()
+  const preferences = useSettingsStore(selectPreferences)
+  const layoutDirection = preferences.excelLayoutDirection
+  const layoutGroupSize = preferences.excelLayoutGroupSize
   const {
+    sheetIndex,
     lines,
     defects,
     selectedLines,
@@ -27,13 +38,68 @@ export const useExcelViewer = () => {
     setSelectedDefects,
   } = useSheetFilterStore()
 
+  const lastSyncedFileIdRef = useRef<string | null>(null)
+  const lastSyncedFilterKeyRef = useRef<string>('')
+
+  useEffect(() => {
+    if (!file) {
+      lastSyncedFileIdRef.current = null
+      lastSyncedFilterKeyRef.current = ''
+      return
+    }
+
+    const filterKey = JSON.stringify({
+      sheetIndex,
+      selectedLines,
+      selectedDefects,
+    })
+
+    // 切换文件或从历史恢复时的首次状态不触发多余回写
+    if (lastSyncedFileIdRef.current !== file.id) {
+      lastSyncedFileIdRef.current = file.id
+      lastSyncedFilterKeyRef.current = filterKey
+      return
+    }
+
+    if (filterKey === lastSyncedFilterKeyRef.current) return
+
+    const fileId = file.id
+    const timer = setTimeout(() => {
+      lastSyncedFilterKeyRef.current = filterKey
+      void useExcelHistoryStore.getState().updateFilter(fileId, {
+        sheetIndex,
+        selectedLines,
+        selectedDefects,
+      })
+    }, FILTER_SYNC_DEBOUNCE_MS)
+
+    return () => clearTimeout(timer)
+  }, [file, sheetIndex, selectedLines, selectedDefects])
+
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+    },
+    [],
+  )
+
   // 处理复制操作
   const handleCopyToClipboard = async (sheet: ExcelSheet) => {
     try {
       setIsCopy(true)
       await copyToClipboard(sheet)
+      setCopied(true)
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = setTimeout(() => {
+        setCopied(false)
+        copiedTimerRef.current = null
+      }, COPIED_FEEDBACK_MS)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '复制失败，请重试')
+      showToast(
+        '复制失败',
+        error instanceof Error ? error.message : '请重试',
+        'error',
+      )
     } finally {
       setIsCopy(false)
     }
@@ -43,97 +109,61 @@ export const useExcelViewer = () => {
   const handleExportToExcel = async (sheet: ExcelSheet) => {
     try {
       setIsExport(true)
-      await exportToExcel(sheet)
+      const savedPath = await exportToExcel(sheet)
+      if (savedPath) {
+        showExportSuccessNotification(sheet.name, savedPath)
+      }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '导出失败，请重试')
+      showToast(
+        '导出失败',
+        error instanceof Error ? error.message : '请重试',
+        'error',
+      )
     } finally {
       setIsExport(false)
     }
   }
 
-  // 生成预览数据
+  // 生成预览数据。选表、解析、首次加载与筛选规则都在 pipeline 里，这里只负责写回 store
   const generateSheetDate = useCallback(() => {
-    setSheet({
-      name: '',
-      data: [],
-      rowCount: 0,
-      colCount: 0,
+    const result = buildPreview({
+      file,
+      sheetIndex,
+      lines,
+      defects,
+      selectedLines,
+      selectedDefects,
+      layout: {
+        direction: layoutDirection,
+        groupSize: layoutGroupSize,
+      },
     })
 
-    try {
-      if (!file || file.sheets.length === 0) return
+    setLines(result.allLines)
+    setDefects(result.allDefects)
 
-      // 默认只处理第一个工作表
-      const firstSheetData = file.sheets[0]
+    if (result.nextSelectedLines) setSelectedLines(result.nextSelectedLines)
+    if (result.nextSelectedDefects)
+      setSelectedDefects(result.nextSelectedDefects)
 
-      // 1. 将工作表数据转换为 JSON 数组
-      const {
-        jsonSheet,
-        lines: allLines,
-        defects: allDefects,
-      } = sheet2json(firstSheetData)
-      // 更新可选项到 store
-      setLines(allLines)
-      setDefects(allDefects)
+    setSheet(result.sheet, result.hasProcessStructure)
 
-      // 判断是否为首次加载（store 中没有可选项且用户未手动选择）
-      const isFirstLoad =
-        lines.size === 0 &&
-        defects.size === 0 &&
-        selectedLines.length === 0 &&
-        selectedDefects.length === 0
-
-      // 首次加载时默认全选所有可选项；若用户已手动清空，则保留空状态
-      if (isFirstLoad) {
-        if (allLines.size > 0) setSelectedLines(Array.from(allLines))
-        if (allDefects.size > 0) setSelectedDefects(Array.from(allDefects))
-      }
-
-      // 2. 根据目标产线和不良项筛选数据
-      // 当用户清空选择时，传空数组表示不应用该过滤条件（filterWith 会根据长度判断是否生效）
-      const effectiveLines =
-        selectedLines.length > 0
-          ? selectedLines
-          : isFirstLoad
-            ? Array.from(allLines)
-            : []
-      const effectiveDefects =
-        selectedDefects.length > 0
-          ? selectedDefects
-          : isFirstLoad
-            ? Array.from(allDefects)
-            : []
-
-      const filteredData = filterWith({
-        jsonSheet: jsonSheet,
-        targetLines: effectiveLines,
-        targetDefects: effectiveDefects,
-      })
-
-      // 3. 对筛选后的数据进行分组统计
-      const countedData = counterWith(filteredData)
-
-      // 4. 将分组统计结果转换为表格格式数据
-      const sheetData = generateSheetData(countedData, firstSheetData.name)
-
-      setSheet(sheetData)
-    } catch (error) {
-      console.error('生成预览数据失败:', error)
+    if (result.error) {
+      console.error('生成预览数据失败:', result.error)
     }
   }, [
     file,
-    lines.size,
-    defects.size,
+    sheetIndex,
+    lines,
+    defects,
     selectedLines,
     selectedDefects,
-    sheet2json,
+    layoutDirection,
+    layoutGroupSize,
     setLines,
     setDefects,
     setSelectedLines,
     setSelectedDefects,
-    filterWith,
-    counterWith,
-    generateSheetData,
     setSheet,
   ])
 
@@ -142,6 +172,7 @@ export const useExcelViewer = () => {
     handleCopyToClipboard,
     handleExportToExcel,
     isCopy,
+    copied,
     isExport,
   }
 }

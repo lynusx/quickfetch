@@ -7,17 +7,22 @@ import type {
   CopyProgress,
   CopyTask,
   CopyTaskParams,
+  ScanCategory,
   ScannedImage,
 } from '../../../shared/ipc'
 
 import { DEFAULT_PREFERENCES, isFinalCopyStatus } from '../../../shared/ipc'
+import { normalizeScanCategory } from '../../../shared/scanCategories'
 import { createAdaptiveGate } from '../../utils/adaptive'
 import type { AdaptiveGate } from '../../utils/adaptive'
+import { createLimiter } from '../../utils/limiter'
+import type { Limiter } from '../../utils/limiter'
 import { createTaskLifecycle } from '../../utils/taskLifecycle'
 import type { TaskLifecycle } from '../../utils/taskLifecycle'
 import { toFsPath } from '../../utils/pathx'
 import { logger } from '../log'
-import { cachedSizeOf, measureImageSizes } from './measure'
+import type { FileStatMeta } from '../scanner/fsx'
+import { measureImageSizes } from './measure'
 import { buildCopyPlan, folderOf, selectCopyImages } from './plan'
 import type { PlanItem } from './plan'
 
@@ -35,12 +40,23 @@ export type { CopyPlan, PlanAction, PlanItem } from './plan'
 /**
  * 同时打开的文件句柄上限。现场机器 8G 内存，10 路并发复制 +
  * 每个目标先 stat 一次会瞬时占用 20 个句柄，遇到网络盘共享冲突就开始失败，
- * 所以降到 6，并以每批 50 个文件的粒度推进。
+ * 所以标准档默认 6，并以每批 5 个文件的粒度推进。
  */
 export const DEFAULT_COPY_CONCURRENCY = 6
 
-/** 每批复制的文件数：批与批之间让出事件循环，进度也能按批反馈 */
-export const DEFAULT_COPY_BATCH_SIZE = 50
+/** 每批复制的文件数：按批推进并在批之间刷新进度、响应暂停 */
+export const DEFAULT_COPY_BATCH_SIZE = 5
+
+/**
+ * 同一扫描任务是否已有未结束的复制。
+ *
+ * 复制只按 scanTaskId 互斥，不做全局互斥：不同扫描任务可以并行，
+ * 同一任务重试时也不会被自己挡住（重试复用同一个 runner）。
+ */
+export const isActiveCopyFor = (
+  scanTaskId: string,
+  task: Pick<CopyTask, 'scanTaskId' | 'status'>,
+): boolean => task.scanTaskId === scanTaskId && !isFinalCopyStatus(task.status)
 
 /**
  * 文件之间没有进度事件时，也按秒推一次快照。
@@ -144,13 +160,38 @@ export const planPreview = async (
   }
 }
 
+export interface CopyFs {
+  copyFile: (src: string, dest: string) => Promise<void>
+  mkdir: (path: string) => Promise<void>
+  writeFile: (path: string, data: string) => Promise<void>
+  rename: (from: string, to: string) => Promise<void>
+  rm: (path: string) => Promise<void>
+  statFile?: (path: string, timeoutMs?: number) => Promise<FileStatMeta>
+}
+
+const defaultCopyFs: CopyFs = {
+  copyFile: (src, dest) => copyFile(toFsPath(src), toFsPath(dest)),
+  mkdir: async (path) => {
+    await mkdir(toFsPath(path), { recursive: true })
+  },
+  writeFile: (path, data) => writeFile(toFsPath(path), data, 'utf-8'),
+  rename: (from, to) => rename(toFsPath(from), toFsPath(to)),
+  rm: (path) => rm(toFsPath(path), { force: true }),
+}
+
 export interface CopyRunnerOptions {
   scanTaskId: string
   targetDir: string
   params: CopyTaskParams
   images: ScannedImage[]
   emit: (task: CopyTask) => void
+  /** 来源扫描类别；主进程 IPC 入口会显式派生，测试可缺省为 el */
+  category?: ScanCategory
   load?: CopyLoadOptions
+  /** 可选 stat 注入接缝，供回归测试观测调用次数或模拟离线共享盘 */
+  statFile?: (path: string, timeoutMs?: number) => Promise<FileStatMeta>
+  /** 内部文件系统 seam：缺省走真实 node:fs/promises，测试可注入内存适配器 */
+  fs?: Partial<CopyFs>
 }
 
 /**
@@ -165,11 +206,14 @@ export class CopyTaskRunner {
   readonly createdAt = Date.now()
   scanTaskId: string
   targetDir: string
+  readonly category: ScanCategory
   private params: CopyTaskParams
 
   private readonly source: ScannedImage[]
   private readonly emit: (task: CopyTask) => void
+  private readonly fs: CopyFs
   private concurrency: number
+  private readonly limiter: Limiter
   private readonly batchSize: number
   /** 失败率采样器，与扫描共用同一套降档逻辑 */
   private readonly gate: AdaptiveGate
@@ -221,13 +265,20 @@ export class CopyTaskRunner {
   constructor(options: CopyRunnerOptions) {
     this.scanTaskId = options.scanTaskId
     this.targetDir = options.targetDir
+    this.category = normalizeScanCategory(options.category)
     this.params = options.params
     this.source = options.images
     this.emit = options.emit
+    this.fs = {
+      ...defaultCopyFs,
+      ...options.fs,
+      statFile: options.fs?.statFile ?? options.statFile,
+    }
     this.concurrency = Math.max(
       1,
       Math.floor(options.load?.concurrency ?? DEFAULT_COPY_CONCURRENCY),
     )
+    this.limiter = createLimiter(this.concurrency)
     this.batchSize = Math.max(
       1,
       Math.floor(options.load?.batchSize ?? DEFAULT_COPY_BATCH_SIZE),
@@ -238,6 +289,7 @@ export class CopyTaskRunner {
       min: 1,
       onChange: (concurrency, ratio) => {
         this.concurrency = concurrency
+        this.limiter.setConcurrency(concurrency)
 
         console.warn(
           `复制失败率 ${(ratio * 100).toFixed(0)}%，并发降至 ${concurrency}`,
@@ -265,6 +317,7 @@ export class CopyTaskRunner {
     logger.info('copy', 'copy.start', {
       copyId: this.id,
       scanTaskId: this.scanTaskId,
+      category: this.category,
       targetDir: this.targetDir,
       layout: this.params.layout,
       conflict: this.params.conflict,
@@ -399,6 +452,7 @@ export class CopyTaskRunner {
     return {
       id: this.id,
       scanTaskId: this.scanTaskId,
+      category: this.category,
       status: this.lifecycle.status,
       progress: this.progress(),
       error: this.error,
@@ -611,44 +665,24 @@ export class CopyTaskRunner {
   /**
    * 量一遍待复制源文件的大小。
    *
-   * 只 stat 真正要写盘的项；跳过项不落盘，没必要为它们跑网络 IO。
-   * 失败只记 sizeUnknown，不能让 stat 问题阻断复制本身。
+   * 只解析真正要写盘的项；自带 `image.size` 或命中旧记录缓存的项直接零 IO 回填（不受 5000 张上限影响），
+   * 仅对缺失 `size` 的未知项执行带超时与共享根熔断的受限探测。
    */
   private async measurePlan(): Promise<void> {
     const items = this.plan.filter((item) => item.action === 'copy')
 
-    this.totalBytes = 0
-    this.sizeUnknown = 0
+    const measured = await measureImageSizes(
+      items.map((item) => item.image),
+      {
+        statFile: this.fs.statFile,
+        onSize: (index, size) => {
+          items[index].size = size
+        },
+      },
+    )
 
-    // 极端大任务不在开跑前逐张 stat：几千次网络往返会让「开始复制」
-    // 看起来像卡住。此时展示层回退为按张数估算。
-    if (items.length > 5000) {
-      this.sizeUnknown = items.length
-
-      logger.info('copy', 'copy.measure', {
-        copyId: this.id,
-        items: items.length,
-        totalBytes: 0,
-        sizeUnknown: this.sizeUnknown,
-        skippedStat: true,
-      })
-
-      return
-    }
-
-    await this.pool(items, async (item) => {
-      // 预检查已经量过的项直接命中缓存，不再为同一批文件重复打网络 IO
-      const size = await cachedSizeOf(item.from)
-
-      if (size === null) {
-        // 源文件不可读时复制本来就会失败，大小按未知处理即可
-        this.sizeUnknown += 1
-        return
-      }
-
-      item.size = size
-      this.totalBytes += size
-    })
+    this.totalBytes = measured.totalBytes
+    this.sizeUnknown = measured.sizeUnknown
 
     logger.info('copy', 'copy.measure', {
       copyId: this.id,
@@ -667,7 +701,7 @@ export class CopyTaskRunner {
       const dir = join(this.targetDir, ...folder.split('/'))
 
       try {
-        await mkdir(toFsPath(dir), { recursive: true })
+        await this.fs.mkdir(dir)
         logger.debug('copy', 'copy.folder.created', {
           copyId: this.id,
           dir,
@@ -695,16 +729,15 @@ export class CopyTaskRunner {
     // 重试失败项时 plan 只剩失败子集，不能让它覆盖掉全量清单
     const images = this.taskImages()
 
-    const temp = `${target}.${process.pid}.tmp`
+    const temp = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`
 
     try {
-      await mkdir(toFsPath(this.targetDir), { recursive: true })
-      await writeFile(
-        toFsPath(temp),
+      await this.fs.mkdir(this.targetDir)
+      await this.fs.writeFile(
+        temp,
         images.map((image) => image.path).join('\n'),
-        'utf-8',
       )
-      await rename(toFsPath(temp), toFsPath(target))
+      await this.fs.rename(temp, target)
       this.manifestPath = target
 
       logger.info('copy', 'copy.manifest', {
@@ -714,7 +747,7 @@ export class CopyTaskRunner {
       })
     } catch (error) {
       // 清单只是辅助信息，写不进去不该让整次复制失败
-      await rm(toFsPath(temp), { force: true }).catch(() => undefined)
+      await this.fs.rm(temp).catch(() => undefined)
       this.manifestPath = null
       logger.warn('copy', 'copy.manifest.failed', {
         copyId: this.id,
@@ -777,21 +810,26 @@ export class CopyTaskRunner {
     const startedAt = Date.now()
 
     try {
-      await copyFile(toFsPath(item.from), toFsPath(item.to))
+      await this.fs.copyFile(item.from, item.to)
 
       this.copied += 1
       this.copiedBytes += item.size ?? 0
       if (item.renamed) this.renamed += 1
       this.gate.sample(false)
 
-      logger.debug('copy', 'copy.file.ok', () => ({
-        copyId: this.id,
-        from: item.from,
-        to: item.to,
-        bytes: item.size,
-        ms: Date.now() - startedAt,
-        renamed: item.renamed,
-      }))
+      const elapsedMs = Date.now() - startedAt
+      // 逐文件全量日志在真机单次会话可膨胀至数 MB（占整份日志 >50%）；
+      // 正常进度已由 copy.batch.end 汇总，这里只记录慢文件（>= 500ms）供排障
+      if (elapsedMs >= 500) {
+        logger.debug('copy', 'copy.file.slow', () => ({
+          copyId: this.id,
+          from: item.from,
+          to: item.to,
+          bytes: item.size,
+          ms: elapsedMs,
+          renamed: item.renamed,
+        }))
+      }
     } catch (error) {
       // 源文件被占用、权限不足、磁盘满等：记录后继续，不中断整批；
       // 但取消要立刻传播，不能被当成普通失败吞掉
@@ -838,39 +876,22 @@ export class CopyTaskRunner {
   }
 
   /**
-   * 带并发上限执行，支持中途暂停。
+   * 带并发上限执行，支持中途暂停与批内动态降档。
    *
-   * 不用「每批 slice + Promise.all」：那样暂停只能在批与批之间生效，
-   * 一批 50 个文件要等一整批跑完才停，用户会以为暂停坏了。
-   * 这里改成「谁先空出来谁领下一个」，暂停时立刻停止派发新任务，
-   * 已在途的文件跑完后计数冻结。
+   * 复用 `utils/limiter`：AdaptiveGate 降档时调用 `setConcurrency` 立即生效，
+   * 不必等到下一批；每领一项前先过 `checkpoint()`，暂停时立刻停止派发新项。
    */
   private async pool(
     items: PlanItem[],
     worker: (item: PlanItem) => Promise<void>,
   ): Promise<void> {
-    let next = 0
+    const running: Promise<void>[] = []
 
-    const lanes = Array.from(
-      { length: Math.min(this.concurrency, items.length) },
-      async () => {
-        while (true) {
-          // checkpoint 在暂停时会一直等到恢复，所以它之后不必再判 paused；
-          // 号必须紧接着同步领走 —— 两条 lane 同时等完 checkpoint 再判越界
-          // 和取号，会出现两个 lane 取到同一个号甚至越界，worker 拿到
-          // undefined。以前 stat 放在 try 里把这个问题吞成了「大小未知」。
-          await this.checkpoint()
+    for (const item of items) {
+      await this.checkpoint()
+      running.push(this.limiter(() => worker(item)))
+    }
 
-          if (next >= items.length) return
-
-          const index = next
-          next += 1
-
-          await worker(items[index])
-        }
-      },
-    )
-
-    await Promise.all(lanes)
+    await Promise.all(running)
   }
 }

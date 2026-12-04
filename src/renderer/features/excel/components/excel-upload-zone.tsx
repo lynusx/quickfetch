@@ -1,123 +1,119 @@
-import { useRef } from 'react'
-import type { ChangeEvent, DragEvent } from 'react'
-import { TableIcon, UploadIcon } from '@radix-ui/react-icons'
-import { Flex, Spinner, Text } from '@radix-ui/themes'
+import { FileSpreadsheet, TriangleAlert, Upload, X } from 'lucide-react'
+import {
+  Alert,
+  Box,
+  Button,
+  Center,
+  Collapse,
+  EmptyState,
+  Stack,
+  Text,
+} from '@mantine/core'
+import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
 
+import classes from '../excel.module.css'
 import { useExcelUpload } from '../hooks/useExcelUpload'
-import { MAX_EXCEL_SIZE_LABEL } from '../constants'
-import { useExcelStore } from '../stores/excelStore'
 
+const EXCEL_MIME_TYPES = [MIME_TYPES.xlsx, MIME_TYPES.xls]
+
+/**
+ * 未加载工作簿时的全视口大画布上传引导态（Dropzone + EmptyState）。
+ */
 const ExcelUploadZone = () => {
-  const { isDrag, isProcess, setIsDrag, uploadFile } = useExcelUpload()
-  const { file } = useExcelStore()
-
-  const fileInputRef = useRef<HTMLInputElement>(null)
-
-  const handleDragEnter = (event: DragEvent<HTMLLabelElement>) => {
-    event.preventDefault()
-    event.stopPropagation()
-    setIsDrag(true)
-  }
-
-  const handleDragLeave = (event: DragEvent<HTMLLabelElement>) => {
-    event.preventDefault()
-    event.stopPropagation()
-    if (!event.currentTarget.contains(event.relatedTarget as Node)) {
-      setIsDrag(false)
-    }
-  }
-
-  const handleDragOver = (event: DragEvent<HTMLLabelElement>) => {
-    event.preventDefault()
-    event.stopPropagation()
-  }
-
-  const handleDrop = (event: DragEvent<HTMLLabelElement>) => {
-    event.preventDefault()
-    event.stopPropagation()
-    setIsDrag(false)
-
-    const files = event.dataTransfer.files
-    if (files.length > 0) {
-      uploadFile(files[0])
-    }
-  }
-
-  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files
-    if (files && files.length > 0) {
-      uploadFile(files[0])
-    }
-    event.target.value = ''
-  }
-
-  const openPicker = () => {
-    if (!isProcess) fileInputRef.current?.click()
-  }
-
-  const statusText = isProcess
-    ? '正在解析 Excel 文件…'
-    : isDrag
-      ? '释放文件以上传'
-      : file
-        ? '点击或拖拽新文件以替换'
-        : '拖拽或点击上传 Excel 文件'
+  const { isProcess, uploadError, uploadFile } = useExcelUpload()
 
   return (
-    <label
-      className="upload-zone"
-      data-drag={isDrag || undefined}
-      data-busy={isProcess || undefined}
-      data-compact={file ? true : undefined}
-      role="button"
-      tabIndex={isProcess ? -1 : 0}
-      aria-disabled={isProcess}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          openPicker()
-        }
-      }}
-      onDragEnter={handleDragEnter}
-      onDragLeave={handleDragLeave}
-      onDragOver={handleDragOver}
-      onDrop={handleDrop}
-    >
-      <Flex className="upload-icon" align="center" justify="center">
-        {isProcess ? (
-          <Spinner size="3" />
-        ) : (
-          <TableIcon width={24} height={24} />
-        )}
-      </Flex>
+    <Stack gap={0} style={{ flex: 1, minHeight: 0 }}>
+      <Dropzone
+        accept={EXCEL_MIME_TYPES}
+        multiple={false}
+        loading={isProcess}
+        radius="md"
+        classNames={{
+          root: classes.uploadDropzone,
+          inner: classes.uploadDropzoneInner,
+        }}
+        onDrop={(files) => {
+          if (files.length > 0) {
+            void uploadFile(files[0])
+          }
+        }}
+        onReject={(rejections) => {
+          const first = rejections[0]
+          if (first?.file) {
+            void uploadFile(first.file)
+          }
+        }}
+        aria-label="选择或拖拽 Excel 文件"
+      >
+        <Center p="xl" style={{ flex: 1, minHeight: 0, pointerEvents: 'none' }}>
+          <Dropzone.Accept>
+            <EmptyState
+              size="md"
+              variant="light"
+              icon={<Upload strokeWidth={1.5} />}
+              title="释放以上传 Excel 文件"
+              description="支持 .xlsx、.xls 文件"
+            />
+          </Dropzone.Accept>
 
-      <Text as="span" className="upload-title">
-        {statusText}
-      </Text>
-      <Text as="span" size="1" color="gray" className="upload-desc">
-        {file
-          ? `当前文件：${file.name}`
-          : `支持 .xlsx、.xls 格式，单次仅处理 1 个文件，最大 ${MAX_EXCEL_SIZE_LABEL}`}
-      </Text>
+          <Dropzone.Reject>
+            <EmptyState
+              size="md"
+              variant="light"
+              color="red"
+              icon={<X strokeWidth={1.5} />}
+              title="不支持该文件"
+              description="请选择 .xlsx 或 .xls 文件"
+            />
+          </Dropzone.Reject>
 
-      {!isProcess ? (
-        <Flex className="upload-cta" align="center" gap="1">
-          <UploadIcon width={13} height={13} />
-          <Text as="span" size="1" weight="medium">
-            {file ? '选择新文件' : '选择 Excel 文件'}
-          </Text>
-        </Flex>
-      ) : null}
+          <Dropzone.Idle>
+            <EmptyState
+              size="md"
+              variant="light"
+              icon={<FileSpreadsheet strokeWidth={1.5} />}
+              title={
+                isProcess ? '正在解析 Excel 文件…' : '拖拽或选择 Excel 文件'
+              }
+              description="支持 .xlsx、.xls 文件"
+            >
+              <EmptyState.Actions>
+                <Button
+                  type="button"
+                  tabIndex={-1}
+                  loading={isProcess}
+                  leftSection={<Upload size={14} strokeWidth={1.75} />}
+                >
+                  {isProcess ? '解析中…' : '选择 Excel 文件'}
+                </Button>
+              </EmptyState.Actions>
+            </EmptyState>
+          </Dropzone.Idle>
+        </Center>
+      </Dropzone>
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-        hidden
-        onChange={handleFileInputChange}
-        disabled={isProcess}
-      />
-    </label>
+      <Collapse
+        expanded={Boolean(uploadError)}
+        keepMounted={false}
+        transitionDuration={160}
+        style={{ flexShrink: 0 }}
+      >
+        {uploadError ? (
+          <Box pt="sm">
+            <Alert
+              color="red"
+              variant="light"
+              py="xs"
+              role="alert"
+              icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+            >
+              <Text fz="xs">{uploadError}</Text>
+            </Alert>
+          </Box>
+        ) : null}
+      </Collapse>
+    </Stack>
   )
 }
 

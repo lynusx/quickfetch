@@ -1,0 +1,30 @@
+.skippedBox {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+}
+
+.scopeMatrix {
+  transition: opacity 150ms ease;
+}
+
+.scopeMatrix[data-readonly='true'] {
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.editableTypePill {
+  cursor: pointer;
+  transition: box-shadow 120ms ease;
+}
+
+.editableTypePill[data-editing='true'] {
+  box-shadow: 0 0 0 1.5px var(--mantine-color-anchor);
+}
+
+.typeGroupEditBox {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+  padding: var(--mantine-spacing-xs);
+}

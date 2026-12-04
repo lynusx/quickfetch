@@ -1,0 +1,80 @@
+.uploadDropzone {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.uploadDropzoneInner {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tableFrame {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cellNowrap {
+  white-space: nowrap;
+}
+
+.nameCol {
+  width: 1px;
+  min-width: 72px;
+}
+
+.valueCol {
+  width: 1px;
+  min-width: 56px;
+}
+
+.blockHeaderCell {
+  font-weight: 600;
+  background: var(--mantine-color-default-hover);
+}
+
+.blockTotalCell {
+  font-weight: 600;
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.spacerCol {
+  width: 12px;
+  max-width: 12px;
+  padding: 0 !important;
+  background: var(--mantine-color-default-hover);
+}
+
+.ghostCol {
+  width: auto;
+  min-width: 0;
+  padding: 0 !important;
+}
+
+.spacerRow {
+  pointer-events: none;
+}
+
+.spacerRow td {
+  padding: 0 !important;
+  height: 10px;
+  background: var(--mantine-color-default-hover);
+}
+
+.spacerRow:hover,
+.spacerRow:hover td {
+  background: var(--mantine-color-default-hover) !important;
+}
+
+.footer {
+  border-top: 1px solid var(--mantine-color-default-border);
+}

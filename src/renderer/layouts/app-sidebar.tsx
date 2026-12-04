@@ -1,119 +1,343 @@
-import { NavLink } from 'react-router'
+import { useMemo, useState } from 'react'
+import { NavLink as RouterNavLink, useLocation } from 'react-router'
 import {
-  CameraIcon,
-  CopyIcon,
-  GearIcon,
-  MagnifyingGlassIcon,
-  TableIcon,
-  TargetIcon,
-} from '@radix-ui/react-icons'
-import { Box, Flex, Text } from '@radix-ui/themes'
+  Camera,
+  Copy,
+  Crosshair,
+  Search,
+  Settings,
+  Table2,
+  type LucideIcon,
+} from 'lucide-react'
+import {
+  AppShell,
+  Divider,
+  FloatingIndicator,
+  Group,
+  NavLink,
+  ScrollArea,
+  Stack,
+  Text,
+  Tooltip,
+  Transition,
+  UnstyledButton,
+} from '@mantine/core'
+import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 
 import { BrandMark } from '@/components/brand-mark/brand-mark'
-import { UpdateBadge } from '@/features/update'
-import { useAppVersion } from '@/hooks/useAppVersion'
+import { SidebarUpdateBanner } from '@/features/update'
 import { ROUTES } from '@/routes/paths'
-import './app-sidebar.css'
+import classes from './app-sidebar.module.css'
 
-const NAV_GROUPS = [
+const LABEL_TRANSITION_DURATION = 150
+const INDICATOR_TRANSITION_DURATION = 180
+
+const TOGGLE_SHORTCUT_LABEL =
+  typeof navigator !== 'undefined' && /mac/i.test(navigator.userAgent)
+    ? '⌘B'
+    : 'Ctrl+B'
+
+interface NavItemConfig {
+  label: string
+  to: string
+  icon: LucideIcon
+}
+
+interface NavGroupConfig {
+  id: string
+  label: string
+  items: NavItemConfig[]
+}
+
+const NAV_GROUPS: NavGroupConfig[] = [
   {
+    id: 'find',
     label: '找图',
     items: [
       {
-        label: 'EL',
+        label: SCAN_CATEGORY_LABEL.el,
         to: ROUTES.EL,
-        icon: CopyIcon,
+        icon: Copy,
       },
       {
-        label: '森标 AOI',
+        label: SCAN_CATEGORY_LABEL.aoi,
         to: ROUTES.AOI,
-        icon: CameraIcon,
+        icon: Camera,
       },
       {
-        label: '力禧特EL',
+        label: SCAN_CATEGORY_LABEL.lxt,
         to: ROUTES.LXT_EL,
-        icon: MagnifyingGlassIcon,
+        icon: Search,
       },
       {
-        label: '利珀PL',
+        label: SCAN_CATEGORY_LABEL.pl,
         to: ROUTES.LP_PL,
-        icon: TargetIcon,
+        icon: Crosshair,
       },
     ],
   },
   {
+    id: 'data',
     label: '数据',
     items: [
       {
         label: 'Excel 解析',
         to: ROUTES.EXCEL_PARSE,
-        icon: TableIcon,
+        icon: Table2,
       },
     ],
   },
 ]
 
-export const AppSidebar = () => {
-  const version = useAppVersion()
+const mainNavLinkClassNames = {
+  root: `${classes.navLink} ${classes.mainNavLink}`,
+  section: classes.navSection,
+  body: classes.navBody,
+}
+
+const footerNavLinkClassNames = {
+  root: classes.navLink,
+  section: classes.navSection,
+  body: classes.navBody,
+}
+
+interface NavGroupSectionProps {
+  group: NavGroupConfig
+  showCollapsedDivider: boolean
+  collapsed: boolean
+  pathname: string
+}
+
+const NavGroupSection = ({
+  group,
+  showCollapsedDivider,
+  collapsed,
+  pathname,
+}: NavGroupSectionProps) => {
+  const [groupListRef, setGroupListRef] = useState<HTMLDivElement | null>(null)
+  const [itemControls, setItemControls] = useState<
+    Record<string, HTMLDivElement | null>
+  >({})
+
+  const itemRefCallbacks = useMemo(
+    () =>
+      Object.fromEntries(
+        group.items.map((item) => [
+          item.to,
+          (node: HTMLDivElement | null) => {
+            setItemControls((prev) =>
+              prev[item.to] === node ? prev : { ...prev, [item.to]: node },
+            )
+          },
+        ]),
+      ),
+    [group.items],
+  )
+
+  const activeItemPath =
+    group.items.find((item) => item.to === pathname)?.to ?? null
+  const isActiveInGroup = activeItemPath !== null
+
+  const [navState, setNavState] = useState<{
+    lastPath: string
+    wasActive: boolean
+    shouldSlide: boolean
+  }>(() => ({
+    lastPath: activeItemPath ?? group.items[0].to,
+    wasActive: isActiveInGroup,
+    shouldSlide: false,
+  }))
+
+  if (
+    isActiveInGroup !== navState.wasActive ||
+    (activeItemPath !== null && activeItemPath !== navState.lastPath)
+  ) {
+    setNavState({
+      lastPath: activeItemPath ?? navState.lastPath,
+      wasActive: isActiveInGroup,
+      shouldSlide: navState.wasActive && isActiveInGroup,
+    })
+  }
+
+  const indicatorTarget =
+    (activeItemPath ? itemControls[activeItemPath] : null) ??
+    itemControls[navState.lastPath] ??
+    null
 
   return (
-    <Flex className="app-sidebar" direction="column">
-      <Flex className="sidebar-brand" align="center">
-        <BrandMark />
-        <Text as="div" className="brand-name">
-          秒取
-        </Text>
-      </Flex>
-
-      <Box className="sidebar-nav" role="navigation" aria-label="主导航">
-        {NAV_GROUPS.map((group) => (
-          <Box className="nav-group" key={group.label}>
-            <Text as="div" className="nav-group-label">
+    <Stack ref={setGroupListRef} gap={4} className={classes.navGroup}>
+      <FloatingIndicator
+        target={indicatorTarget}
+        parent={groupListRef}
+        className={classes.navIndicator}
+        transitionDuration={
+          navState.shouldSlide ? INDICATOR_TRANSITION_DURATION : 0
+        }
+        mod={{ visible: isActiveInGroup }}
+      />
+      <div className={classes.groupHeader}>
+        <Transition
+          mounted={!collapsed}
+          transition="fade"
+          duration={LABEL_TRANSITION_DURATION}
+          timingFunction="ease"
+        >
+          {(styles) => (
+            <Text
+              fz="xs"
+              fw={500}
+              c="dimmed"
+              truncate
+              className={classes.groupLabel}
+              style={styles}
+            >
               {group.label}
             </Text>
-            {group.items.map((item) => (
-              <NavLink key={item.to} to={item.to} className="nav-item">
-                <Flex className="nav-icon" align="center" justify="center">
-                  <item.icon width={15} height={15} />
-                </Flex>
-                <Box as="span" className="nav-text">
-                  <Text as="span" className="nav-label">
-                    {item.label}
-                  </Text>
-                </Box>
-              </NavLink>
-            ))}
-          </Box>
-        ))}
-      </Box>
+          )}
+        </Transition>
 
-      <Box className="sidebar-footer">
-        <NavLink to={ROUTES.SETTINGS} className="nav-item">
-          <Flex className="nav-icon" align="center" justify="center">
-            <GearIcon width={15} height={15} />
-          </Flex>
-          <Box as="span" className="nav-text">
-            <Text as="span" className="nav-label">
-              设置
-            </Text>
-          </Box>
-        </NavLink>
+        {showCollapsedDivider ? (
+          <Transition
+            mounted={collapsed}
+            transition="fade"
+            duration={LABEL_TRANSITION_DURATION}
+            timingFunction="ease"
+          >
+            {(styles) => (
+              <Divider className={classes.groupDivider} style={styles} />
+            )}
+          </Transition>
+        ) : null}
+      </div>
 
-        <Flex className="sidebar-meta" align="center" justify="between" gap="2">
-          <Flex as="span" className="sidebar-status" align="center" gap="1">
-            <Box as="span" className="status-dot" data-tone="success" />
-            <Text as="span" size="1" color="gray">
-              本地运行
-            </Text>
-          </Flex>
-          <Flex as="span" align="center" gap="2">
-            <UpdateBadge />
-            <Text as="span" size="1" color="gray" className="tabular">
-              v{version ?? '…'}
-            </Text>
-          </Flex>
-        </Flex>
-      </Box>
-    </Flex>
+      {group.items.map((item) => {
+        const isActive = item.to === pathname
+        const Icon = item.icon
+
+        return (
+          <div key={item.to} ref={itemRefCallbacks[item.to]}>
+            <Tooltip label={item.label} position="right" disabled={!collapsed}>
+              <NavLink
+                component={RouterNavLink}
+                to={item.to}
+                active={isActive}
+                label={
+                  <Transition
+                    mounted={!collapsed}
+                    transition="fade"
+                    duration={LABEL_TRANSITION_DURATION}
+                    timingFunction="ease"
+                  >
+                    {(styles) => (
+                      <span className={classes.navLabel} style={styles}>
+                        {item.label}
+                      </span>
+                    )}
+                  </Transition>
+                }
+                leftSection={<Icon size={16} strokeWidth={1.75} />}
+                classNames={mainNavLinkClassNames}
+                aria-label={collapsed ? item.label : undefined}
+              />
+            </Tooltip>
+          </div>
+        )
+      })}
+    </Stack>
+  )
+}
+
+interface AppSidebarProps {
+  collapsed: boolean
+  onToggleCollapsed: () => void
+}
+
+export const AppSidebar = ({
+  collapsed,
+  onToggleCollapsed,
+}: AppSidebarProps) => {
+  const { pathname } = useLocation()
+
+  const isSettingsActive = pathname === ROUTES.SETTINGS
+
+  const toggleLabel = collapsed ? '展开侧边栏' : '折叠侧边栏'
+
+  return (
+    <>
+      <AppShell.Section className={classes.brandSection}>
+        <Group gap="xs" wrap="nowrap" w="100%" miw={0}>
+          <Tooltip
+            label={`${toggleLabel} (${TOGGLE_SHORTCUT_LABEL})`}
+            position={collapsed ? 'right' : 'bottom-start'}
+            openDelay={400}
+          >
+            <UnstyledButton
+              type="button"
+              className={classes.brandButton}
+              onClick={onToggleCollapsed}
+              aria-label={toggleLabel}
+            >
+              <BrandMark />
+            </UnstyledButton>
+          </Tooltip>
+          <Transition
+            mounted={!collapsed}
+            transition="fade"
+            duration={LABEL_TRANSITION_DURATION}
+            timingFunction="ease"
+          >
+            {(styles) => (
+              <Text fw={700} fz="md" truncate style={styles}>
+                秒取
+              </Text>
+            )}
+          </Transition>
+        </Group>
+      </AppShell.Section>
+
+      <AppShell.Section grow component={ScrollArea} scrollbarSize={6} px="xs">
+        <Stack gap="md" pt={4}>
+          {NAV_GROUPS.map((group, groupIndex) => (
+            <NavGroupSection
+              key={group.id}
+              group={group}
+              showCollapsedDivider={groupIndex > 0}
+              collapsed={collapsed}
+              pathname={pathname}
+            />
+          ))}
+        </Stack>
+      </AppShell.Section>
+
+      <AppShell.Section className={classes.footerSection} px="xs" pb="xs">
+        <Stack gap={6}>
+          <SidebarUpdateBanner collapsed={collapsed} />
+          <Tooltip label="设置" position="right" disabled={!collapsed}>
+            <NavLink
+              component={RouterNavLink}
+              to={ROUTES.SETTINGS}
+              active={isSettingsActive}
+              label={
+                <Transition
+                  mounted={!collapsed}
+                  transition="fade"
+                  duration={LABEL_TRANSITION_DURATION}
+                  timingFunction="ease"
+                >
+                  {(styles) => (
+                    <span className={classes.navLabel} style={styles}>
+                      设置
+                    </span>
+                  )}
+                </Transition>
+              }
+              leftSection={<Settings size={16} strokeWidth={1.75} />}
+              classNames={footerNavLinkClassNames}
+              aria-label={collapsed ? '设置' : undefined}
+            />
+          </Tooltip>
+        </Stack>
+      </AppShell.Section>
+    </>
   )
 }

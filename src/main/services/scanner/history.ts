@@ -1,17 +1,9 @@
-import { existsSync } from 'node:fs'
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type {
   ScanBranch,
+  ScanCategory,
   ScanHistoryItem,
   ScanTask,
   ScanTaskParams,
@@ -19,9 +11,12 @@ import type {
   ScannedImage,
 } from '../../../shared/ipc'
 import { isSettledScanStatus } from '../../../shared/ipc'
+import { normalizeScanCategory } from '../../../shared/scanCategories'
 
+import { cleanupTempFiles, writeFileAtomic } from '../../utils/atomicWrite'
 import {
   normalizeHistoryLimit,
+  normalizeHistoryName,
   PREVIEW_LIMIT,
 } from '../../../shared/historyLimit'
 import { toFsPath } from '../../utils/pathx'
@@ -32,6 +27,8 @@ const RECORD_VERSION = 1
 interface HistoryRecord {
   version: typeof RECORD_VERSION
   id: string
+  /** 用户自定义名称；省略时界面展示自动参数摘要 */
+  name?: string
   status: ScanTaskStatus
   params: ScanTaskParams
   branches: ScanBranch[]
@@ -43,6 +40,9 @@ interface HistoryRecord {
     path: string
     absolutePath: string
     name: string
+    ext?: string
+    size?: number
+    mtimeMs?: number
     machine?: string
   }[]
   progress: ScanTask['progress']
@@ -84,10 +84,11 @@ const isHistoryItem = (value: unknown): value is ScanHistoryItem => {
 
 const toItem = (record: HistoryRecord): ScanHistoryItem => ({
   id: record.id,
+  ...(record.name ? { name: record.name } : {}),
   status: record.status,
   params: record.params,
-  // 既有记录可能没有 category，它们全是 EL 扫出来的，按 el 补齐即可
-  category: record.params.category ?? 'el',
+  // 既有记录可能没有 category，它们全是 EL 扫出来的，统一在这里补齐
+  category: normalizeScanCategory(record.params.category),
   totalImages: record.images.length,
   hitMachines: record.branches.filter((branch) => branch.images > 0).length,
   machineCount: record.branches.length,
@@ -104,7 +105,11 @@ const toItem = (record: HistoryRecord): ScanHistoryItem => ({
 export const toTask = (record: HistoryRecord): ScanTask => ({
   id: record.id,
   status: record.status,
-  params: record.params,
+  // 历史读取入口补齐 category，恢复出来的任务与实时任务结构一致
+  params: {
+    ...record.params,
+    category: normalizeScanCategory(record.params.category),
+  },
   progress: record.progress,
   branches: record.branches,
   pauseReason: null,
@@ -129,8 +134,9 @@ export interface HistoryStore {
   listRecords: () => Promise<HistoryRecord[]>
   listHistory: () => Promise<ScanHistoryItem[]>
   readRecord: (id: string) => Promise<HistoryRecord | null>
+  renameRecord: (id: string, name: string) => Promise<boolean>
   deleteRecord: (id: string) => Promise<void>
-  clearRecords: () => Promise<void>
+  clearRecords: (category?: ScanCategory) => Promise<void>
   trimRecords: (limit: number) => Promise<void>
 }
 
@@ -163,33 +169,8 @@ export const createHistoryStore = (dir: string): HistoryStore => {
    * 清掉写完/清理后残留的 tmp。只删超过一小时的：列表可能在另一次
    * 写入进行中调用，不能把正在 rename 的临时文件抢走。
    */
-  const cleanupStaleTemps = async (): Promise<void> => {
-    let names: string[]
-
-    try {
-      names = await readdir(toFsPath(dir))
-    } catch {
-      return
-    }
-
-    const cutoff = Date.now() - 60 * 60 * 1000
-
-    await Promise.all(
-      names
-        .filter((name) => name.endsWith('.tmp'))
-        .map(async (name) => {
-          const full = join(dir, name)
-
-          try {
-            const info = await stat(toFsPath(full))
-
-            if (info.mtimeMs < cutoff) await rm(toFsPath(full), { force: true })
-          } catch {
-            // 已被别的进程/清理流程删掉
-          }
-        }),
-    )
-  }
+  const cleanupStaleTemps = (): Promise<void> =>
+    cleanupTempFiles(dir, { minAgeMs: 60 * 60 * 1000 })
 
   const saveRecord = async (
     task: ScanTask,
@@ -204,20 +185,26 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     }
 
     // 「有诊断」只认真正读过目录的分支：断链会给 missing/unreachable，
-    // 读到了内容会给 empty/hit。仍是 skipped 说明这个机台根本没轮到，
-    // 不能算作有效结论，否则取消瞬间的空任务也会被当成有信息存下来。
+    // 读到了内容会给 empty/hit。仍是 skipped/scanning 说明这台还没出结论。
     const diagnosed = task.branches.some(
-      (branch) => branch.status !== 'skipped',
+      (branch) => branch.status !== 'skipped' && branch.status !== 'scanning',
     )
 
     if (!images.length && !diagnosed && !interrupted) return false
+
+    // 落盘时把仍处于 scanning 的分支收敛为 skipped，避免恢复历史时一直转圈
+    const branches = task.branches.map((branch) =>
+      branch.status === 'scanning'
+        ? { ...branch, status: 'skipped' as const }
+        : branch,
+    )
 
     const record: HistoryRecord = {
       version: RECORD_VERSION,
       id: task.id,
       status: interrupted ? 'interrupted' : task.status,
       params: task.params,
-      branches: task.branches,
+      branches,
       // 必须存全量：历史任务的再次复制要能读到每一张图，
       // 只存预览的话恢复出来的任务会把 200 条之后的结果静默丢掉
       // machine 必须一起存：力禧特/利珀的 path 第 0 段是厂区，
@@ -226,6 +213,9 @@ export const createHistoryStore = (dir: string): HistoryStore => {
         path: image.path,
         absolutePath: image.absolutePath,
         name: image.name,
+        ...(image.ext !== undefined ? { ext: image.ext } : {}),
+        ...(image.size !== undefined ? { size: image.size } : {}),
+        ...(image.mtimeMs !== undefined ? { mtimeMs: image.mtimeMs } : {}),
         machine: image.machine,
       })),
       progress: task.progress,
@@ -238,25 +228,16 @@ export const createHistoryStore = (dir: string): HistoryStore => {
 
     await ensureDir()
 
-    const target = recordPath(record.id)
-    const temp = `${target}.${process.pid}.${Date.now()}.tmp`
-
     // 原子写：扫描完成时系统可能正在休眠或断电，半截 JSON 会毁掉整条历史
-    await writeFile(toFsPath(temp), JSON.stringify(record), 'utf-8')
-    await rename(toFsPath(temp), toFsPath(target))
+    await writeFileAtomic(recordPath(record.id), JSON.stringify(record))
 
     // 摘要 sidecar 供历史列表使用，避免为了列表把全量图片路径读进内存。
     // 写失败不影响主记录：列表会回落到完整 JSON。
     try {
-      const summary = summaryPath(record.id)
-      const summaryTemp = `${summary}.${process.pid}.tmp`
-
-      await writeFile(
-        toFsPath(summaryTemp),
+      await writeFileAtomic(
+        summaryPath(record.id),
         JSON.stringify(toItem(record)),
-        'utf-8',
       )
-      await rename(toFsPath(summaryTemp), toFsPath(summary))
     } catch {
       // 列表回落到完整记录
     }
@@ -278,7 +259,7 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     const records: HistoryRecord[] = []
 
     for (const name of names) {
-      if (!name.endsWith('.json')) continue
+      if (!name.endsWith('.json') || name.endsWith('.summary.json')) continue
 
       try {
         const raw = await readFile(toFsPath(join(dir, name)), 'utf-8')
@@ -318,7 +299,8 @@ export const createHistoryStore = (dir: string): HistoryStore => {
       if (summary) {
         items.push({
           ...summary,
-          restorable: existsSync(toFsPath(recordPath(id))),
+          // name 刚由 readdir 返回，主记录文件确定存在，无需同步 existsSync
+          restorable: true,
         })
         continue
       }
@@ -345,14 +327,47 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     }
   }
 
+  const renameRecord = async (
+    id: string,
+    rawName: string,
+  ): Promise<boolean> => {
+    const existing = await readRecord(id)
+    if (!existing) return false
+
+    const nextName = normalizeHistoryName(rawName)
+    const updated: HistoryRecord = { ...existing }
+    if (nextName) {
+      updated.name = nextName
+    } else {
+      delete updated.name
+    }
+
+    await writeFileAtomic(recordPath(id), JSON.stringify(updated))
+
+    try {
+      await writeFileAtomic(summaryPath(id), JSON.stringify(toItem(updated)))
+    } catch {
+      // 列表回落到完整记录
+    }
+
+    return true
+  }
+
   const deleteRecord = async (id: string): Promise<void> => {
     await rm(toFsPath(recordPath(id)), { force: true })
     await rm(toFsPath(summaryPath(id)), { force: true })
-    // 同时清掉可能残留的临时文件
-    await rm(toFsPath(`${recordPath(id)}.tmp`), { force: true })
+    // 同时清掉该记录可能残留的临时文件（匹配 <id>.json.*.tmp 与 summary.*.tmp）
+    await cleanupTempFiles(dir, { prefix: `${id}.json.` })
   }
 
-  const clearRecords = async (): Promise<void> => {
+  const clearRecords = async (category?: ScanCategory): Promise<void> => {
+    if (category) {
+      const items = await listHistory()
+      const targets = items.filter((item) => item.category === category)
+      await Promise.all(targets.map((item) => deleteRecord(item.id)))
+      return
+    }
+
     let names: string[]
 
     try {
@@ -384,6 +399,7 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     listRecords,
     listHistory,
     readRecord,
+    renameRecord,
     deleteRecord,
     clearRecords,
     trimRecords,

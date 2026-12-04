@@ -99,10 +99,7 @@ export const useUpdateStore = create<UpdateStoreState & UpdateStoreAction>()(
         try {
           return await window.electronAPI.openUpdateReleasePage()
         } catch (error) {
-          const message = toErrorMessage(error, OPEN_PAGE_FALLBACK)
-          set({ actionError: message })
-
-          return message
+          return toErrorMessage(error, OPEN_PAGE_FALLBACK)
         }
       },
 

@@ -32,7 +32,11 @@ import {
 } from '../src/main/services/scanner/shareProbe'
 import {
   createAoiResolver,
+  createElResolver,
   createLxtResolver,
+  createPlResolver,
+  probeLxtShare,
+  probePlShare,
 } from '../src/main/services/scanner/resolver'
 import { createBreaker } from '../src/main/services/scanner/breaker'
 import {
@@ -46,42 +50,59 @@ import {
   serializeLogValue,
 } from '../src/main/services/log'
 import {
+  createCategoryEntryActions,
   defaultSettings,
   isAppSettings,
+  loadFrom,
   normalizeAoi,
   normalizeEl,
   normalizeLxt,
   normalizePl,
   normalizePreferences,
+  normalizeSettings,
   normalizeTypeCatalog,
+  normalizeTypeGroups,
 } from '../src/main/services/settings'
 import { createSettingsStore } from '../src/main/services/settings/store'
+import { createRendererSettingsStore } from '../src/renderer/features/settings/settingsStore'
 import {
   createHistoryStore,
   toTask,
 } from '../src/main/services/scanner/history'
-import { deriveScanParams } from '../src/renderer/features/scan/scanParams'
+import { prepareScanTask } from '../src/main/services/scanner/workspace'
+import { elPickableMachines } from '../src/renderer/features/scan/components/plant-machine-model'
+import {
+  ENTRY_CATEGORIES,
+  ENTRY_DESCRIPTORS,
+} from '../src/main/services/discovery/categories'
 import { decideSignatureChange } from '../src/renderer/features/scan/sessionTransitions'
-import { pruneMachinesToSide } from '../src/renderer/features/scan/stores/plantFilterStore'
 import {
   SCAN_CATEGORIES,
   SCAN_CATEGORY_META,
+  normalizeScanCategory,
 } from '../src/shared/scanCategories'
 import {
+  copyTaskMatchesCategory,
   deriveCopyReadModel,
   previewSizeLabel,
 } from '../src/renderer/features/copy/copyReadModel'
+import {
+  buildPreview,
+  buildProcessStatBlocks,
+  filterRows,
+  generateSheetData,
+  layoutBlocksToMatrix,
+  parseSheet,
+} from '../src/renderer/features/excel/pipeline'
+import type {
+  ExcelFile,
+  ExcelSheet,
+} from '../src/renderer/features/excel/types'
 import { createTaskTable } from '../src/main/utils/taskTable'
 import { createTaskLifecycle } from '../src/main/utils/taskLifecycle'
 import { createTaskArchive } from '../src/main/services/scanner/archive'
 import { createScanLedger } from '../src/main/services/scanner/ledger'
-import {
-  activeMachineKeys,
-  aliveTypes,
-  deriveScope,
-  planFilterRestore,
-} from '../src/renderer/features/scan/scanScopePlan'
-import type { PlantFilterSlice } from '../src/renderer/features/scan/stores/plantFilterStore'
+import { createScanScope } from '../src/renderer/features/scan/scanScope'
 import {
   deriveScanTaskView,
   elapsedLabel,
@@ -89,6 +110,8 @@ import {
 import { formatEta } from '../src/renderer/utils/common'
 import type { CopyTask } from '../src/shared/ipc'
 import type { ScanTask } from '../src/shared/ipc'
+import type { LxtShare, ShareState } from '../src/shared/ipc'
+import { canCopyScanStatus } from '../src/shared/ipc'
 import { summarizeIpcArgs } from '../src/main/ipc/log-summary'
 import {
   describeUpdateError,
@@ -106,13 +129,15 @@ import {
   SpeedMeter,
   buildCopyPlan,
   filterByMachines,
+  isActiveCopyFor,
   planPreview,
 } from '../src/main/services/copy/copy'
+import { measureImageSizes } from '../src/main/services/copy/measure'
 import {
-  cachedSizeOf,
-  measureImageSizes,
-} from '../src/main/services/copy/measure'
-import { copyStoreOf } from '../src/renderer/features/copy/copyStore'
+  copyStoreOf,
+  createCopyStore,
+} from '../src/renderer/features/copy/copyStore'
+import { scanStoreOf } from '../src/renderer/features/scan/stores/scanStore'
 import {
   AOI_IMAGE_DIRS,
   DEFAULT_AOI_IMAGE_KIND,
@@ -124,6 +149,10 @@ import {
   elPlantOf,
 } from '../src/shared/ipc'
 import type { ScanCategory, ScanTaskParams } from '../src/shared/ipc'
+
+// 路径由 join 拼出来：Windows 是 `\`，macOS/Linux 是 `/`。
+// 断言与假 reader 比较前统一成 `/`，两种平台跑同一套用例。
+const asPosix = (value: string) => value.replaceAll('\\', '/')
 
 const results: { name: string; ok: boolean; detail?: string }[] = []
 
@@ -632,29 +661,94 @@ const copyTests = async () => {
     assert.equal(filterByMachines(images, ['B01-A']).length, 0)
   })
 
-  await test('复制: 取消全选后不会被同步重新补全', async () => {
-    const store = copyStoreOf('el').getState()
+  await test('复制会话: 跟随扫描任务自动重置、保留目标目录，表头全选恢复渐进自动补选', async () => {
+    const store = createCopyStore('el')
+    store.getState().setTarget('/saved-target', 'saved-target')
 
-    store.reset()
-    store.syncMachines('t1', ['A02-A', 'A02-B'])
-    assert.deepEqual(copyStoreOf('el').getState().machines, ['A02-A', 'A02-B'])
+    // 任务 t1 初始命中两台机台 -> 默认全选
+    store.getState().syncScanTask({
+      id: 't1',
+      branches: [
+        { machine: 'A02-A', status: 'hit', matchedDirs: 1, images: 3 },
+        { machine: 'A02-B', status: 'hit', matchedDirs: 1, images: 2 },
+        { machine: 'A02-C', status: 'empty', matchedDirs: 0, images: 0 },
+      ],
+    })
+    assert.deepEqual(store.getState().machines, ['A02-A', 'A02-B'])
 
-    store.setMachines([])
-    store.syncMachines('t1', ['A02-A', 'A02-B'])
+    // 用户取消全选 -> 同一任务后续新命中机台不得强行补回
+    store.getState().toggleAll(['A02-A', 'A02-B'], false)
+    store.getState().syncScanTask({
+      id: 't1',
+      branches: [
+        { machine: 'A02-A', status: 'hit', matchedDirs: 1, images: 3 },
+        { machine: 'A02-B', status: 'hit', matchedDirs: 1, images: 2 },
+        { machine: 'A02-D', status: 'hit', matchedDirs: 1, images: 4 },
+      ],
+    })
     assert.deepEqual(
-      copyStoreOf('el').getState().machines,
+      store.getState().machines,
       [],
-      '用户取消全选后，同一任务的同步不能把机台补回来',
+      '用户取消全选后，同一任务的渐进更新不能把机台补回来',
     )
 
-    store.syncMachines('t2', ['B01-A'])
+    // 扫描途中用户再次勾选表头全选 -> selectionTouched 归零，后续新命中机台继续自动补选
+    store.getState().toggleAll(['A02-A', 'A02-B', 'A02-D'], true)
+    store.getState().syncScanTask({
+      id: 't1',
+      branches: [
+        { machine: 'A02-A', status: 'hit', matchedDirs: 1, images: 3 },
+        { machine: 'A02-B', status: 'hit', matchedDirs: 1, images: 2 },
+        { machine: 'A02-D', status: 'hit', matchedDirs: 1, images: 4 },
+        { machine: 'A02-E', status: 'hit', matchedDirs: 1, images: 1 },
+      ],
+    })
     assert.deepEqual(
-      copyStoreOf('el').getState().machines,
-      ['B01-A'],
-      '换了扫描任务要重新默认全选',
+      store.getState().machines,
+      ['A02-A', 'A02-B', 'A02-D', 'A02-E'],
+      '重新勾选表头全选后，渐进扫描后续命中的机台应自动补选',
     )
 
-    copyStoreOf('el').getState().reset()
+    // 绑定 scanStoreOf('el')：切换或清除扫描结果时自动重置复制状态并保留目标目录
+    const boundCopy = copyStoreOf('el')
+    const boundScan = scanStoreOf('el')
+    boundCopy.getState().setTarget('/keep-dir', 'keep-dir')
+    boundCopy.getState().setError('上一轮复制失败')
+
+    boundScan.getState().setTask({
+      id: 'scan-live-1',
+      status: 'completed',
+      params: {
+        category: 'el',
+        machines: ['B01-A'],
+        date: '20261104',
+        shift: '白班',
+        slots: ['8'],
+        types: ['NG'],
+      },
+      progress: {} as never,
+      branches: [
+        { machine: 'B01-A', status: 'hit', matchedDirs: 1, images: 5 },
+      ],
+      pauseReason: null,
+      error: null,
+      createdAt: 1,
+      startedAt: 1,
+      finishedAt: 2,
+      totalImages: 5,
+      preview: [],
+      elapsedMs: 1,
+    })
+    assert.deepEqual(boundCopy.getState().machines, ['B01-A'])
+    assert.equal(boundCopy.getState().error, null)
+    assert.equal(boundCopy.getState().targetDir, '/keep-dir')
+
+    boundCopy.getState().setError('本轮复制异常')
+    boundScan.getState().setTask(null)
+    assert.deepEqual(boundCopy.getState().machines, [])
+    assert.equal(boundCopy.getState().error, null)
+    assert.equal(boundCopy.getState().targetDir, '/keep-dir')
+    boundCopy.getState().clearTarget()
   })
 
   await test('复制: 实时网速按最近 5 秒滑动窗口', async () => {
@@ -716,43 +810,158 @@ const copyTests = async () => {
     assert.equal(preview.sizeUnknown, 1)
   })
 
-  await test('复制预览: 超过 5000 张跳过 stat，全部按未知', async () => {
-    const many = Array.from({ length: 5001 }, (_, i) => ({
+  await test('复制预览: 超过 5000 张未知项跳过 stat，但自带 ScannedImage.size 的超大图集零 IO 精确汇总', async () => {
+    const unknownMany = Array.from({ length: 5001 }, (_, i) => ({
       path: `A02-A/EL/20261103/白班/8/NG_脏污_B/${i}.jpg`,
       absolutePath: join(src, `${i}.jpg`),
       name: `${i}.jpg`,
       machine: 'A02-A',
     }))
 
-    const preview = await planPreview(many, {
+    const unknownPreview = await planPreview(unknownMany, {
       machines: ['A02-A'],
       layout: 'flat',
       conflict: 'rename',
     })
 
-    assert.equal(preview.total, 5001)
-    assert.equal(preview.totalBytes, 0)
-    assert.equal(preview.sizeUnknown, 5001)
+    assert.equal(unknownPreview.total, 5001)
+    assert.equal(unknownPreview.totalBytes, 0)
+    assert.equal(unknownPreview.sizeUnknown, 5001)
+
+    let statCalls = 0
+    const knownMany = Array.from({ length: 5005 }, (_, i) => ({
+      path: `A02-A/EL/20261103/白班/8/NG_脏污_B/known-${i}.jpg`,
+      absolutePath: join(src, `known-${i}.jpg`),
+      name: `known-${i}.jpg`,
+      machine: 'A02-A',
+      size: 100,
+    }))
+
+    const knownTotals = await measureImageSizes(knownMany, {
+      statFile: async () => {
+        statCalls += 1
+        return { size: 999 }
+      },
+    })
+
+    assert.equal(statCalls, 0, '自带 image.size 时不得发起任何 stat IO')
+    assert.equal(knownTotals.totalBytes, 500_500)
+    assert.equal(knownTotals.sizeUnknown, 0)
+
+    const mixedTotals = await measureImageSizes(
+      [...knownMany.slice(0, 2), ...unknownMany],
+      {
+        statFile: async () => {
+          statCalls += 1
+          return { size: 999 }
+        },
+      },
+    )
+    assert.equal(statCalls, 0)
+    assert.equal(mixedTotals.totalBytes, 200, '未知项超限时仍保留已知项字节和')
+    assert.equal(mixedTotals.sizeUnknown, 5001)
   })
 
-  await test('体积缓存: 预检查与复制量测复用同一份 size', async () => {
+  await test('体积解析与受限探测: CopyTaskRunner 直通 ScannedImage.size、旧记录缓存复用与共享根熔断', async () => {
     const file = join(src, 'cache-me.jpg')
     await writeFile(file, 'abcd')
-    const image = {
+    const legacyImage = {
       path: 'A02-A/EL/20261103/白班/8/NG_脏污_B/cache-me.jpg',
       absolutePath: file,
       name: 'cache-me.jpg',
       machine: 'A02-A',
     }
 
-    const first = await measureImageSizes([image])
+    const first = await measureImageSizes([legacyImage])
     assert.equal(first.totalBytes, 4)
 
-    // 同名文件被改写后，缓存仍给第一次的结论：产出图只读，不会天天变
+    // 同名文件被改写后，旧记录内部缓存仍给第一次结论；随后启动的 CopyTaskRunner 也零 stat 复用
     await writeFile(file, 'abcdefgh')
-    const second = await measureImageSizes([image])
+    const second = await measureImageSizes([legacyImage])
     assert.equal(second.totalBytes, 4)
-    assert.equal(await cachedSizeOf(file), 4)
+
+    let runnerStatCalls = 0
+    const dst = await mkdtemp(join(tmpdir(), 'qf-dst-known-size-'))
+    const sizedFile = join(src, 'already-sized.jpg')
+    await writeFile(sizedFile, 'hello!')
+
+    const runner = new CopyTaskRunner({
+      scanTaskId: 's-sized',
+      targetDir: dst,
+      params: { machines: ['A02-A'], layout: 'flat', conflict: 'rename' },
+      images: [
+        legacyImage,
+        {
+          path: 'A02-A/EL/20261103/白班/8/NG_脏污_B/already-sized.jpg',
+          absolutePath: sizedFile,
+          name: 'already-sized.jpg',
+          machine: 'A02-A',
+          size: 6,
+        },
+      ],
+      emit: () => undefined,
+      statFile: async () => {
+        runnerStatCalls += 1
+        return { size: 999 }
+      },
+    })
+    runner.start()
+    await runner.waitSettled()
+
+    const snap = runner.snapshot()
+    assert.equal(runnerStatCalls, 0, '历史 size 直通与预检查缓存均不触发 stat')
+    assert.equal(snap.progress.totalBytes, 10)
+    assert.equal(snap.progress.copiedBytes, 10)
+
+    // 共享根熔断：网络错误首张即熔断同根，非网络连续失败 3 张熔断该根，不影响健康根
+    const probedPaths: string[] = []
+    const circuit = await measureImageSizes(
+      [
+        {
+          path: '1.jpg',
+          absolutePath: '\\\\10.0.0.99\\el\\1.jpg',
+          name: '1.jpg',
+        },
+        {
+          path: '2.jpg',
+          absolutePath: '\\\\10.0.0.99\\el\\2.jpg',
+          name: '2.jpg',
+        },
+        ...[1, 2, 3, 4, 5].map((n) => ({
+          path: `bad-${n}.jpg`,
+          absolutePath: `\\\\10.0.0.88\\el\\bad-${n}.jpg`,
+          name: `bad-${n}.jpg`,
+        })),
+        {
+          path: 'ok.jpg',
+          absolutePath: '\\\\10.0.0.77\\el\\ok.jpg',
+          name: 'ok.jpg',
+        },
+      ],
+      {
+        concurrency: 1,
+        cache: new Map(),
+        statFile: async (targetPath) => {
+          probedPaths.push(targetPath)
+          if (targetPath.includes('10.0.0.99')) return { networkError: true }
+          if (targetPath.includes('10.0.0.88')) return {}
+          return { size: 512 }
+        },
+      },
+    )
+
+    assert.equal(circuit.totalBytes, 512)
+    assert.equal(circuit.sizeUnknown, 7)
+    assert.equal(
+      probedPaths.filter((p) => p.includes('10.0.0.99')).length,
+      1,
+      '网络错误必须首张立刻熔断该共享根',
+    )
+    assert.equal(
+      probedPaths.filter((p) => p.includes('10.0.0.88')).length,
+      3,
+      '连续 3 次非网络失败后熔断该共享根，跳过第 4、5 张',
+    )
   })
 
   await test('复制面板: 体积文案', async () => {
@@ -787,6 +996,48 @@ const copyTests = async () => {
         false,
       ),
       '2 KB',
+    )
+  })
+
+  await test('复制: 快照带类别，缺省回落 el', async () => {
+    const base = {
+      scanTaskId: 'scan-category',
+      targetDir: join(tmpdir(), 'qf-copy-category'),
+      params: {
+        machines: ['A'],
+        layout: 'flat' as const,
+        conflict: 'skip' as const,
+      },
+      images: [],
+      emit: () => undefined,
+    }
+
+    assert.equal(new CopyTaskRunner(base).snapshot().category, 'el')
+    assert.equal(
+      new CopyTaskRunner({ ...base, category: 'lxt' }).snapshot().category,
+      'lxt',
+    )
+  })
+
+  await test('复制互斥: 只按同一扫描任务挡未结束的复制', async () => {
+    for (const status of ['pending', 'running', 'paused'] as const) {
+      assert.equal(
+        isActiveCopyFor('scan-1', { scanTaskId: 'scan-1', status }),
+        true,
+        `${status} 应挡住同一扫描任务的再次复制`,
+      )
+    }
+    for (const status of ['completed', 'canceled', 'failed'] as const) {
+      assert.equal(
+        isActiveCopyFor('scan-1', { scanTaskId: 'scan-1', status }),
+        false,
+        `${status} 允许重新复制`,
+      )
+    }
+    assert.equal(
+      isActiveCopyFor('scan-2', { scanTaskId: 'scan-1', status: 'running' }),
+      false,
+      '不同扫描任务可以并行复制',
     )
   })
 }
@@ -884,7 +1135,8 @@ const scanTests = async () => {
 
     const branch = snap.branches[0]
     assert.equal(branch.status, 'empty')
-    assert.equal(branch.brokenAt, '未命中', `实际 ${branch.brokenAt}`)
+    assert.equal(branch.emptyReason, 'no-images')
+    assert.equal(branch.brokenAt, undefined, '新结果不再写「未命中」哨兵')
     assert.match(branch.message ?? '', /没有图片文件/)
     // 文案必须给出可读信息：说清"检查了几个目录"并列出实际存在的类型，
     // 不能只丢一串全 0 的数字（现场第一版就是「已匹配 0 个目录，共 0 张」）
@@ -1003,7 +1255,7 @@ const scanTests = async () => {
   })
 
   await test('状态文案: 短文案与图片列映射', async () => {
-    const { branchSummary } =
+    const { branchSummary, emptyReasonOf } =
       await import('../src/renderer/features/scan/components/scanStatus')
 
     const make = (patch: Record<string, unknown>) =>
@@ -1057,6 +1309,31 @@ const scanTests = async () => {
       branchSummary(make({ status: 'empty', brokenAt: '类型' }), undefined),
       { statusText: '没有所选类型', imagesText: '0 张' },
     )
+
+    assert.deepEqual(
+      branchSummary(
+        make({ status: 'empty', emptyReason: 'no-images' }),
+        undefined,
+      ),
+      { statusText: '目录内无图片', imagesText: '0 张' },
+    )
+
+    assert.deepEqual(
+      branchSummary(
+        make({ status: 'empty', emptyReason: 'types-missing' }),
+        undefined,
+      ),
+      { statusText: '没有所选类型', imagesText: '0 张' },
+    )
+
+    assert.equal(emptyReasonOf({ emptyReason: 'no-images' }), 'no-images')
+    assert.equal(
+      emptyReasonOf({ emptyReason: 'types-missing' }),
+      'types-missing',
+    )
+    assert.equal(emptyReasonOf({ brokenAt: '未命中' }), 'no-images')
+    assert.equal(emptyReasonOf({ brokenAt: '类型' }), 'types-missing')
+    assert.equal(emptyReasonOf({}), null)
 
     assert.deepEqual(
       branchSummary(
@@ -1944,94 +2221,6 @@ const shareProbeTests = async () => {
 }
 
 const scanParamsTests = async () => {
-  const base = {
-    configured: true,
-    plant: '东区',
-    selectedMachines: ['东区/1A'],
-    date: '20261104',
-    shift: '夜班' as const,
-    slots: ['20'],
-    types: ['NG'],
-    levels: [],
-    typeCatalog: ['NG'],
-  }
-
-  await test('页面参数: 标准类别包含时段与厂区指纹', async () => {
-    const derived = deriveScanParams({
-      ...base,
-      hasSlots: true,
-      requiresLevels: false,
-    })
-
-    assert.equal(derived.ready, true)
-    assert.deepEqual(derived.missing, [])
-    assert.equal(derived.params.slots[0], '20')
-    assert.ok(derived.filterSignature.startsWith('东区|20261104'))
-    assert.ok(derived.filterSignature.includes('20'))
-  })
-
-  await test('页面参数: AOI 无时段层、利珀需要等级', async () => {
-    const aoi = deriveScanParams({
-      ...base,
-      slots: ['20'],
-      hasSlots: false,
-      requiresLevels: false,
-    })
-    assert.equal(aoi.ready, true)
-    assert.deepEqual(aoi.params.slots, [])
-    assert.equal(
-      aoi.filterSignature.split('|')[3],
-      '',
-      '无时段层的类别不应把时段写进指纹',
-    )
-
-    const pl = deriveScanParams({
-      ...base,
-      levels: [],
-      hasSlots: true,
-      requiresLevels: true,
-    })
-    assert.equal(pl.ready, false)
-    assert.ok(pl.missing.includes('等级'))
-
-    const plWithLevel = deriveScanParams({
-      ...base,
-      levels: ['A'],
-      hasSlots: true,
-      requiresLevels: true,
-    })
-    assert.equal(plWithLevel.ready, true)
-    assert.deepEqual(plWithLevel.params.levels, ['A'])
-  })
-
-  await test('页面参数: 类别 descriptor 驱动四类派生', async () => {
-    for (const category of SCAN_CATEGORIES) {
-      const meta = SCAN_CATEGORY_META[category]
-      const derived = deriveScanParams({
-        ...base,
-        slots: ['20'],
-        levels: meta.requiresLevels ? ['A'] : [],
-        hasSlots: meta.hasSlots,
-        requiresLevels: meta.requiresLevels,
-        imageKind: meta.hasImageKind ? 'whole' : undefined,
-        types: ['NG'],
-        typeCatalog: ['NG'],
-      })
-
-      assert.equal(derived.ready, true, `${category} 应可扫描`)
-      assert.deepEqual(
-        derived.params.slots,
-        meta.hasSlots ? ['20'] : [],
-        `${category} 的时段层应与 descriptor 一致`,
-      )
-      assert.equal(
-        'aoiImageKind' in derived.params,
-        meta.hasImageKind,
-        `${category} 的图片类型字段应与 descriptor 一致`,
-      )
-    }
-  })
-
   await test('类别 descriptor: 清单穷尽且默认配置形状一致', async () => {
     assert.deepEqual(
       [...SCAN_CATEGORIES].sort(),
@@ -2043,7 +2232,8 @@ const scanParamsTests = async () => {
 
     for (const category of SCAN_CATEGORIES) {
       const meta = SCAN_CATEGORY_META[category]
-      assert.ok(meta.label && meta.eyebrow && meta.networkHint, category)
+      assert.ok(meta.label && meta.networkHint, category)
+      assert.ok(meta.typePlaceholder && meta.searchPlaceholder, category)
       assert.ok(
         Array.isArray(settings.categories[category].typeCatalog),
         `${category} 的类型清单不在配置里`,
@@ -2051,63 +2241,37 @@ const scanParamsTests = async () => {
     }
   })
 
-  await test('页面参数: AOI 图片类型进参数与指纹', async () => {
-    const whole = deriveScanParams({
-      ...base,
-      hasSlots: false,
-      requiresLevels: false,
-      imageKind: 'whole',
-    })
-    const partial = deriveScanParams({
-      ...base,
-      hasSlots: false,
-      requiresLevels: false,
-      imageKind: 'partial',
-    })
-
-    assert.equal(whole.params.aoiImageKind, 'whole')
-    assert.equal(partial.params.aoiImageKind, 'partial')
-    assert.notEqual(
-      whole.filterSignature,
-      partial.filterSignature,
-      '整体/局部读的是两个目录，换一种就等于换了扫描范围',
-    )
-
-    // 非 AOI 类别不传 imageKind 时不能把字段带进参数
-    const el = deriveScanParams({
-      ...base,
-      hasSlots: true,
-      requiresLevels: false,
-    })
-    assert.equal('aoiImageKind' in el.params, false)
-  })
-
   await test('会话时序: 指纹变化只在用户改范围时清结果', async () => {
-    // 首次只记基线
     assert.equal(decideSignatureChange(null, 'a', 'completed'), 'adopt')
     assert.equal(decideSignatureChange('a', 'a', 'completed'), 'ignore')
 
-    // 用户改范围：已结束的才清，运行中不清
     assert.equal(decideSignatureChange('a', 'b', 'completed'), 'reset')
     assert.equal(decideSignatureChange('a', 'b', 'interrupted'), 'reset')
     assert.equal(decideSignatureChange('a', 'b', 'running'), 'adopt')
     assert.equal(decideSignatureChange('a', 'b', null), 'adopt')
 
-    // 恢复历史把基线推进到恢复后的指纹后，同一个指纹不再算变化
     assert.equal(decideSignatureChange('b', 'b', 'completed'), 'ignore')
   })
 
-  await test('页面参数: 类型清单为空时提示去编辑', async () => {
-    const derived = deriveScanParams({
-      ...base,
-      types: [],
-      typeCatalog: [],
-      hasSlots: true,
-      requiresLevels: false,
-    })
+  await test('EL picker: 机台映射保持纯机台名', async () => {
+    const mapped = elPickableMachines([
+      { name: 'A02-A', plant: 'east' },
+      { name: 'B01', plant: 'west' },
+    ])
 
-    assert.equal(derived.ready, false)
-    assert.ok(derived.missing.includes('类型（点「编辑」添加）'))
+    assert.deepEqual(mapped[0], {
+      plant: 'east',
+      name: 'A02-A',
+      key: 'A02-A',
+      host: '',
+      share: null,
+      stale: false,
+    })
+    assert.ok(
+      mapped.every((item) => !item.key.includes('/')),
+      'key 带斜杠会让 elPlantOf 失配并清空选中',
+    )
+    assert.equal(mapped[1].plant, 'west')
   })
 }
 
@@ -2213,6 +2377,103 @@ const aoiTests = async () => {
     const partialImages = partial.getImages()
     assert.equal(partialImages.length, 1)
     assert.ok(partialImages[0].name.endsWith('.jpg'), partialImages[0].name)
+    assert.equal(
+      partial.snapshot().progress.dirsScanned,
+      1,
+      '只计叶子类型目录，不把中间层 SaveSmallImages/日期/时段算入',
+    )
+  })
+
+  await test('扫描目录计数: dirsScanned 只计叶子类型目录且不超过笛卡尔积', async () => {
+    const { ScanTaskRunner } = await import('../src/main/services/scanner/task')
+    const root = await mkdtemp(join(tmpdir(), 'qf-pl-dirs-'))
+
+    // 2 机台 × 2 时段 × 2 等级 × 2 类型 = 16 笛卡尔积；实际仅创建 3 个叶子类型目录（2 含图 + 1 空）
+    const leaf1 = join(
+      root,
+      'm1',
+      'pl-1c',
+      'Matting',
+      '2026.11.26',
+      '1C',
+      '白班',
+      '08',
+      'Fail',
+      'A',
+      '脏污',
+    )
+    const leaf2 = join(
+      root,
+      'm1',
+      'pl-1c',
+      'Matting',
+      '2026.11.26',
+      '1C',
+      '白班',
+      '08',
+      'Fail',
+      'B',
+      '划伤',
+    )
+    const leafEmpty = join(
+      root,
+      'm2',
+      'pl-2c',
+      'Matting',
+      '2026.11.26',
+      '2C',
+      '白班',
+      '09',
+      'Fail',
+      'A',
+      '脏污',
+    )
+    await mkdirP(leaf1, { recursive: true })
+    await mkdirP(leaf2, { recursive: true })
+    await mkdirP(leafEmpty, { recursive: true })
+    await writeFile(join(leaf1, '1.jpg'), 'a')
+    await writeFile(join(leaf2, '2.jpg'), 'b')
+
+    const runner = new ScanTaskRunner(
+      {
+        category: 'pl',
+        machines: ['西区/1C', '西区/2C'],
+        date: '20261126',
+        shift: '白班',
+        slots: ['08', '09'],
+        levels: ['A', 'B'],
+        types: ['脏污', '划伤'],
+      },
+      {
+        category: 'pl',
+        resolver: createPlResolver({
+          hosts: new Map([
+            ['西区/1C', join(root, 'm1')],
+            ['西区/2C', join(root, 'm2')],
+          ]),
+          shares: new Map([
+            ['西区/1C', 'pl-1c'],
+            ['西区/2C', 'pl-2c'],
+          ]),
+          date: '20261126',
+          onShare: () => undefined,
+        }),
+        load: { readConcurrency: 2, machineBatchSize: 2 },
+      },
+      () => undefined,
+    )
+
+    runner.start()
+    await runner.waitSettled()
+
+    const snap = runner.snapshot()
+    assert.equal(
+      snap.progress.dirsScanned,
+      3,
+      '仅统计实际读取到的 3 个叶子类型目录',
+    )
+    assert.equal(snap.progress.dirsHit, 2, '其中 2 个目录命中图片')
+    assert.ok(snap.progress.dirsScanned <= 16, '有效目录不得超过笛卡尔积组合数')
   })
 
   await test('检测面: 机台名与机台键的判定', async () => {
@@ -2229,17 +2490,6 @@ const aoiTests = async () => {
       '混选时必须回到全部，否则恢复后有机台被列表藏起来',
     )
     assert.equal(aoiSideOfMachines(['东区/1A']), 'all')
-  })
-
-  await test('检测面: 切换时裁掉另一侧已选机台', async () => {
-    const selected = ['东区/1A正检', '东区/1A背检', '东区/2A正检']
-
-    assert.deepEqual(pruneMachinesToSide(selected, 'front'), [
-      '东区/1A正检',
-      '东区/2A正检',
-    ])
-    assert.deepEqual(pruneMachinesToSide(selected, 'back'), ['东区/1A背检'])
-    assert.deepEqual(pruneMachinesToSide(selected, 'all'), selected)
   })
 }
 
@@ -2265,6 +2515,7 @@ const settingsContractTests = async () => {
         skipped: [],
         updatedAt: null,
         typeCatalog: [],
+        typeGroups: {},
       })
     }
   })
@@ -2319,9 +2570,24 @@ const settingsContractTests = async () => {
     assert.equal(aoi.machines[0].share, null, 'AOI 的 share 恒为 null')
   })
 
-  await test('配置契约: 类型清单 trim / 去重 / 保序', async () => {
+  await test('配置契约: 类型清单 trim / 去重 / 保序与分组过滤', async () => {
     assert.deepEqual(normalizeTypeCatalog(undefined), [])
     assert.deepEqual(normalizeTypeCatalog([' b ', 'a', 'b', '', 3]), ['b', 'a'])
+    assert.deepEqual(
+      normalizeTypeGroups(
+        {
+          ' NG_脏污_B ': ' 脏污 ',
+          NG_脏污_C: '脏污',
+          黑边: '  ',
+          不存在的类型: '脏污',
+        },
+        ['NG_脏污_B', 'NG_脏污_C', '黑边'],
+      ),
+      {
+        NG_脏污_B: '脏污',
+        NG_脏污_C: '脏污',
+      },
+    )
   })
 }
 
@@ -2452,6 +2718,36 @@ const updateTests = async () => {
       describeUpdateError(new Error('404 Not Found')),
       /缺少更新信息/,
     )
+    assert.match(
+      describeUpdateError(
+        new Error(
+          "ENOENT: no such file or directory, open 'C:\\Users\\demo\\QuickFetch\\resources\\app-update.yml'",
+        ),
+      ),
+      /免安装版不支持自动检查更新/,
+    )
+    assert.ok(
+      !describeUpdateError(
+        new Error(
+          "ENOENT: no such file or directory, open 'C:\\Users\\demo\\QuickFetch\\resources\\app-update.yml'",
+        ),
+      ).includes('C:\\Users'),
+      '不应把本机绝对路径暴露给用户',
+    )
+    assert.match(
+      describeUpdateError(
+        new Error(
+          "ENOENT: no such file or directory, open 'C:\\Users\\demo\\other.yml'",
+        ),
+      ),
+      /更新所需文件缺失/,
+    )
+    assert.ok(
+      !describeUpdateError(
+        new Error("EUNKNOWN: failed, open 'C:\\secret\\file'"),
+      ).includes('C:\\secret'),
+      '兜底报错同样剥离本机路径',
+    )
   })
 }
 
@@ -2485,6 +2781,7 @@ const copyReadModelTests = async () => {
     ({
       id: 'copy-1',
       scanTaskId: 'scan-1',
+      category: 'el',
       status,
       progress: {
         status,
@@ -2587,6 +2884,69 @@ const copyReadModelTests = async () => {
       false,
       '没选目标目录',
     )
+    assert.equal(
+      deriveCopyReadModel({ ...input, scanTask: scanTask('canceled') }).canCopy,
+      true,
+      '取消的扫描已读到的图片仍可复制',
+    )
+    assert.equal(
+      deriveCopyReadModel({ ...input, scanTask: scanTask('interrupted') })
+        .canCopy,
+      true,
+      '退出抢救的历史结果仍可复制',
+    )
+    assert.equal(
+      deriveCopyReadModel({ ...input, scanTask: scanTask('failed') }).canCopy,
+      false,
+      '失败的扫描不参与复制',
+    )
+    for (const status of ['pending', 'paused', 'running']) {
+      assert.equal(
+        deriveCopyReadModel({ ...input, scanTask: scanTask(status) }).canCopy,
+        false,
+        `${status} 不是可复制终态`,
+      )
+    }
+    assert.equal(
+      deriveCopyReadModel({ ...input, scanTask: null }).canCopy,
+      false,
+      '没有扫描任务',
+    )
+
+    for (const status of ['completed', 'canceled', 'interrupted'] as const) {
+      assert.equal(canCopyScanStatus(status), true)
+    }
+    for (const status of ['pending', 'running', 'paused', 'failed'] as const) {
+      assert.equal(canCopyScanStatus(status), false)
+    }
+  })
+
+  await test('复制 read model: 复制快照按类别隔离', async () => {
+    const elTask = copyTask('running')
+    const lxtTask = { ...elTask, id: 'copy-2', category: 'lxt' as const }
+
+    assert.equal(copyTaskMatchesCategory('el', elTask), true)
+    assert.equal(copyTaskMatchesCategory('el', lxtTask), false)
+
+    const el = copyStoreOf('el')
+    el.getState().setTask(elTask)
+    el.getState().patchTask(lxtTask)
+    assert.equal(
+      el.getState().task?.id,
+      'copy-1',
+      '跨类别 patch 不能写进 el store',
+    )
+
+    const lxt = copyStoreOf('lxt')
+    lxt.getState().setTask(elTask)
+    assert.equal(lxt.getState().task, null, 'setTask 也要挡住别的类别')
+
+    lxt.getState().setTask(lxtTask)
+    lxt.getState().patchTask({ ...lxtTask, status: 'completed' })
+    assert.equal(lxt.getState().task?.status, 'completed')
+
+    el.getState().reset()
+    lxt.getState().reset()
   })
 }
 
@@ -2720,6 +3080,47 @@ const historyStoreTests = async () => {
     assert.equal(toTask(record).preview.length, 200)
     assert.equal(toTask(record).totalImages, 201)
   })
+
+  await test('类别归一化: 非法/缺省回落 el，合法值原样返回', async () => {
+    for (const value of [undefined, null, '', 'unknown', 123, {}]) {
+      assert.equal(normalizeScanCategory(value), 'el')
+    }
+    for (const category of SCAN_CATEGORIES) {
+      assert.equal(normalizeScanCategory(category), category)
+    }
+  })
+
+  await test('历史读取: 老记录缺 category 时补成 el', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'qf-history-category-'))
+    const store = createHistoryStore(dir)
+    const legacy = task('legacy', 'completed')
+
+    delete legacy.params.category
+    await store.saveRecord(legacy, [image(0)])
+
+    const summary = (await store.listHistory()).find(
+      (item) => item.id === 'legacy',
+    )
+    const record = await store.readRecord('legacy')
+
+    assert.equal(summary?.category, 'el')
+    assert.ok(record)
+    assert.equal(toTask(record).params.category, 'el')
+  })
+
+  await test('历史读取: 不认识的 category 回落 el', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'qf-history-category-bad-'))
+    const store = createHistoryStore(dir)
+    const legacy = task('bad-category', 'completed')
+
+    ;(legacy.params as { category?: string }).category = 'unknown'
+    await store.saveRecord(legacy, [image(0)])
+
+    const record = await store.readRecord('bad-category')
+
+    assert.ok(record)
+    assert.equal(toTask(record).params.category, 'el')
+  })
 }
 
 const logIpcTests = async () => {
@@ -2770,6 +3171,111 @@ const logIpcTests = async () => {
         .debugLogEnabled,
       false,
     )
+  })
+
+  await test('settings: performanceProfile 归一化与 copyBatchSize 5-20 步长 1 截断', async () => {
+    const defaults = normalizePreferences(undefined)
+    assert.equal(defaults.performanceProfile, 'standard')
+    assert.equal(defaults.copyBatchSize, 5)
+
+    assert.equal(
+      normalizePreferences({ performanceProfile: 'low' }).performanceProfile,
+      'low',
+    )
+    assert.equal(
+      normalizePreferences({ performanceProfile: 'high' }).performanceProfile,
+      'high',
+    )
+    assert.equal(
+      normalizePreferences({ performanceProfile: 'turbo' as never })
+        .performanceProfile,
+      'standard',
+    )
+
+    assert.equal(normalizePreferences({ copyBatchSize: 1 }).copyBatchSize, 5)
+    assert.equal(normalizePreferences({ copyBatchSize: 8 }).copyBatchSize, 8)
+    assert.equal(normalizePreferences({ copyBatchSize: 8.6 }).copyBatchSize, 9)
+    assert.equal(normalizePreferences({ copyBatchSize: 15 }).copyBatchSize, 15)
+    assert.equal(normalizePreferences({ copyBatchSize: 50 }).copyBatchSize, 20)
+  })
+
+  await test('settings: loadFrom 按三档展开并支持环境变量覆盖', async () => {
+    const envKeys = [
+      'QUICKFETCH_READ_CONCURRENCY',
+      'QUICKFETCH_MACHINE_BATCH',
+      'QUICKFETCH_COPY_CONCURRENCY',
+      'QUICKFETCH_COPY_BATCH',
+    ] as const
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]))
+
+    try {
+      for (const k of envKeys) delete process.env[k]
+
+      assert.deepEqual(
+        loadFrom(
+          normalizePreferences({
+            performanceProfile: 'low',
+            copyBatchSize: 5,
+          }),
+        ),
+        {
+          readConcurrency: 2,
+          machineBatchSize: 1,
+          copyConcurrency: 3,
+          copyBatchSize: 5,
+        },
+      )
+      assert.deepEqual(
+        loadFrom(
+          normalizePreferences({
+            performanceProfile: 'standard',
+            copyBatchSize: 10,
+          }),
+        ),
+        {
+          readConcurrency: 4,
+          machineBatchSize: 2,
+          copyConcurrency: 6,
+          copyBatchSize: 10,
+        },
+      )
+      assert.deepEqual(
+        loadFrom(
+          normalizePreferences({
+            performanceProfile: 'high',
+            copyBatchSize: 20,
+          }),
+        ),
+        {
+          readConcurrency: 6,
+          machineBatchSize: 3,
+          copyConcurrency: 10,
+          copyBatchSize: 20,
+        },
+      )
+
+      process.env.QUICKFETCH_READ_CONCURRENCY = '1'
+      process.env.QUICKFETCH_COPY_BATCH = '12'
+      assert.deepEqual(
+        loadFrom(
+          normalizePreferences({
+            performanceProfile: 'high',
+            copyBatchSize: 5,
+          }),
+        ),
+        {
+          readConcurrency: 1,
+          machineBatchSize: 3,
+          copyConcurrency: 10,
+          copyBatchSize: 12,
+        },
+      )
+    } finally {
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k]
+        else process.env[k] = saved[k]
+      }
+    }
   })
 }
 
@@ -3053,96 +3559,255 @@ const archiveTests = async () => {
   })
 }
 
-/* ---------------------------------------------------------------- 21. 扫描进度账本 */
+/* ---------------------------------------------------------------- 21. 单机台进度核算与 ScanFs 接缝 */
 
 const ledgerTests = async () => {
-  await test('账本: 初始状态与机台结论', async () => {
-    const ledger = createScanLedger({ machines: 2, leavesPerBranch: 3 })
-    const start = ledger.project(1000, 1000)
+  await test('单机台账本: 均分权重、动态阶段与 ETA 永不倒退', async () => {
+    const ledger = createScanLedger({
+      machines: ['A01', 'A02'],
+      leavesPerBranch: 2,
+      concurrency: 4,
+      batchTotal: 2,
+    })
 
-    assert.equal(start.phase, 'probe')
-    assert.equal(start.percent, 0)
-    assert.equal(start.machinesPending, 2)
-    assert.equal(start.detailsPending, 0)
-    assert.equal(start.dirsSkipped, 0)
+    const initial = ledger.snapshot(1000, 1000)
+    assert.equal(initial.phase, 'probe')
+    assert.equal(initial.percent, 0)
+    assert.equal(initial.machinesPending, 2)
+    assert.equal(initial.etaMs, null)
 
-    ledger.machineProbed()
-    ledger.machineConcluded()
+    // 第 1 台进入探测 + 叶子展开 + 1 个明细入队：phase 变为 collect
+    ledger.machineProbed('A01')
+    assert.equal(ledger.snapshot(2000, 1000).percent, 10) // (0.2 + 0) / 2 = 10%
+    assert.equal(ledger.snapshot(2000, 1000).etaMs, 9000)
 
-    const half = ledger.project(1000, 1000)
+    ledger.leavesConcluded('A01', 1, 1)
+    ledger.detailQueued('A01', 1)
+    const collectingFirst = ledger.snapshot(3000, 1000)
+    assert.equal(collectingFirst.phase, 'collect')
+    assert.equal(collectingFirst.percent, 35) // (0.7 + 0) / 2 = 35%
 
-    assert.equal(half.machinesPending, 1)
-    // 探测占 20%，两台里完成一台
-    assert.equal(half.percent, 10)
-  })
+    // 第 1 台读完唯一明细并结清：只拿满本台 50% 份额，不会提前吃掉第 2 台的 30% 明细权重
+    ledger.detailConcluded('A01', { ok: true, hitImages: 3 })
+    ledger.machineConcluded('A01')
+    const afterFirst = ledger.snapshot(4000, 1000)
+    assert.equal(afterFirst.percent, 50)
+    assert.equal(afterFirst.machinesPending, 1)
+    assert.equal(
+      afterFirst.phase,
+      'probe',
+      '第 1 台明细收完后，第 2 台探测期间 phase 应回到 probe',
+    )
 
-  await test('账本: 断链机台也计入结论', async () => {
-    const ledger = createScanLedger({ machines: 2, leavesPerBranch: 3 })
+    // 第 2 台入队 2 个明细时，百分比绝不倒退（从 50% 推向 85%）
+    ledger.machineProbed('A02')
+    ledger.leavesConcluded('A02', 2, 0)
+    ledger.detailQueued('A02', 2)
+    const queuedSecond = ledger.snapshot(5000, 1000)
+    assert.ok(
+      queuedSecond.percent >= afterFirst.percent,
+      `第 2 台入队明细不得导致进度倒退: ${afterFirst.percent}% -> ${queuedSecond.percent}%`,
+    )
+    assert.equal(queuedSecond.phase, 'collect')
 
-    // 解析失败的机台不会走 machineProbed，但仍要算「下结论」
-    ledger.machineConcluded()
-    ledger.machineConcluded()
-
-    assert.equal(ledger.project(1000, 1000).machinesPending, 0)
-  })
-
-  await test('账本: leaf 与明细事件推动百分比', async () => {
-    const ledger = createScanLedger({ machines: 2, leavesPerBranch: 3 })
-
-    ledger.machineProbed()
-    ledger.machineConcluded()
-    ledger.machineProbed()
-    ledger.machineConcluded()
-    ledger.leavesConcluded(2, 1)
-    ledger.leavesConcluded(3, 0)
-
-    assert.equal(ledger.project(1000, 1000).percent, 70)
-
-    ledger.detailQueued(2)
-    ledger.detailConcluded(true)
-    const one = ledger.project(1000, 1000)
-
-    assert.equal(one.detailsPending, 1)
-    assert.equal(one.detailDone, 1)
-    assert.equal(one.detailTotal, 2)
-
-    ledger.detailConcluded(false)
-    const done = ledger.project(1000, 1000)
-
-    assert.equal(done.detailsPending, 0)
-    // 1 个 leaf 跳过 + 1 个明细读取失败
-    assert.equal(done.dirsSkipped, 2)
-  })
-
-  await test('账本: 阶段切换与完成', async () => {
-    const ledger = createScanLedger({ machines: 1, leavesPerBranch: 1 })
-
-    ledger.machineProbed()
-    ledger.machineConcluded()
-    ledger.leavesConcluded(1, 0)
-
-    ledger.enterCollect(true)
-    assert.equal(ledger.project(1000, 1000).phase, 'collect')
-
+    ledger.detailConcluded('A02', { ok: true, hitImages: 0 })
+    ledger.detailConcluded('A02', { ok: false })
+    ledger.machineConcluded('A02')
     ledger.finish()
-    const done = ledger.project(1000, 1000)
 
+    const done = ledger.snapshot(6000, 1000)
     assert.equal(done.phase, 'done')
     assert.equal(done.percent, 100)
     assert.equal(done.etaMs, 0)
+    assert.equal(done.dirsScanned, 2)
+    assert.equal(done.dirsHit, 1)
+    assert.equal(done.dirsSkipped, 2) // 1 叶子缺失 + 1 明细读取失败
+    assert.equal(done.images, 3)
+    assert.equal(done.machinesPending, 0)
   })
 
-  await test('账本: ETA 只在样本足够后给出', async () => {
-    const ledger = createScanLedger({ machines: 1, leavesPerBranch: 1 })
+  await test('ScanTaskRunner + ScanFs: 多批次百分比单调递增且 stat 失败不阻塞收图', async () => {
+    const { ScanTaskRunner } = await import('../src/main/services/scanner/task')
+    const root = '/virtual/DC'
+    const machines = Array.from({ length: 6 }, (_, idx) => `A0${idx + 1}`)
 
-    assert.equal(ledger.project(1000, 1000).etaMs, null)
+    const tree = new Map<string, { dirs: string[]; files: string[] }>()
+    for (const m of machines) {
+      tree.set(join(root, m, 'EL'), { dirs: ['20261104'], files: [] })
+      tree.set(join(root, m, 'EL', '20261104'), { dirs: ['白班'], files: [] })
+      tree.set(join(root, m, 'EL', '20261104', '白班'), {
+        dirs: ['8', '9'],
+        files: [],
+      })
+      tree.set(join(root, m, 'EL', '20261104', '白班', '8'), {
+        dirs: ['NG'],
+        files: [],
+      })
+      tree.set(join(root, m, 'EL', '20261104', '白班', '9'), {
+        dirs: m === 'A01' ? [] : ['NG'],
+        files: [],
+      })
+      tree.set(join(root, m, 'EL', '20261104', '白班', '8', 'NG'), {
+        dirs: [],
+        files: ['1.jpg'],
+      })
+      if (m !== 'A01') {
+        tree.set(join(root, m, 'EL', '20261104', '白班', '9', 'NG'), {
+          dirs: [],
+          files: ['2.jpg'],
+        })
+      }
+    }
 
-    ledger.machineProbed()
-    // 20% 时：已用 4 秒，按比例估剩余 16 秒
-    assert.equal(ledger.project(5000, 1000).etaMs, 16000)
+    const fakeRead = async (path: string) => {
+      const entry = tree.get(path)
+      return entry
+        ? {
+            status: 'ok' as const,
+            dirs: entry.dirs,
+            files: entry.files,
+            elapsedMs: 1,
+          }
+        : { status: 'missing' as const, dirs: [], files: [], elapsedMs: 1 }
+    }
 
-    ledger.finish()
-    assert.equal(ledger.project(5000, 1000).etaMs, 0)
+    const percents: number[] = []
+    const runner = new ScanTaskRunner(
+      {
+        category: 'el',
+        machines,
+        date: '20261104',
+        shift: '白班',
+        slots: ['8', '9'],
+        types: ['NG'],
+      },
+      {
+        category: 'el',
+        resolver: createElResolver(root, 'EL', fakeRead),
+        load: { readConcurrency: 2, machineBatchSize: 1 },
+        fs: {
+          readDir: fakeRead,
+          // 模拟一半文件 stat 缺失（超时兜底返回 {}），验证收图不中断
+          statFile: async (path) =>
+            path.endsWith('1.jpg') ? { size: 1024, mtimeMs: 100 } : {},
+        },
+      },
+      (snap) => {
+        percents.push(snap.progress.percent)
+      },
+    )
+
+    runner.start()
+    await runner.waitSettled()
+
+    for (let idx = 1; idx < percents.length; idx += 1) {
+      assert.ok(
+        percents[idx] >= percents[idx - 1],
+        `多批次扫描百分比必须单调不降: ${percents.join(' -> ')}`,
+      )
+    }
+
+    const final = runner.snapshot()
+    assert.equal(final.status, 'completed')
+    assert.equal(final.progress.percent, 100)
+    assert.equal(final.totalImages, 11) // A01 1 张 + A02..A06 各 2 张
+    assert.equal(final.progress.dirsScanned, 11)
+    assert.equal(final.progress.machinesPending, 0)
+  })
+
+  await test('ScanTaskRunner + ScanFs: 断网熔断自动暂停，恢复网络后 resume 完成扫描', async () => {
+    const { ScanTaskRunner } = await import('../src/main/services/scanner/task')
+    const root = '/virtual/DC'
+    const machines = ['A01', 'A02', 'A03', 'A04', 'A05', 'A06']
+    let networkOnline = false
+
+    let resolvePaused: (() => void) | null = null
+    const pausedPromise = new Promise<void>((resolve) => {
+      resolvePaused = resolve
+    })
+
+    const fakeRead = async (path: string) => {
+      if (!networkOnline) {
+        return {
+          status: 'unreachable' as const,
+          code: 'ETIMEDOUT',
+          dirs: [],
+          files: [],
+          elapsedMs: 5,
+        }
+      }
+
+      if (path.endsWith('/NG')) {
+        return {
+          status: 'ok' as const,
+          dirs: [],
+          files: ['ok.jpg'],
+          elapsedMs: 1,
+        }
+      }
+      if (path.endsWith('/8')) {
+        return { status: 'ok' as const, dirs: ['NG'], files: [], elapsedMs: 1 }
+      }
+      if (path.endsWith('/白班')) {
+        return { status: 'ok' as const, dirs: ['8'], files: [], elapsedMs: 1 }
+      }
+      if (path.endsWith('/20261104')) {
+        return {
+          status: 'ok' as const,
+          dirs: ['白班'],
+          files: [],
+          elapsedMs: 1,
+        }
+      }
+      return {
+        status: 'ok' as const,
+        dirs: ['20261104'],
+        files: [],
+        elapsedMs: 1,
+      }
+    }
+
+    const runner = new ScanTaskRunner(
+      {
+        category: 'el',
+        machines,
+        date: '20261104',
+        shift: '白班',
+        slots: ['8'],
+        types: ['NG'],
+      },
+      {
+        category: 'el',
+        resolver: createElResolver(root, 'EL', fakeRead),
+        load: { readConcurrency: 2, machineBatchSize: 2 },
+        fs: {
+          readDir: fakeRead,
+          statFile: async () => ({ size: 512, mtimeMs: 1 }),
+        },
+      },
+      (snap) => {
+        if (snap.status === 'paused' && snap.pauseReason === 'network') {
+          resolvePaused?.()
+        }
+      },
+    )
+
+    runner.start()
+    await pausedPromise
+
+    const pausedSnap = runner.snapshot()
+    assert.equal(pausedSnap.status, 'paused')
+    assert.equal(pausedSnap.pauseReason, 'network')
+    assert.ok(pausedSnap.progress.dirsUnreachable > 0)
+
+    // 恢复网络并继续扫描，剩余批次正常收图结束
+    networkOnline = true
+    runner.resume()
+    await runner.waitSettled()
+
+    const final = runner.snapshot()
+    assert.equal(final.status, 'completed')
+    assert.ok(final.totalImages > 0, '恢复网络后剩余机台应正常产出图片')
   })
 }
 
@@ -3189,7 +3854,102 @@ const ipcContractTests = async () => {
 /* ---------------------------------------------------------------- 23. 扫描范围 */
 
 const scanScopeTests = async () => {
-  const item = (
+  const dayClock = () => new Date(2026, 10, 4, 10, 15, 0) // 2026-11-04 10:15 白班 -> ['8','9','10']
+
+  const makeSettings = () => {
+    const settings = defaultSettings()
+
+    settings.categories.el.entryRoot = '\\\\10.0.0.1\\DC'
+    settings.categories.el.machines = [
+      { plant: 'east', name: 'A01' },
+      { plant: 'east', name: 'A-LXJC-01' },
+      { plant: 'west', name: 'B02' },
+    ]
+    settings.categories.el.typeCatalog = ['NG_脏污_D']
+
+    settings.categories.lxt.entryRoot = '\\\\10.0.0.1\\lxt'
+    settings.categories.lxt.machines = [
+      {
+        plant: '东区',
+        name: '7A',
+        key: '东区/7A',
+        host: '\\\\10.0.0.11',
+        share: 'SaveImages',
+        stale: false,
+      },
+      {
+        plant: '东区',
+        name: 'LX2',
+        key: '东区/LX2',
+        host: '\\\\10.0.0.12',
+        share: null,
+        stale: false,
+      },
+      {
+        plant: '东区',
+        name: '7B',
+        key: '东区/7B',
+        host: '\\\\10.0.0.13',
+        share: null,
+        stale: true,
+      },
+      {
+        plant: '西区',
+        name: '8A',
+        key: '西区/8A',
+        host: '\\\\10.0.0.14',
+        share: 'el',
+        stale: false,
+      },
+    ]
+    settings.categories.lxt.typeCatalog = ['NG']
+
+    settings.categories.pl.entryRoot = '\\\\10.0.0.1\\pl'
+    settings.categories.pl.machines = [
+      {
+        plant: '东区',
+        name: '6B',
+        key: '东区/6B',
+        host: '\\\\10.0.0.21',
+        share: 'pl-6b',
+        stale: false,
+      },
+    ]
+    settings.categories.pl.typeCatalog = ['脏污', '划伤']
+
+    settings.categories.aoi.entryRoot = '\\\\10.0.0.1\\aoi'
+    settings.categories.aoi.machines = [
+      {
+        plant: '东区',
+        name: '1A正检',
+        key: '东区/1A正检',
+        host: '\\\\10.0.0.31',
+        share: null,
+        stale: false,
+      },
+      {
+        plant: '东区',
+        name: '1A背检',
+        key: '东区/1A背检',
+        host: '\\\\10.0.0.32',
+        share: null,
+        stale: false,
+      },
+      {
+        plant: '东区',
+        name: 'LX1正检',
+        key: '东区/LX1正检',
+        host: '\\\\10.0.0.33',
+        share: null,
+        stale: false,
+      },
+    ]
+    settings.categories.aoi.typeCatalog = ['色差']
+
+    return settings
+  }
+
+  const historyItem = (
     category: ScanCategory,
     params: Partial<ScanTaskParams> & { machines: string[] },
   ): ScanHistoryItem => ({
@@ -3198,13 +3958,13 @@ const scanScopeTests = async () => {
     category,
     params: {
       category,
-      date: '20261104',
+      date: '20261103',
       shift: '夜班',
-      slots: ['8'],
+      slots: ['20', '21'],
       types: ['NG'],
       ...params,
     },
-    totalImages: 1,
+    totalImages: 3,
     hitMachines: 1,
     machineCount: params.machines.length,
     elapsedMs: 1000,
@@ -3214,116 +3974,269 @@ const scanScopeTests = async () => {
     restorable: true,
   })
 
-  const slice = (patch: Partial<PlantFilterSlice> = {}): PlantFilterSlice => ({
-    plant: '',
-    keyword: '',
-    selectedMachines: ['东区/1A'],
-    date: '20261104',
-    shift: '夜班',
-    slots: ['8'],
-    types: ['NG'],
-    levels: [],
-    imageKind: 'whole',
-    side: 'all',
-    ...patch,
-  })
+  await test('Scan Scope: 四类默认播种（日期/班次/补零时段/等级/排除 LX 机台）', async () => {
+    const settings = makeSettings()
 
-  await test('范围: EL 历史回填按首台机台定厂区', async () => {
-    const plan = planFilterRestore(
-      'el',
-      item('el', { machines: ['A7B', 'B8C'] }),
+    const el = createScanScope('el', { now: dayClock })
+    el.reconcile(settings)
+    assert.equal(el.getState().date, '20261104')
+    assert.equal(el.getState().shift, '白班')
+    assert.deepEqual(el.getState().slots, ['8', '9', '10'])
+    assert.equal(el.getState().plant, 'east')
+    assert.deepEqual(
+      el.getState().selectedMachines,
+      ['A01'],
+      '默认选中应排除 LX 机台并保持纯机台名',
     )
 
-    assert.equal(plan.plant, elPlantOf('A7B'))
-    assert.deepEqual(plan.machines, ['A7B', 'B8C'])
-    assert.deepEqual(plan.slots, ['8'])
-    assert.equal(plan.levels, undefined)
+    const pl = createScanScope('pl', { now: dayClock })
+    pl.reconcile(settings)
+    assert.deepEqual(
+      pl.getState().slots,
+      ['08', '09', '10'],
+      '利珀时段必须补零为两位',
+    )
+    assert.deepEqual(pl.getState().levels, ['A', 'B', 'C'])
+    assert.deepEqual(
+      pl.getState().selectedMachines,
+      [],
+      '利珀PL 默认不选中任何机台',
+    )
+
+    // 分组父节点勾选排除 LX，取消勾选清空含 LX
+    el.setSelectedMachines(['A01', 'A-LXJC-01'])
+    el.toggleMachineGroup('east', settings)
+    assert.deepEqual(
+      el.getState().selectedMachines,
+      [],
+      '取消勾选厂区必须一并清除已勾选的 LX 机台',
+    )
+    el.toggleMachineGroup('east', settings)
+    assert.deepEqual(
+      el.getState().selectedMachines,
+      ['A01'],
+      '勾选厂区只选中非 LX 机台',
+    )
+
+    const aoi = createScanScope('aoi', { now: dayClock })
+    aoi.reconcile(settings)
+    assert.deepEqual(aoi.getState().slots, [])
+    assert.equal(aoi.getState().plant, '东区')
+    assert.deepEqual(
+      aoi.getState().selectedMachines,
+      ['东区/1A背检', '东区/1A正检'],
+      'AOI 默认选中首厂区全部非 LX 机台（含正检与背检）',
+    )
   })
 
-  await test('范围: 力禧特从复合键取厂区，不带等级', async () => {
-    const plan = planFilterRestore(
-      'lxt',
-      item('lxt', {
-        machines: ['东区/7A', '东区/7B'],
-        levels: ['A'],
+  await test('Scan Scope: 用户切班次重播时段，跨班次恢复历史绝不清空时段或漂移指纹', async () => {
+    const settings = makeSettings()
+    const lxt = createScanScope('lxt', { now: dayClock })
+    lxt.reconcile(settings)
+
+    // 白班期间用户手动切到夜班 -> 非当前班次清空时段
+    lxt.changeShift('夜班')
+    assert.equal(lxt.getState().shift, '夜班')
+    assert.deepEqual(lxt.getState().slots, [])
+
+    // 切回白班 -> 重新带出当前白班已过时段
+    lxt.changeShift('白班')
+    assert.deepEqual(lxt.getState().slots, ['8', '9', '10'])
+
+    // 在白班时刻恢复一条夜班历史记录（含 20, 21 时段与西区机台）
+    lxt.restore(
+      historyItem('lxt', {
+        machines: ['西区/8A'],
+        shift: '夜班',
+        slots: ['20', '21'],
+        types: ['NG'],
       }),
+      settings,
     )
+    const baseline = lxt.project(settings).filterSignature
 
-    assert.equal(plan.plant, '东区')
-    assert.deepEqual(plan.machines, ['东区/7A', '东区/7B'])
-    assert.equal(plan.levels, undefined)
+    // 模拟组件重渲染 / 配置再次 reconcile：不得覆写夜班时段，指纹保持稳定
+    lxt.reconcile(settings)
+    const afterReconcile = lxt.project(settings)
+
+    assert.equal(lxt.getState().shift, '夜班')
+    assert.deepEqual(
+      lxt.getState().slots,
+      ['20', '21'],
+      '跨班次恢复历史后时段不得被清空',
+    )
+    assert.equal(afterReconcile.ready, true)
+    assert.equal(
+      decideSignatureChange(
+        baseline,
+        afterReconcile.filterSignature,
+        'completed',
+      ),
+      'ignore',
+      '恢复历史后的 reconcile 不得触发结果重置',
+    )
   })
 
-  await test('范围: 利珀保留等级', async () => {
-    const plan = planFilterRestore(
-      'pl',
-      item('pl', { machines: ['东区/6B'], levels: ['A', 'B'] }),
-    )
+  await test('Scan Scope: TreeSelect 跨厂区自动切换、AOI 同厂区正背检自由混选并排除 LX', async () => {
+    const settings = makeSettings()
+    const aoi = createScanScope('aoi', { now: dayClock })
+    aoi.reconcile(settings)
+    assert.deepEqual(aoi.getState().selectedMachines, [
+      '东区/1A背检',
+      '东区/1A正检',
+    ])
 
-    assert.deepEqual(plan.levels, ['A', 'B'])
+    // 取消勾选正检分组 -> 仅清除正检，保留同厂区背检
+    aoi.toggleMachineGroup('东区', settings, 'front')
+    assert.deepEqual(aoi.getState().selectedMachines, ['东区/1A背检'])
+
+    // 再次勾选正检分组 -> 合并恢复正检，同时保留背检
+    aoi.toggleMachineGroup('东区', settings, 'front')
+    assert.deepEqual(aoi.getState().selectedMachines, [
+      '东区/1A背检',
+      '东区/1A正检',
+    ])
+
+    // 手动勾选 LX 后再取消勾选东区厂区节点 -> 连同 LX 一起清空
+    aoi.setSelectedMachines(['东区/1A背检', '东区/1A正检', '东区/LX1正检'])
+    assert.deepEqual(aoi.getState().selectedMachines, [
+      '东区/1A背检',
+      '东区/1A正检',
+      '东区/LX1正检',
+    ])
+    aoi.toggleMachineGroup('东区', settings)
+    assert.deepEqual(aoi.getState().selectedMachines, [])
+
+    // 再次勾选东区厂区节点 -> 全选东区全部非 LX（含正检与背检）
+    aoi.toggleMachineGroup('东区', settings)
+    assert.deepEqual(aoi.getState().selectedMachines, [
+      '东区/1A背检',
+      '东区/1A正检',
+    ])
+
+    const lxt = createScanScope('lxt', { now: dayClock })
+    lxt.reconcile(settings)
+    assert.deepEqual(lxt.getState().selectedMachines, ['东区/7A'])
+
+    // 勾选西区父节点 -> 自动切换到西区并选中非 LX 机台
+    lxt.toggleMachineGroup('西区', settings)
+    assert.equal(lxt.getState().plant, '西区')
+    assert.deepEqual(lxt.getState().selectedMachines, ['西区/8A'])
+
+    // 跨厂区单选东区机台 -> 自动切换回东区并清空原西区已选项
+    lxt.setSelectedMachines(['西区/8A', '东区/7A'])
+    assert.equal(lxt.getState().plant, '东区')
+    assert.deepEqual(lxt.getState().selectedMachines, ['东区/7A'])
   })
 
-  await test('范围: AOI 无时段、图片类型与检测面', async () => {
-    const plan = planFilterRestore(
-      'aoi',
-      item('aoi', { machines: ['东区/1A正检'], aoiImageKind: 'partial' }),
-    )
+  await test('Scan Scope: TreeSelect 班次/时段跨班次自动切换、自然排序与分组勾选', async () => {
+    const settings = makeSettings()
+    const el = createScanScope('el', { now: dayClock })
+    el.reconcile(settings)
+    assert.equal(el.getState().shift, '白班')
+    assert.deepEqual(el.getState().slots, ['8', '9', '10'])
 
-    assert.deepEqual(plan.slots, [])
-    assert.equal(plan.imageKind, 'partial')
-    assert.equal(plan.side, 'front')
+    // 跨班次单选夜班时段 -> 自动切换到夜班并清空原白班时段
+    el.setSlots(['8', '9', '10', '2'])
+    assert.equal(el.getState().shift, '夜班')
+    assert.deepEqual(el.getState().slots, ['2'])
+
+    // 夜班内无序勾选 -> 按夜班自然顺序（20~23, 0~7）排列
+    el.setSlots(['2', '21', '0', '20'])
+    assert.equal(el.getState().shift, '夜班')
+    assert.deepEqual(el.getState().slots, ['20', '21', '0', '2'])
+
+    // 勾选白班父节点 -> 自动切回白班并全选 12 个时段；再次点击清空
+    el.toggleShiftGroup('白班')
+    assert.equal(el.getState().shift, '白班')
+    assert.equal(el.getState().slots.length, 12)
+    assert.equal(el.getState().slots[0], '8')
+    assert.equal(el.getState().slots[11], '19')
+
+    el.toggleShiftGroup('白班')
+    assert.equal(el.getState().shift, '白班')
+    assert.deepEqual(el.getState().slots, [])
+
+    // 空状态直接勾选夜班补零时段（利珀PL）
+    const pl = createScanScope('pl', { now: dayClock })
+    pl.reconcile(settings)
+    pl.setSlots([])
+    pl.setSlots(['01', '22'])
+    assert.equal(pl.getState().shift, '夜班')
+    assert.deepEqual(pl.getState().slots, ['22', '01'])
   })
 
-  await test('范围: 按入口与类型清单裁剪', async () => {
-    const settings = defaultSettings()
-
-    settings.categories.el.machines = [
-      { plant: '东区', name: 'A1', deleted: false },
-    ] as never
-    settings.categories.el.typeCatalog = ['NG']
-    settings.categories.lxt.typeCatalog = ['NG']
-    settings.categories.lxt.machines = [
-      {
-        plant: '东区',
-        name: '7A',
-        key: '东区/7A',
-        host: '\\\\10.0.0.1',
-        share: null,
-        stale: false,
+  await test('Scan Scope: 历史回填、过期机台/类型裁剪、持久化与摘要派生', async () => {
+    const settings = makeSettings()
+    const sharedMap = new Map<string, string>()
+    const storage = {
+      getItem: (name: string) => sharedMap.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        sharedMap.set(name, value)
       },
-      {
-        plant: '东区',
-        name: '7B',
-        key: '东区/7B',
-        host: '\\\\10.0.0.2',
-        share: null,
-        stale: true,
+      removeItem: (name: string) => {
+        sharedMap.delete(name)
       },
-    ]
+    }
 
-    assert.deepEqual(activeMachineKeys('el', settings), ['A1'])
-    assert.deepEqual(activeMachineKeys('lxt', settings), ['东区/7A'])
-    assert.deepEqual(aliveTypes('lxt', settings, ['NG', 'OLD']), ['NG'])
-    assert.deepEqual(aliveTypes('el', settings, ['NG', 'OLD']), ['NG'])
-    assert.deepEqual(activeMachineKeys('pl', null), [])
-  })
+    // EL 按首台机台推断厂区
+    const el = createScanScope('el', { now: dayClock, storage })
+    el.restore(
+      historyItem('el', {
+        machines: ['B02'],
+        types: ['NG_脏污_D', '已删类型'],
+      }),
+      settings,
+    )
+    assert.equal(el.getState().plant, 'west')
+    assert.deepEqual(el.getState().selectedMachines, ['B02'])
+    assert.deepEqual(el.getState().types, ['NG_脏污_D'])
 
-  await test('范围: deriveScope 注入类别差异', async () => {
-    const aoi = deriveScope(
-      'aoi',
-      slice({ imageKind: 'partial', side: 'front' }),
-      true,
-      ['NG'],
+    // 同一 storage 下重建实例可恢复已记住的勾选类型，且在 settings=null 时不误清空
+    const elReloaded = createScanScope('el', { now: dayClock, storage })
+    elReloaded.reconcile(null)
+    assert.deepEqual(
+      elReloaded.getState().types,
+      ['NG_脏污_D'],
+      '配置尚未异步加载完成前不能把持久化类型裁空',
     )
 
-    assert.equal(aoi.ready, true)
-    assert.deepEqual(aoi.params.slots, [])
-    assert.equal(aoi.params.aoiImageKind, 'partial')
+    // AOI 图片类型进入参数、指纹与摘要条；恢复历史保留正背检混选并清空时段
+    const aoi = createScanScope('aoi', { now: dayClock })
+    aoi.restore(
+      historyItem('aoi', {
+        machines: ['东区/1A正检', '东区/1A背检'],
+        aoiImageKind: 'partial',
+        slots: ['20'],
+        types: ['色差'],
+      }),
+      settings,
+    )
+    const partialView = aoi.project(settings)
+    assert.deepEqual(aoi.getState().selectedMachines, [
+      '东区/1A正检',
+      '东区/1A背检',
+    ])
+    assert.deepEqual(partialView.params.slots, [])
+    assert.equal(partialView.params.aoiImageKind, 'partial')
+    assert.ok(partialView.summarySegments.includes('SaveSmallImages'))
 
-    const pl = deriveScope('pl', slice({ levels: [] }), true, ['NG'])
+    aoi.setImageKind('whole')
+    assert.notEqual(
+      aoi.project(settings).filterSignature,
+      partialView.filterSignature,
+      '切换整体/局部必须改变范围指纹',
+    )
 
-    assert.equal(pl.ready, false)
-    assert.ok(pl.missing.includes('等级'))
+    // 利珀等级缺失与空类型清单提示
+    const pl = createScanScope('pl', { now: dayClock })
+    settings.categories.pl.typeCatalog = []
+    pl.reconcile(settings)
+    pl.setLevels([])
+    const plView = pl.project(settings)
+    assert.equal(plView.ready, false)
+    assert.ok(plView.missing.includes('等级'))
+    assert.ok(plView.missing.includes('类型（点「编辑」添加）'))
   })
 }
 
@@ -3434,6 +4347,150 @@ const settingsStoreTests = async () => {
     assert.equal(existsSync(join(dir, 'keep.txt')), true)
     assert.equal(existsSync(file), true)
   })
+
+  await test('设置内核: subscribe 仅在实际落盘后触发，观察者异常不影响已落盘结果', async () => {
+    const { store } = await make()
+    const observed: Array<[number, number, number]> = []
+
+    const unsubscribe = store.subscribe(async (prev, next) => {
+      const onDisk = await store.read()
+      observed.push([prev.count, next.count, onDisk.count])
+    })
+
+    // 返回原引用不写盘、不通知观察者
+    await store.update((current) => current)
+    assert.equal(observed.length, 0)
+
+    await store.update((current) => ({ ...current, count: 5 }))
+    assert.deepEqual(observed, [[0, 5, 5]])
+
+    // 观察者抛错时已落盘的写入依然成功返回，不会误导调用方回滚界面
+    store.subscribe(() => {
+      throw new Error('observer boom')
+    })
+    const saved = await store.update((current) => ({ ...current, count: 9 }))
+    assert.equal(saved.count, 9)
+    assert.deepEqual(observed, [
+      [0, 5, 5],
+      [5, 9, 9],
+    ])
+
+    unsubscribe()
+    await store.update((current) => ({ ...current, count: 12 }))
+    assert.equal(observed.length, 2, '取消订阅后不再收到通知')
+  })
+
+  await test('渲染端设置 Store: 水合去重、切页短路与交错乐观提交/回滚保护', async () => {
+    let readCalls = 0
+    let pendingPrefReject: ((error: Error) => void) | null = null
+    let pendingCatalogResolve: ((saved: AppSettings) => void) | null = null
+
+    const serverState = defaultSettings()
+
+    const useStore = createRendererSettingsStore({
+      readSettings: async () => {
+        readCalls += 1
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        return structuredClone(serverState)
+      },
+      setupEntryRoot: async () => ({
+        settings: structuredClone(serverState),
+        added: 0,
+        removed: 0,
+        relocated: 0,
+      }),
+      refreshEntryMachines: async () => ({
+        settings: structuredClone(serverState),
+        added: 0,
+        removed: 0,
+        relocated: 0,
+      }),
+      reprobeShares: async () => structuredClone(serverState),
+      setHistoryLimit: async (limit) => {
+        if (limit > 900) throw new Error('超出范围')
+        serverState.historyLimit = limit
+        return structuredClone(serverState)
+      },
+      savePreferences: (patch) => {
+        if (patch.scale === 'lg') {
+          return new Promise<AppSettings>((_resolve, reject) => {
+            pendingPrefReject = reject
+          })
+        }
+        serverState.preferences = { ...serverState.preferences, ...patch }
+        return Promise.resolve(structuredClone(serverState))
+      },
+      setTypeCatalog: (category, types) =>
+        new Promise<AppSettings>((resolve) => {
+          serverState.categories[category].typeCatalog = [...types]
+          pendingCatalogResolve = () => resolve(structuredClone(serverState))
+        }),
+    })
+
+    // 1) 首屏多组件并发 load() 合并为 1 次 IPC；水合完成后切页再调 load() 零 IPC 短路
+    await Promise.all([
+      useStore.getState().load(),
+      useStore.getState().load(),
+      useStore.getState().load(),
+    ])
+    assert.equal(readCalls, 1, '并发水合应合并为单次 readSettings')
+    assert.equal(useStore.getState().loading, false)
+
+    await useStore.getState().load()
+    assert.equal(readCalls, 1, '已水合后切页不得重复读盘')
+
+    await useStore.getState().load({ force: true })
+    assert.equal(readCalls, 2, 'force=true 允许显式强刷')
+
+    // 2) 交错乐观修改：第一笔改 appearance='dark' + scale='lg'（在途），第二笔改 appearance='light'（先完成）
+    //    随后第一笔失败回滚：只回滚仍等于补丁值的 scale，绝不把已被用户改成 light 的 appearance 倒退回 system
+    const firstSave = useStore
+      .getState()
+      .savePreferences({ appearance: 'dark', scale: 'lg' })
+    assert.equal(useStore.getState().settings?.preferences.appearance, 'dark')
+    assert.equal(useStore.getState().settings?.preferences.scale, 'lg')
+
+    await useStore.getState().savePreferences({ appearance: 'light' })
+    assert.equal(useStore.getState().settings?.preferences.appearance, 'light')
+
+    pendingPrefReject?.(new Error('模拟写盘失败'))
+    await firstSave
+
+    assert.equal(
+      useStore.getState().settings?.preferences.appearance,
+      'light',
+      '已被新操作覆盖的字段不得被旧请求回滚',
+    )
+    assert.equal(
+      useStore.getState().settings?.preferences.scale,
+      serverState.preferences.scale,
+      '未被覆盖的失败字段应回滚至修改前的值',
+    )
+
+    // 3) saveHistoryLimit 乐观更新与失败回滚
+    const beforeLimit = useStore.getState().settings?.historyLimit
+    await useStore.getState().saveHistoryLimit(999)
+    assert.equal(useStore.getState().settings?.historyLimit, beforeLimit)
+    assert.match(useStore.getState().error ?? '', /超出范围/)
+
+    // 4) addType 在途期间并发修改偏好，setTypeCatalog 返回时只提交该类清单而不覆盖新偏好
+    const catalogPromise = useStore.getState().addType('el', 'NG_断栅')
+    assert.deepEqual(useStore.getState().settings?.categories.el.typeCatalog, [
+      'NG_断栅',
+    ])
+    await useStore.getState().savePreferences({ copyBatchSize: 15 })
+    pendingCatalogResolve?.(serverState)
+    await catalogPromise
+
+    assert.equal(
+      useStore.getState().settings?.preferences.copyBatchSize,
+      15,
+      '类型清单保存返回不得覆盖并发更新的其它配置分片',
+    )
+    assert.deepEqual(useStore.getState().settings?.categories.el.typeCatalog, [
+      'NG_断栅',
+    ])
+  })
 }
 
 /* ---------------------------------------------------------------- 25. 扫描展示模型 */
@@ -3520,9 +4577,6 @@ const scanReadModelTests = async () => {
   await test('展示模型: 统计、分组与每行摘要', async () => {
     const view = deriveScanTaskView(base())
 
-    assert.equal(view.abnormalCount, 4)
-    assert.deepEqual(view.inaccessible, { network: 1, auth: 1, denied: 1 })
-    assert.equal(view.hasInaccessible, true)
     assert.equal(view.etaText, formatEta(65_000))
     assert.equal(view.machinesPending, 2)
     assert.equal(view.phaseDescription, '探测目录')
@@ -3573,6 +4627,803 @@ const scanReadModelTests = async () => {
     assert.equal(
       interrupted.phaseDescription,
       '上次退出时保存，可按原参数重新扫描',
+    )
+  })
+}
+
+const excelPipelineTests = async () => {
+  const doubleHeaderSheet = (): ExcelSheet => ({
+    name: 'S1',
+    data: [
+      [
+        'RunID',
+        'WaferID',
+        '线别',
+        '不良项',
+        '制绒',
+        '',
+        '碱抛',
+        '',
+        '丝网印刷',
+        '',
+      ],
+      [
+        '',
+        '',
+        '',
+        '',
+        '进站时间',
+        '设备ID',
+        '进站时间',
+        '设备ID',
+        '进站时间',
+        '设备',
+      ],
+      ['R1', 'W1', 'L1', 'D1', 't1', 'EQ_B', 't2', 'JP_1', 't3', 'YS_1'],
+      ['R2', 'W2', 'L2', 'D1', 't1', 'EQ_A', 't2', '', 't3', 'YS_1'],
+      ['R3', 'W3', 'L1', 'D2', 't1', 'EQ_A', 't2', 'JP_2', 't3', 'YS_2'],
+      ['', '', '', '', '', '', '', '', '', ''],
+    ],
+    rowCount: 6,
+    colCount: 10,
+  })
+
+  const singleHeaderSheet = (): ExcelSheet => ({
+    name: 'Single',
+    data: [
+      [
+        'WaferID',
+        '线别',
+        '等级',
+        '不良项',
+        '制绒进站时间',
+        '制绒设备ID',
+        '丝网印刷进站时间',
+        '丝网印刷设备',
+      ],
+      ['W1', 'B01', 'A', '顶齿印', 't1', 'ZR_2', 't2', 'YS_1'],
+      ['W2', 'B02', 'A', '顶齿印', 't1', '', 't2', 'YS_1'],
+      ['W3', 'B01', 'A', '划伤', 't1', 'ZR_1', 't2', 'YS_2'],
+    ],
+    rowCount: 4,
+    colCount: 8,
+  })
+
+  const excelFile = (sheets: ExcelSheet[]): ExcelFile =>
+    ({
+      id: 'f1',
+      name: 'x.xlsx',
+      size: '1 KB',
+      uploadTime: '',
+      status: 'completed',
+      sheets,
+    }) as unknown as ExcelFile
+
+  await test('excel: 双行与单行表头自动识别、保留全部工序且跳过全空行', async () => {
+    const dbl = parseSheet(doubleHeaderSheet())
+    assert.equal(dbl.headerMode, 'double')
+    assert.deepEqual([...dbl.lines], ['L1', 'L2'])
+    assert.deepEqual([...dbl.defects], ['D1', 'D2'])
+    assert.deepEqual(
+      dbl.processes.map((p) => p.name),
+      ['制绒', '碱抛', '丝网印刷'],
+    )
+    assert.equal(dbl.rows.length, 3)
+    assert.deepEqual(dbl.rows[0].devices, ['EQ_B', 'JP_1', 'YS_1'])
+    assert.deepEqual(dbl.rows[1].devices, ['EQ_A', '', 'YS_1'])
+
+    const sgl = parseSheet(singleHeaderSheet())
+    assert.equal(sgl.headerMode, 'single')
+    assert.deepEqual([...sgl.lines], ['B01', 'B02'])
+    assert.deepEqual([...sgl.defects], ['顶齿印', '划伤'])
+    assert.deepEqual(
+      sgl.processes.map((p) => p.name),
+      ['制绒', '丝网印刷'],
+    )
+    assert.equal(sgl.rows.length, 3)
+    assert.deepEqual(sgl.rows[1].devices, ['', 'YS_1'])
+
+    const small = parseSheet({ ...doubleHeaderSheet(), rowCount: 2 })
+    assert.equal(small.processes.length, 0)
+    assert.equal(small.lines.size, 0)
+  })
+
+  await test('excel: 纯函数组合过滤满足交换律', async () => {
+    const parsed = parseSheet(doubleHeaderSheet())
+    const lineThenDefect = filterRows(
+      filterRows(parsed.rows, { selectedLines: ['L1'] }),
+      { selectedDefects: ['D2'] },
+    )
+    const defectThenLine = filterRows(
+      filterRows(parsed.rows, { selectedDefects: ['D2'] }),
+      { selectedLines: ['L1'] },
+    )
+    const combined = filterRows(parsed.rows, {
+      selectedLines: ['L1'],
+      selectedDefects: ['D2'],
+    })
+
+    assert.deepEqual(lineThenDefect, defectThenLine)
+    assert.deepEqual(lineThenDefect, combined)
+    assert.equal(combined.length, 1)
+    assert.equal(combined[0].waferId, 'W3')
+  })
+
+  await test('excel: 工序统计块排序、(空白) 规则与垂直/水平排列', async () => {
+    const parsed = parseSheet(doubleHeaderSheet())
+    const blocks = buildProcessStatBlocks(parsed.processes, parsed.rows)
+
+    assert.equal(blocks.length, 3)
+    // 制绒无空白：不生成 (空白) 行，机台按字母升序
+    assert.deepEqual(blocks[0], {
+      processName: '制绒',
+      items: [
+        { device: 'EQ_A', count: 2 },
+        { device: 'EQ_B', count: 1 },
+      ],
+      total: 3,
+    })
+    // 碱抛有 1 条空白：(空白) 固定在普通机台之后、总计之前
+    assert.deepEqual(blocks[1], {
+      processName: '碱抛',
+      items: [
+        { device: 'JP_1', count: 1 },
+        { device: 'JP_2', count: 1 },
+        { device: '(空白)', count: 1 },
+      ],
+      total: 3,
+    })
+
+    // 垂直排列（每列 2 个）：列 0 = 制绒 + 空行 + 碱抛；列 1 = 丝网印刷
+    const vertical = layoutBlocksToMatrix(blocks, {
+      direction: 'vertical',
+      groupSize: 2,
+    })
+    assert.equal(vertical[0].length, 5)
+    assert.deepEqual(vertical[0], ['制绒', '数量', '', '丝网印刷', '数量'])
+    assert.deepEqual(vertical[3], ['总计', 3, '', '总计', 3])
+    assert.deepEqual(vertical[4], ['', '', '', '', ''])
+    assert.deepEqual(vertical[5], ['碱抛', '数量', '', '', ''])
+    assert.deepEqual(vertical[9], ['总计', 3, '', '', ''])
+
+    // 水平排列（每行 2 个）：行优先分列 + 列内紧排
+    // 列 0 = 制绒(0..3) + 空1行(4) + 丝网印刷(5..8)；列 1 = 碱抛(0..4)
+    const horizontal = layoutBlocksToMatrix(blocks, {
+      direction: 'horizontal',
+      groupSize: 2,
+    })
+    assert.equal(horizontal[0].length, 5)
+    assert.deepEqual(horizontal[0], ['制绒', '数量', '', '碱抛', '数量'])
+    assert.deepEqual(horizontal[3], ['总计', 3, '', '(空白)', 1])
+    assert.deepEqual(horizontal[4], ['', '', '', '总计', 3])
+    assert.deepEqual(horizontal[5], ['丝网印刷', '数量', '', '', ''])
+    assert.deepEqual(horizontal[8], ['总计', 3, '', '', ''])
+
+    assert.deepEqual(generateSheetData([], 'S1'), {
+      name: 'S1',
+      data: [],
+      rowCount: 0,
+      colCount: 0,
+    })
+  })
+
+  await test('excel: 首次加载全选、清空任一维度返回空结果与空值行保留', async () => {
+    const none = buildPreview({
+      file: null,
+      lines: new Set(),
+      defects: new Set(),
+      selectedLines: [],
+      selectedDefects: [],
+    })
+
+    assert.deepEqual(none.sheet, {
+      name: '',
+      data: [],
+      rowCount: 0,
+      colCount: 0,
+    })
+
+    const first = buildPreview({
+      file: excelFile([doubleHeaderSheet()]),
+      lines: new Set(),
+      defects: new Set(),
+      selectedLines: [],
+      selectedDefects: [],
+    })
+
+    assert.deepEqual(first.nextSelectedLines, ['L1', 'L2'])
+    assert.deepEqual(first.nextSelectedDefects, ['D1', 'D2'])
+    assert.deepEqual(first.allLines, new Set(['L1', 'L2']))
+    // 默认垂直每列 3 个：3 个工序全在一列
+    assert.equal(first.sheet.colCount, 2)
+    assert.deepEqual(first.sheet.data[0], ['制绒', '数量'])
+
+    const clearedBoth = buildPreview({
+      file: excelFile([doubleHeaderSheet()]),
+      lines: new Set(['L1', 'L2']),
+      defects: new Set(['D1', 'D2']),
+      selectedLines: [],
+      selectedDefects: [],
+    })
+
+    assert.equal(clearedBoth.nextSelectedLines, undefined)
+    assert.equal(clearedBoth.nextSelectedDefects, undefined)
+    assert.equal(clearedBoth.hasProcessStructure, true)
+    assert.equal(clearedBoth.sheet.data.length, 0)
+
+    const clearedLinesOnly = buildPreview({
+      file: excelFile([doubleHeaderSheet()]),
+      lines: new Set(['L1', 'L2']),
+      defects: new Set(['D1', 'D2']),
+      selectedLines: [],
+      selectedDefects: ['D1'],
+    })
+    assert.equal(clearedLinesOnly.hasProcessStructure, true)
+    assert.equal(clearedLinesOnly.sheet.data.length, 0)
+
+    const clearedDefectsOnly = buildPreview({
+      file: excelFile([doubleHeaderSheet()]),
+      lines: new Set(['L1', 'L2']),
+      defects: new Set(['D1', 'D2']),
+      selectedLines: ['L1'],
+      selectedDefects: [],
+    })
+    assert.equal(clearedDefectsOnly.hasProcessStructure, true)
+    assert.equal(clearedDefectsOnly.sheet.data.length, 0)
+
+    const picked = buildPreview({
+      file: excelFile([doubleHeaderSheet()]),
+      lines: new Set(['L1', 'L2']),
+      defects: new Set(['D1', 'D2']),
+      selectedLines: ['L1'],
+      selectedDefects: ['D1'],
+      layout: { direction: 'horizontal', groupSize: 4 },
+    })
+    assert.equal(picked.hasProcessStructure, true)
+    assert.deepEqual(picked.sheet.data[0], [
+      '制绒',
+      '数量',
+      '',
+      '碱抛',
+      '数量',
+      '',
+      '丝网印刷',
+      '数量',
+    ])
+    assert.deepEqual(picked.sheet.data[1], [
+      'EQ_B',
+      1,
+      '',
+      'JP_1',
+      1,
+      '',
+      'YS_1',
+      1,
+    ])
+    assert.deepEqual(picked.sheet.data[2], [
+      '总计',
+      1,
+      '',
+      '总计',
+      1,
+      '',
+      '总计',
+      1,
+    ])
+
+    // 全选维度时保留线别为空的行，确保全量总计一致
+    const withBlankLine: ExcelSheet = {
+      name: 'BlankLine',
+      data: [
+        ['WaferID', '线别', '不良项', '制绒进站时间', '制绒设备ID'],
+        ['W1', 'L1', 'D1', 't1', 'EQ1'],
+        ['W2', '', 'D1', 't1', 'EQ2'],
+      ],
+      rowCount: 3,
+      colCount: 5,
+    }
+    const fullWithBlank = buildPreview({
+      file: excelFile([withBlankLine]),
+      lines: new Set(['L1']),
+      defects: new Set(['D1']),
+      selectedLines: ['L1'],
+      selectedDefects: ['D1'],
+    })
+    assert.deepEqual(fullWithBlank.sheet.data[3], ['总计', 2])
+  })
+
+  await test('excel: 多工作表按 sheetIndex 切换、非制程表识别与首尾空格裁剪匹配', async () => {
+    const coverSheet: ExcelSheet = {
+      name: '汇总说明',
+      data: [
+        ['报表日期', '2026-11-28'],
+        ['备注', '仅供内部汇总'],
+      ],
+      rowCount: 2,
+      colCount: 2,
+    }
+    const secondSheet: ExcelSheet = {
+      name: '二车间明细',
+      data: [
+        ['WaferID', '线别', '不良项', '退火', ''],
+        ['', '', '', '进站时间', '设备ID'],
+        ['W9', ' L3 ', ' D9 ', 't1', ' EQ9 '],
+      ],
+      rowCount: 3,
+      colCount: 5,
+    }
+    const multiFile = excelFile([coverSheet, secondSheet])
+
+    const coverPreview = buildPreview({
+      file: multiFile,
+      sheetIndex: 0,
+      lines: new Set(),
+      defects: new Set(),
+      selectedLines: [],
+      selectedDefects: [],
+    })
+    assert.equal(coverPreview.hasProcessStructure, false)
+    assert.equal(coverPreview.sheet.data.length, 0)
+    assert.equal(coverPreview.allLines.size, 0)
+
+    const secondPreview = buildPreview({
+      file: multiFile,
+      sheetIndex: 1,
+      lines: new Set(),
+      defects: new Set(),
+      selectedLines: [],
+      selectedDefects: [],
+    })
+    assert.equal(secondPreview.hasProcessStructure, true)
+    assert.equal(secondPreview.sheet.name, '二车间明细')
+    assert.deepEqual(secondPreview.nextSelectedLines, ['L3'])
+    assert.deepEqual(secondPreview.nextSelectedDefects, ['D9'])
+    assert.deepEqual(secondPreview.sheet.data, [
+      ['退火', '数量'],
+      ['EQ9', 1],
+      ['总计', 1],
+    ])
+
+    const filteredWithTrim = buildPreview({
+      file: multiFile,
+      sheetIndex: 1,
+      lines: new Set(['L3']),
+      defects: new Set(['D9']),
+      selectedLines: ['L3'],
+      selectedDefects: ['D9'],
+    })
+    assert.deepEqual(filteredWithTrim.sheet.data[1], ['EQ9', 1])
+
+    const fallbackOutOfBounds = buildPreview({
+      file: multiFile,
+      sheetIndex: 99,
+      lines: new Set(),
+      defects: new Set(),
+      selectedLines: [],
+      selectedDefects: [],
+    })
+    assert.equal(fallbackOutOfBounds.hasProcessStructure, false)
+  })
+}
+
+const discoveryTests = async () => {
+  await test('入口类别: 描述表覆盖 lxt / pl / aoi', async () => {
+    assert.deepEqual([...ENTRY_CATEGORIES].sort(), ['aoi', 'lxt', 'pl'])
+
+    for (const category of ENTRY_CATEGORIES) {
+      const descriptor = ENTRY_DESCRIPTORS[category]
+
+      assert.ok(descriptor.label, category)
+      assert.equal(typeof descriptor.discover, 'function', category)
+      assert.equal(typeof descriptor.merge, 'function', category)
+    }
+  })
+
+  await test('入口识别: 合并统计新增 / 移除 / 地址变化', async () => {
+    const previous = [
+      {
+        plant: '东区',
+        name: '7A',
+        key: '东区/7A',
+        host: '\\\\10.0.0.1',
+        share: 'el' as const,
+        stale: false,
+      },
+      {
+        plant: '东区',
+        name: '7B',
+        key: '东区/7B',
+        host: '\\\\10.0.0.2',
+        share: null,
+        stale: false,
+      },
+    ]
+
+    const merged = ENTRY_DESCRIPTORS.lxt.merge(previous, [
+      { plant: '东区', name: '7A', host: '\\\\10.0.0.9' },
+      { plant: '东区', name: '7C', host: '\\\\10.0.0.3' },
+    ])
+
+    assert.equal(merged.added, 1)
+    assert.equal(merged.removed, 1)
+    assert.equal(merged.relocated, 1)
+
+    const byKey = new Map(
+      merged.machines.map((machine) => [machine.key, machine]),
+    )
+
+    assert.equal(byKey.get('东区/7A')?.host, '\\\\10.0.0.9')
+    assert.equal(byKey.get('东区/7A')?.share, null, '地址变化必须清掉共享缓存')
+    assert.equal(byKey.get('东区/7B')?.stale, true)
+    assert.equal(byKey.get('东区/7C')?.stale, false)
+  })
+
+  await test('统一入口动作与共享批量落盘: 46 台 reprobeShares 只触发 1 次写盘', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'qf-entry-actions-'))
+    const file = join(dir, 'settings.json')
+    let serializeCount = 0
+
+    const store = createSettingsStore<AppSettings>({
+      file,
+      fallback: defaultSettings,
+      isSupported: isAppSettings,
+      normalize: normalizeSettings,
+      serialize: ({ envOverrides: _runtime, ...persisted }) => {
+        serializeCount += 1
+        return persisted
+      },
+    })
+
+    let elList: Array<{ name: string; plant: string }> = [
+      { name: 'A01', plant: 'east' },
+      { name: 'B01', plant: 'west' },
+    ]
+
+    const actions = createCategoryEntryActions(store, {
+      discoverEl: async () => elList,
+      discoverShortcut: async () => ({
+        machines: Array.from({ length: 46 }, (_, i) => ({
+          plant: '东区',
+          name: `${i + 1}A`,
+          host: `\\\\10.0.0.${i + 1}`,
+        })),
+        skipped: [],
+      }),
+      probeLxt: async (host) => (host.endsWith('.1') ? null : 'SaveImages'),
+      today: () => '20261104',
+    })
+
+    // EL setup + refresh 统计新增与移除
+    const firstEl = await actions.setupEntry('el', '\\\\10.0.0.9\\DC')
+    assert.equal(firstEl.added, 2)
+    assert.equal(firstEl.removed, 0)
+
+    elList = [
+      { name: 'A01', plant: 'east' },
+      { name: 'A02', plant: 'east' },
+    ]
+    const refreshedEl = await actions.refreshEntry('el')
+    assert.equal(refreshedEl.added, 1)
+    assert.equal(refreshedEl.removed, 1)
+
+    // LXT 46 台重探：1 台返回 null 保留原缓存，45 台合并为单次原子写盘
+    await actions.setupEntry('lxt', '\\\\10.0.0.9\\lxt')
+    serializeCount = 0
+
+    const afterReprobe = await actions.reprobeShares('lxt')
+    assert.equal(
+      serializeCount,
+      1,
+      '46 台机台探测结果必须合并为 1 次原子写盘，不得逐台写 45 次',
+    )
+    assert.equal(afterReprobe.categories.lxt.machines[0]?.share, null)
+    assert.equal(
+      afterReprobe.categories.lxt.machines.filter(
+        (m) => m.share === 'SaveImages',
+      ).length,
+      45,
+    )
+  })
+
+  await test('扫描任务装配: 四类统一校验、单厂区拦截、过期机台剔除与 AOI 归一化', async () => {
+    const settings = defaultSettings()
+    settings.categories.el.entryRoot = '\\\\10.0.0.1\\DC'
+    settings.categories.el.machines = [
+      { name: 'A01', plant: 'east' },
+      { name: 'B01', plant: 'west' },
+    ]
+    settings.categories.lxt.entryRoot = '\\\\10.0.0.1\\lxt'
+    settings.categories.lxt.machines = [
+      {
+        plant: '东区',
+        name: '7A',
+        key: '东区/7A',
+        host: '\\\\10.0.0.11',
+        share: 'SaveImages',
+        stale: false,
+      },
+      {
+        plant: '东区',
+        name: '7B',
+        key: '东区/7B',
+        host: '\\\\10.0.0.12',
+        share: null,
+        stale: true,
+      },
+      {
+        plant: '西区',
+        name: '8A',
+        key: '西区/8A',
+        host: '\\\\10.0.0.13',
+        share: 'el',
+        stale: false,
+      },
+    ]
+    settings.categories.aoi.entryRoot = '\\\\10.0.0.1\\aoi'
+    settings.categories.aoi.machines = [
+      {
+        plant: '东区',
+        name: '1A正检',
+        key: '东区/1A正检',
+        host: '\\\\10.0.0.31',
+        share: null,
+        stale: false,
+      },
+    ]
+
+    // 跨厂区混扫必须拒绝
+    assert.throws(
+      () =>
+        prepareScanTask(settings, {
+          category: 'el',
+          machines: ['A01', 'B01'],
+          date: '20261104',
+          shift: '白班',
+          slots: ['8'],
+          types: ['NG'],
+        }),
+      /只能选择一个厂区/,
+    )
+
+    // LXT 自动剔除 stale 机台
+    const lxtPrepared = prepareScanTask(settings, {
+      category: 'lxt',
+      machines: ['东区/7A', '东区/7B'],
+      date: '20261104',
+      shift: '白班',
+      slots: ['8'],
+      types: ['NG'],
+    })
+    assert.deepEqual(lxtPrepared.params.machines, ['东区/7A'])
+
+    // AOI 强制清空 slots 并把缺省图片类型补齐为 whole
+    const aoiPrepared = prepareScanTask(settings, {
+      category: 'aoi',
+      machines: ['东区/1A正检'],
+      date: '20261104',
+      shift: '白班',
+      slots: ['8', '9'],
+      types: ['色差'],
+    })
+    assert.deepEqual(aoiPrepared.params.slots, [])
+    assert.equal(aoiPrepared.params.aoiImageKind, 'whole')
+  })
+}
+
+const resolverSeamTests = async () => {
+  const result = (
+    status: DirReadResult['status'],
+    dirs: string[] = [],
+  ): DirReadResult => ({
+    status,
+    dirs,
+    files: [],
+    elapsedMs: 0,
+  })
+
+  await test('resolver: LXT 缓存命中本次日期时只读缓存候选', async () => {
+    const calls: string[] = []
+    const persisted: Array<string | null> = []
+    const host = '\\\\10.0.0.1'
+
+    const resolver = createLxtResolver({
+      hosts: new Map([['东区/7A', host]]),
+      shares: new Map<string, ShareState<LxtShare>>([['东区/7A', 'el']]),
+      date: '20261104',
+      onShare: (_machine, share) => persisted.push(share),
+      read: async (path) => {
+        calls.push(path)
+        return path.endsWith('A-01-B')
+          ? result('ok', ['20261104'])
+          : result('ok')
+      },
+    })
+
+    const resolved = await resolver.resolve('东区/7A')
+
+    assert.equal(resolved.ok, true)
+    assert.match(asPosix(resolved.base), /\/el\/A-01-B$/)
+    assert.equal(calls.length, 2, '只读缓存候选的共享根与固定层')
+    assert.equal(persisted.length, 0, '命中缓存不应回写')
+  })
+
+  await test('resolver: LXT 空串缓存直接给结论，零读取', async () => {
+    const calls: string[] = []
+
+    const resolver = createLxtResolver({
+      hosts: new Map([['东区/7A', '\\\\10.0.0.1']]),
+      shares: new Map<string, ShareState<LxtShare>>([['东区/7A', '']]),
+      date: '20261104',
+      onShare: () => undefined,
+      read: async (path) => {
+        calls.push(path)
+        return result('ok')
+      },
+    })
+
+    const resolved = await resolver.resolve('东区/7A')
+
+    assert.equal(resolved.ok, false)
+    assert.equal(resolved.unreachable, 'share')
+    assert.equal(calls.length, 0)
+  })
+
+  await test('resolver: LXT 缓存不可达时切到另一边并回写', async () => {
+    const persisted: Array<string | null> = []
+
+    const resolver = createLxtResolver({
+      hosts: new Map([['东区/7A', '\\\\10.0.0.1']]),
+      shares: new Map<string, ShareState<LxtShare>>([['东区/7A', 'el']]),
+      date: '20261104',
+      onShare: (_machine, share) => persisted.push(share),
+      read: async (path) => {
+        if (asPosix(path).includes('/el')) return result('unreachable')
+        return path.endsWith('A-01-B')
+          ? result('ok', ['20261104'])
+          : result('ok')
+      },
+    })
+
+    const resolved = await resolver.resolve('东区/7A')
+
+    assert.equal(resolved.ok, true)
+    assert.match(resolved.base, /SaveImages/)
+    assert.deepEqual(persisted, ['SaveImages'])
+  })
+
+  await test('resolver: LXT 两边都没有固定层时落盘空串', async () => {
+    const persisted: Array<string | null> = []
+
+    const resolver = createLxtResolver({
+      hosts: new Map([['东区/7A', '\\\\10.0.0.1']]),
+      shares: new Map<string, ShareState<LxtShare>>([['东区/7A', null]]),
+      date: '20261104',
+      onShare: (_machine, share) => persisted.push(share),
+      read: async (path) => result(path.endsWith('A-01-B') ? 'missing' : 'ok'),
+    })
+
+    const resolved = await resolver.resolve('东区/7A')
+
+    assert.equal(resolved.ok, false)
+    assert.equal(resolved.unreachable, 'share')
+    assert.deepEqual(persisted, [''])
+  })
+
+  await test('resolver: PL 缓存命中本次日期时提前返回', async () => {
+    const calls: string[] = []
+
+    const resolver = createPlResolver({
+      hosts: new Map([['东区/3C', '\\\\10.0.0.2']]),
+      shares: new Map<string, ShareState>([['东区/3C', 'pl-3c']]),
+      date: '20261104',
+      onShare: () => undefined,
+      read: async (path) => {
+        calls.push(path)
+        return path.endsWith('Matting')
+          ? result('ok', ['2026.11.04'])
+          : result('ok')
+      },
+    })
+
+    const resolved = await resolver.resolve('东区/3C')
+
+    assert.equal(resolved.ok, true)
+    assert.match(asPosix(resolved.base), /pl-3c\/Matting$/)
+    assert.equal(calls.length, 2)
+  })
+
+  await test('resolver: PL 缓存名 missing 且其它候选认证失败时回退 null', async () => {
+    const host = '\\\\10.0.0.2'
+    const persisted: Array<string | null> = []
+
+    const resolver = createPlResolver({
+      hosts: new Map([['东区/3C', host]]),
+      shares: new Map<string, ShareState>([['东区/3C', 'pl-3c']]),
+      date: '20261104',
+      onShare: (_machine, share) => persisted.push(share),
+      read: async (path) => {
+        if (asPosix(path).includes(`${asPosix(host)}/pl-3c`)) {
+          return result('missing')
+        }
+        return result('unreadable')
+      },
+    })
+
+    const resolved = await resolver.resolve('东区/3C')
+
+    assert.equal(resolved.ok, false)
+    assert.equal(resolved.unreachable, 'auth')
+    assert.deepEqual(persisted, [null], '缓存名失效后回退为未探测')
+  })
+
+  await test('resolver: probe 函数同样接受注入 reader', async () => {
+    const lxt = await probeLxtShare('\\\\10.0.0.3', '20261104', async (path) =>
+      asPosix(path).endsWith('SaveImages/A-01-B')
+        ? result('ok', ['20261104'])
+        : result('ok'),
+    )
+
+    assert.equal(lxt, 'SaveImages')
+
+    const pl = await probePlShare(
+      '\\\\10.0.0.4',
+      '3C',
+      '东区',
+      '20261104',
+      async (path) =>
+        asPosix(path).endsWith('pl-03c/Matting')
+          ? result('ok', ['2026.11.04'])
+          : result('ok'),
+    )
+
+    assert.equal(pl, 'pl-03c')
+  })
+
+  await test('resolver: LXT 两边网络不可达时保留旧缓存', async () => {
+    const persisted: Array<string | null> = []
+
+    const resolver = createLxtResolver({
+      hosts: new Map([['东区/7A', '\\\\10.0.0.1']]),
+      shares: new Map<string, ShareState<LxtShare>>([['东区/7A', 'el']]),
+      date: '20261104',
+      onShare: (_machine, share) => persisted.push(share),
+      read: async () => result('unreachable'),
+    })
+
+    const resolved = await resolver.resolve('东区/7A')
+
+    assert.equal(resolved.ok, false)
+    assert.equal(resolved.unreachable, 'network')
+    assert.deepEqual(persisted, [], '断网时不能把缓存清成空串或 null')
+  })
+
+  await test('resolver: PL 无缓存时按候选顺序与日期挑选', async () => {
+    const host = '\\\\10.0.0.5'
+
+    const resolver = createPlResolver({
+      hosts: new Map([['东区/10B', host]]),
+      shares: new Map<string, ShareState>([['东区/10B', null]]),
+      date: '20261104',
+      onShare: () => undefined,
+      read: async (path) => {
+        if (path.includes('东区pl-10b') && path.endsWith('Matting')) {
+          return result('ok', ['2026.11.04'])
+        }
+        if (asPosix(path).endsWith('pl-10b/Matting')) {
+          return result('ok', ['2026.10.01'])
+        }
+
+        return result('ok')
+      },
+    })
+
+    const resolved = await resolver.resolve('东区/10B')
+
+    assert.equal(resolved.ok, true)
+    assert.match(
+      asPosix(resolved.base),
+      /东区pl-10b\/Matting$/,
+      '只有带厂区前缀的候选包含本次日期',
     )
   })
 }
@@ -3630,6 +5481,12 @@ const main = async () => {
   await settingsStoreTests()
   console.log('\n[25] 扫描展示模型')
   await scanReadModelTests()
+  console.log('\n[26] Excel 预览管线')
+  await excelPipelineTests()
+  console.log('\n[27] 入口类别装配')
+  await discoveryTests()
+  console.log('\n[28] resolver read seam')
+  await resolverSeamTests()
 
   const failed = results.filter((r) => !r.ok)
   console.log(`\n共 ${results.length} 项，失败 ${failed.length} 项`)

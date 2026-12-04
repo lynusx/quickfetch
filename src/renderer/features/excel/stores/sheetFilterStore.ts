@@ -1,7 +1,10 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 
+import type { ExcelFilterSnapshot } from '@shared/ipc'
+
 interface SheetFilterState {
+  sheetIndex: number
   lines: Set<string>
   defects: Set<string>
   selectedLines: string[]
@@ -9,10 +12,12 @@ interface SheetFilterState {
 }
 
 interface SheetFilterActions {
+  selectSheet: (sheetIndex: number) => void
   setLines: (lines: Set<string>) => void
   setDefects: (defects: Set<string>) => void
   setSelectedLines: (lines: string[]) => void
   setSelectedDefects: (defects: string[]) => void
+  restoreFilter: (filter: ExcelFilterSnapshot) => void
   reset: () => void
 }
 
@@ -27,10 +32,23 @@ export const useSheetFilterStore = create<
   SheetFilterState & SheetFilterActions
 >()(
   devtools((set) => ({
+    sheetIndex: 0,
     lines: new Set<string>(),
     defects: new Set<string>(),
     selectedLines: [],
     selectedDefects: [],
+    selectSheet: (sheetIndex) =>
+      set((state) =>
+        state.sheetIndex === sheetIndex
+          ? state
+          : {
+              sheetIndex,
+              lines: new Set<string>(),
+              defects: new Set<string>(),
+              selectedLines: [],
+              selectedDefects: [],
+            },
+      ),
     setLines: (lines) =>
       set((state) => (sameSet(state.lines, lines) ? state : { lines })),
     setDefects: (defects) =>
@@ -45,8 +63,17 @@ export const useSheetFilterStore = create<
           ? state
           : { selectedDefects: defects },
       ),
+    restoreFilter: (filter) =>
+      set({
+        sheetIndex: filter.sheetIndex,
+        lines: new Set<string>(),
+        defects: new Set<string>(),
+        selectedLines: [...filter.selectedLines],
+        selectedDefects: [...filter.selectedDefects],
+      }),
     reset: () =>
       set({
+        sheetIndex: 0,
         lines: new Set<string>(),
         defects: new Set<string>(),
         selectedLines: [],

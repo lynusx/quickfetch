@@ -1,0 +1,114 @@
+.brandSection {
+  height: var(--app-page-header-height);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  /* 64px 折叠态下 32px BrandMark 居中需 16px 左内边距，全程固定确保图标零水平位移 */
+  padding-inline: 16px;
+  overflow: hidden;
+}
+
+.brandButton {
+  display: inline-flex;
+  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+  border-radius: var(--mantine-radius-md);
+}
+
+.brandButton:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+.navGroup {
+  position: relative;
+}
+
+.navIndicator {
+  border-radius: var(--mantine-radius-sm);
+  background-color: var(--mantine-primary-color-light);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    transform var(--transition-duration) cubic-bezier(0.2, 0, 0, 1),
+    width var(--transition-duration) cubic-bezier(0.2, 0, 0, 1),
+    height var(--transition-duration) cubic-bezier(0.2, 0, 0, 1),
+    opacity 160ms ease;
+}
+
+.navIndicator[data-visible] {
+  opacity: 1;
+}
+
+.groupHeader {
+  position: relative;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  user-select: none;
+}
+
+.groupLabel {
+  width: 100%;
+  padding-inline: 14px;
+  user-select: none;
+}
+
+.groupDivider {
+  position: absolute;
+  inset-inline: 6px;
+}
+
+.footerSection {
+  overflow: hidden;
+}
+
+.navLink {
+  height: var(--app-nav-item-height);
+  border-radius: var(--mantine-radius-sm);
+  /* 64px 侧边栏减去两侧 10px(xs) 为 44px，16px 图标居中需 14px 左内边距，全程固定确保零水平与垂直位移 */
+  padding: 0 14px;
+  overflow: hidden;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.navLink:not([data-active]) {
+  @mixin hover {
+    @mixin light {
+      background-color: var(--mantine-color-gray-2);
+    }
+
+    @mixin dark {
+      background-color: var(--mantine-color-dark-6);
+    }
+  }
+}
+
+.mainNavLink {
+  position: relative;
+  z-index: 1;
+  --nl-bg: transparent;
+  --nl-hover: transparent;
+}
+
+.navSection {
+  margin-inline-end: 0;
+  flex-shrink: 0;
+}
+
+.navBody {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.navLabel {
+  display: block;
+  padding-inline-start: var(--mantine-spacing-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

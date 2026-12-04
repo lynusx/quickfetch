@@ -1,16 +1,38 @@
-import { BrowserWindow, app, screen, shell } from 'electron'
+import {
+  BrowserWindow,
+  app,
+  nativeImage,
+  nativeTheme,
+  screen,
+  shell,
+} from 'electron'
 import type { BrowserWindowConstructorOptions } from 'electron'
 import { join } from 'node:path'
 
+import { DEFAULT_PREFERENCES } from '../shared/ipc'
 import { registerIpcHandlers } from './ipc'
-import { cleanupSettingsTempFiles, readSettings } from './services/settings'
-import { initLogger, logger } from './services/log'
 import {
+  applyThemeAppearance,
+  initAppearanceService,
+  rememberUiScale,
+  resolveTitleBarOverlay,
+  resolveWindowBackground,
+  syncWindowScale,
+} from './services/appearance'
+import {
+  cleanupSettingsTempFiles,
+  onSettingsChange,
+  readSettings,
+} from './services/settings'
+import { initLogger, logger } from './services/log'
+import { getExcelHistoryStore } from './services/excel'
+import {
+  applyUpdatePreferences,
   disposeUpdateService,
   initUpdateService,
   isInstallingUpdate,
 } from './services/update'
-import { persistUnfinished } from './services/scanner'
+import { getArchive, persistUnfinished } from './services/scanner'
 
 // electron-vite 在开发模式下注入渲染层 dev server 地址
 const rendererDevUrl = process.env['ELECTRON_RENDERER_URL']
@@ -20,9 +42,18 @@ const rendererDevUrl = process.env['ELECTRON_RENDERER_URL']
  *
  * 打包时 Windows 用的是 electron-builder 嵌进 exe 的 build/icon.ico，
  * 但开发态和 macOS Dock 不读 exe 资源，会退回 Electron 默认图标；
- * 这里显式指一张同源的 PNG（随 public 目录进 out/renderer/img）。
+ * 这里显式指一张同源的 PNG。
+ *
+ * 构建产物里读 out/renderer/img（vite 会把 public 目录拷进去），
+ * dev server 模式不生成 out/renderer，要直接读源码里的 public 目录，
+ * 否则 setIcon 会因为找不到文件抛错，整个启动流程停在这一步。
  */
-const appIconPath = join(__dirname, '../renderer/img/icon.png')
+const appIconPath = rendererDevUrl
+  ? join(__dirname, '../../src/renderer/public/img/icon.png')
+  : join(__dirname, '../renderer/img/icon.png')
+
+// 图标只影响外观，读不到时不要让它拖垮启动
+const appIcon = nativeImage.createFromPath(appIconPath)
 
 const DEFAULT_WINDOW_WIDTH = 1280
 const DEFAULT_WINDOW_HEIGHT = 800
@@ -32,31 +63,19 @@ const MIN_WINDOW_HEIGHT = 600
 const WINDOW_EDGE_MARGIN = 64
 
 /**
- * 自定义标题栏高度，必须与渲染层 `.app-topbar` 的 40px 保持一致。
- *
- * 内容整体下移这一高度，窗口顶部只保留系统窗口控件：
- * macOS 是红绿灯，Windows 是右上角的最小化/最大化/关闭。
- */
-const WINDOW_CHROME_HEIGHT = 40
-
-/**
  * 隐藏系统标题栏，只保留窗口控件。
  *
  * - macOS：hiddenInset 保留原生红绿灯，去掉系统标题
  * - Windows：hidden + titleBarOverlay 只画右上角按钮，去掉图标与标题。
- *   覆盖层颜色对应浅色主题的 --color-panel-solid（白）与 --gray-12；
- *   主进程读不到 CSS 变量，这里用字面量。
+ *   覆盖层底色设为全透明（#00000000），直接透出下层渲染层的 `.app-topbar`（--app-canvas），
+ *   图标色随当前深浅色取 --gray-12。
  */
-const windowChrome: BrowserWindowConstructorOptions =
+const resolveWindowChrome = (dark: boolean): BrowserWindowConstructorOptions =>
   process.platform === 'darwin'
     ? { titleBarStyle: 'hiddenInset' }
     : {
         titleBarStyle: 'hidden',
-        titleBarOverlay: {
-          color: '#ffffff',
-          symbolColor: '#1c2024',
-          height: WINDOW_CHROME_HEIGHT,
-        },
+        titleBarOverlay: resolveTitleBarOverlay(dark),
       }
 
 /**
@@ -82,6 +101,7 @@ const resolveWindowSize = (): { width: number; height: number } => {
 
 const createWindow = (): BrowserWindow => {
   const { width, height } = resolveWindowSize()
+  const dark = nativeTheme.shouldUseDarkColors
 
   const window = new BrowserWindow({
     width,
@@ -91,10 +111,11 @@ const createWindow = (): BrowserWindow => {
     center: true,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#ffffff',
+    // 与画布同色，避免首屏渲染前闪白或闪黑
+    backgroundColor: resolveWindowBackground(dark),
     title: '秒取',
-    icon: appIconPath,
-    ...windowChrome,
+    icon: appIcon.isEmpty() ? undefined : appIcon,
+    ...resolveWindowChrome(dark),
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
       contextIsolation: true,
@@ -102,6 +123,10 @@ const createWindow = (): BrowserWindow => {
       sandbox: true,
     },
   })
+
+  // 首屏加载完成后再次同步缩放，避免 Chromium 首次导航重置 zoomFactor
+  syncWindowScale(window)
+  window.webContents.on('did-finish-load', () => syncWindowScale(window))
 
   // 等首屏渲染完成再显示，避免白屏闪烁
   window.once('ready-to-show', () => window.show())
@@ -192,10 +217,16 @@ if (!hasSingleInstanceLock) {
     app.setAppUserModelId('com.lynusx.quickfetch')
 
     // macOS 的 Dock 图标不跟着窗口走，开发态默认是 Electron 的图标，这里显式覆盖
-    if (process.platform === 'darwin') app.dock?.setIcon(appIconPath)
+    if (process.platform === 'darwin' && !appIcon.isEmpty()) {
+      app.dock?.setIcon(appIcon)
+    }
 
-    // 先按已落盘的开关初始化日志，后续启动步骤与现场操作都能被记录
+    // 先按已落盘的开关初始化日志与外观（明暗主题与缩放），首屏窗口即按目标主题底色创建
     const settings = await readSettings().catch(() => null)
+    initAppearanceService(
+      settings?.preferences.appearance ?? DEFAULT_PREFERENCES.appearance,
+      settings?.preferences.scale ?? DEFAULT_PREFERENCES.scale,
+    )
     await initLogger({
       enabled: settings?.preferences.debugLogEnabled === true,
     })
@@ -214,6 +245,51 @@ if (!hasSingleInstanceLock) {
 
     // 自动更新：启动后按设置延迟检查一次；免安装版只检查不安装
     initUpdateService(settings?.preferences ?? null)
+
+    // 单点订阅配置落盘后的运行期联动（日志开关、主题、缩放、更新检查与历史条数裁剪）
+    onSettingsChange(async (previous, next) => {
+      if (
+        next.preferences.debugLogEnabled !==
+        previous.preferences.debugLogEnabled
+      ) {
+        if (next.preferences.debugLogEnabled) {
+          logger.setEnabled(true)
+          logger.info('settings', 'debug-log.changed', {
+            enabled: true,
+            source: 'settings-page',
+          })
+        } else {
+          logger.info('settings', 'debug-log.changed', {
+            enabled: false,
+            source: 'settings-page',
+          })
+          logger.setEnabled(false)
+        }
+      }
+
+      if (next.preferences.appearance !== previous.preferences.appearance) {
+        applyThemeAppearance(next.preferences.appearance)
+      }
+
+      if (next.preferences.scale !== previous.preferences.scale) {
+        rememberUiScale(next.preferences.scale)
+      }
+
+      if (
+        next.preferences.updateAutoCheckEnabled !==
+        previous.preferences.updateAutoCheckEnabled
+      ) {
+        applyUpdatePreferences(next.preferences)
+      }
+
+      if (next.historyLimit !== previous.historyLimit) {
+        await getArchive().trim(next.historyLimit)
+      }
+
+      if (next.excelHistoryLimit !== previous.excelHistoryLimit) {
+        await getExcelHistoryStore().trimRecords(next.excelHistoryLimit)
+      }
+    })
 
     registerIpcHandlers()
     createWindow()

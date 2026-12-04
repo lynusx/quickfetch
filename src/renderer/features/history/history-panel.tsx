@@ -1,64 +1,75 @@
+import { History, Pencil, Trash2, TriangleAlert } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  CounterClockwiseClockIcon,
-  InfoCircledIcon,
-  TrashIcon,
-} from '@radix-ui/react-icons'
-import { useEffect, useState } from 'react'
-import {
+  ActionIcon,
+  Alert,
   Badge,
   Box,
   Button,
-  Flex,
-  IconButton,
+  Center,
+  Collapse,
+  Drawer,
+  EmptyState,
+  Group,
+  Loader,
   ScrollArea,
-  Spinner,
+  Stack,
   Text,
-} from '@radix-ui/themes'
+  Tooltip,
+  UnstyledButton,
+} from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
 
-import { Panel, PanelBody, PanelHeader } from '@/components/panel'
-import { EmptyState } from '@/components/empty-state/empty-state'
+import { ConfirmModal } from '@/components/confirm-modal'
 import { useSettingsStore } from '@/features/settings'
 import { DEFAULT_HISTORY_LIMIT } from '@shared/historyLimit'
-import { useHistoryStore } from './historyStore'
-import { SCAN_STATUS_META } from '../scan/components/scanStatus'
+import { AOI_IMAGE_DIRS, DEFAULT_AOI_IMAGE_KIND } from '@shared/ipc'
 import type { ScanCategory, ScanHistoryItem, ScanTaskStatus } from '@shared/ipc'
+import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
+import { useHistoryStore } from './historyStore'
+import { HistoryRenameInput } from './history-rename-input'
+import { ScanStatusBadge } from '../scan/components/scan-status-badge'
 import { formatDuration } from '@/utils/common'
 import { toErrorMessage } from '@/utils/error'
-import './history.css'
+import classes from './history.module.css'
 
-/** 历史列表只关心「什么时候扫的、扫了什么、结果多少」，时间精确到分钟就够 */
 const formatTime = (timestamp: number): string => {
   const date = new Date(timestamp)
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-/**
- * 参数摘要：机台数量 + 日期/班次 + 时段/类型数量（无时段类别只显示类型）。
- *
- * 森标 AOI 的局部图要单独标出来：同一天同一类型的整体/局部两次扫描，
- * 摘要长得一模一样，只能靠它区分。
- */
 const summarize = (item: ScanHistoryItem): string => {
-  const { machines, date, shift, slots, types } = item.params
+  const { machines, date, shift, slots, types, levels, aoiImageKind } =
+    item.params
   const day =
     date.length === 8
       ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}`
       : date
-  const scope = slots.length
-    ? `${slots.length} 时段 × ${types.length} 类型`
-    : `${types.length} 类型`
+  const parts = [`${machines.length} 台机台`, `${day} ${shift}`]
 
-  const kind = item.params.aoiImageKind === 'partial' ? ' · 局部' : ''
+  if (item.category === 'pl' && levels?.length) {
+    parts.push(`等级 ${levels.join('/')}`)
+  }
 
-  return `${machines.length} 台机台 · ${day} ${shift} · ${scope}${kind}`
+  if (item.category === 'aoi') {
+    parts.push(AOI_IMAGE_DIRS[aoiImageKind ?? DEFAULT_AOI_IMAGE_KIND])
+  }
+
+  parts.push(
+    slots.length
+      ? `${slots.length} 时段 × ${types.length} 类型`
+      : `${types.length} 类型`,
+  )
+
+  return parts.join(' · ')
 }
 
 interface HistoryPanelProps {
   /** 只列出这个类别的历史；各类扫描的结果互不混排 */
   category: ScanCategory
   /** 载入某次历史任务，由页面负责把快照塞进 scanStore */
-  onRestore: (item: ScanHistoryItem) => void
+  onRestore: (item: ScanHistoryItem) => Promise<void> | void
   showToast: (
     title: string,
     message: string,
@@ -68,14 +79,20 @@ interface HistoryPanelProps {
   activeId: string | null
   /** 当前任务状态，任务结束时触发一次静默刷新 */
   activeStatus: ScanTaskStatus | null
+  /** 存在运行中/暂停任务时禁止恢复历史，避免孤立后台任务 */
+  disabledReason?: string | null
 }
 
+/**
+ * 扫描历史入口（标题栏按钮 + Mantine 原生右侧 Drawer 抽屉）。
+ */
 const HistoryPanel = ({
   category,
   onRestore,
   showToast,
   activeId,
   activeStatus,
+  disabledReason,
 }: HistoryPanelProps) => {
   const limit = useSettingsStore(
     (state) => state.settings?.historyLimit ?? DEFAULT_HISTORY_LIMIT,
@@ -83,25 +100,18 @@ const HistoryPanel = ({
 
   const {
     items,
+    loaded,
     loading,
     refreshing,
     error,
     loadingTaskId,
     load,
+    rename,
     remove,
     clear,
     setLoadingTask,
   } = useHistoryStore()
 
-  /**
-   * 只留本类别、且信息量足够的记录：
-   * - 扫到过图片；
-   * - 0 图但至少有一个分支真正探测过（日期/类型不存在、机台不可达等诊断结论）；
-   * - 退出时中断的任务，哪怕一张没扫到也要露出来。
-   *
-   * 老版本会把取消时什么都没扫到的任务也存下来，点进去是个空列表。
-   * 新版本不再写这类记录，这里用 diagnosed 再兜一层，旧条目也不会出现。
-   */
   const visible = items.filter(
     (item) =>
       (item.totalImages > 0 ||
@@ -110,18 +120,31 @@ const HistoryPanel = ({
       item.category === category,
   )
 
-  const [open, setOpen] = useState(false)
+  const [open, { open: openDrawer, close: closeDrawer }] = useDisclosure(false)
+  const [confirmClear, { open: openConfirmClear, close: closeConfirmClear }] =
+    useDisclosure(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const prevStatusRef = useRef<ScanTaskStatus | null>(activeStatus)
 
   useEffect(() => {
-    void load()
-  }, [load])
+    if (!loaded) void load()
+  }, [loaded, load])
 
-  // 任务一结束就静默刷新一次：落盘在主进程是异步的，这里稍等一下再读，
-  // 避免读到的还是「落盘前」的列表
   useEffect(() => {
-    if (!activeStatus) return
-    if (activeStatus === 'running' || activeStatus === 'paused') return
-    if (activeStatus === 'pending') return
+    const prev = prevStatusRef.current
+    prevStatusRef.current = activeStatus
+
+    const wasActive =
+      prev === 'pending' || prev === 'running' || prev === 'paused'
+    const isNowSettled =
+      Boolean(activeStatus) &&
+      activeStatus !== 'pending' &&
+      activeStatus !== 'running' &&
+      activeStatus !== 'paused'
+
+    if (!wasActive || !isNowSettled) return
 
     const timer = setTimeout(() => {
       void load(true)
@@ -130,191 +153,337 @@ const HistoryPanel = ({
     return () => clearTimeout(timer)
   }, [activeStatus, activeId, load])
 
-  const handleRestore = (item: ScanHistoryItem): void => {
-    if (loadingTaskId) return
+  const handleRestore = async (item: ScanHistoryItem): Promise<void> => {
+    if (loadingTaskId || disabledReason) return
 
     setLoadingTask(item.id)
 
     try {
-      onRestore(item)
+      await onRestore(item)
+      closeDrawer()
     } finally {
       setLoadingTask(null)
     }
   }
 
+  const handleRemove = async (id: string): Promise<void> => {
+    if (deletingId) return
+    if (editingId === id) setEditingId(null)
+    setDeletingId(id)
+    try {
+      await remove(id)
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  const handleRenameCommit = async (
+    item: ScanHistoryItem,
+    rawName: string,
+  ): Promise<void> => {
+    setEditingId(null)
+    const trimmed = rawName.trim()
+    if (trimmed === (item.name ?? '')) return
+
+    setRenamingId(item.id)
+    try {
+      await rename(item.id, trimmed)
+    } finally {
+      setRenamingId(null)
+    }
+  }
+
+  const handleCloseDrawer = () => {
+    setEditingId(null)
+    closeDrawer()
+  }
+
   const handleClear = (): void => {
-    clear()
-      .then(() => showToast('已清空历史', '所有扫描记录均已删除', 'info'))
+    closeConfirmClear()
+    clear(category)
+      .then(() =>
+        showToast(
+          '已清空历史',
+          `${SCAN_CATEGORY_LABEL[category]}的扫描记录已删除`,
+          'info',
+        ),
+      )
       .catch((cause: unknown) =>
         showToast('清空失败', toErrorMessage(cause, '清空历史失败'), 'error'),
       )
   }
 
   return (
-    <Panel>
-      <PanelHeader
-        icon={<CounterClockwiseClockIcon width={13} height={13} />}
-        title="历史记录"
-        description="每次扫描结束后自动保存，可恢复参数或再次复制"
-        actions={
-          <>
-            {refreshing ? <Spinner size="1" /> : null}
-            <Text as="span" size="1" color="gray" className="field-count">
+    <>
+      <Button
+        type="button"
+        variant="light"
+        color="gray"
+        size="xs"
+        loading={refreshing}
+        onClick={openDrawer}
+        leftSection={<History size={14} strokeWidth={1.75} />}
+        rightSection={
+          visible.length > 0 ? (
+            <Text fz="xs" c="dimmed" className="tabular">
+              {visible.length}
+            </Text>
+          ) : null
+        }
+      >
+        历史
+      </Button>
+
+      <Drawer
+        opened={open}
+        onClose={handleCloseDrawer}
+        position="right"
+        size={480}
+        title={
+          <Group gap="xs">
+            <Text fw={600} fz="md">
+              扫描历史
+            </Text>
+            <Text fz="xs" fw={500} c="dimmed" className="tabular">
               {visible.length} / {limit}
             </Text>
-            <Button
-              variant="soft"
-              color="gray"
-              size="1"
-              onClick={() => setOpen(!open)}
-            >
-              {open ? '收起' : '展开'}
-            </Button>
-          </>
+          </Group>
         }
-      />
+        classNames={{
+          content: classes.drawerContent,
+          body: classes.drawerBody,
+        }}
+      >
+        <Text fz="xs" c="dimmed" mb="sm">
+          点击记录可回填参数并恢复完整图片清单；保留条数在设置页调整。
+        </Text>
 
-      {open ? (
-        <PanelBody>
-          <Flex direction="column" gap="3">
-            <Flex className="history-toolbar" align="center" gap="3">
-              <Text
-                as="div"
-                size="1"
-                color="gray"
-                className="history-toolbar-hint"
-              >
-                每条记录包含全部图片路径，可恢复查看或再次复制；保留条数在设置页调整。
+        <Collapse
+          expanded={Boolean(error)}
+          keepMounted={false}
+          transitionDuration={160}
+        >
+          {error ? (
+            <Alert
+              color="red"
+              variant="light"
+              py="xs"
+              mb="sm"
+              icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+            >
+              <Text fz="xs">{error}</Text>
+            </Alert>
+          ) : null}
+        </Collapse>
+
+        <Box
+          key={loading ? 'loading' : visible.length === 0 ? 'empty' : 'list'}
+          className="app-fade-enter"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          {loading ? (
+            <Group justify="center" gap="xs" py="xl">
+              <Loader size="xs" />
+              <Text fz="xs" c="dimmed">
+                正在读取历史记录…
               </Text>
-              {visible.length > 0 ? (
-                <Button
-                  variant="soft"
-                  color="red"
-                  size="1"
-                  onClick={handleClear}
-                >
-                  <TrashIcon width={13} height={13} />
-                  清空
-                </Button>
-              ) : null}
-            </Flex>
+            </Group>
+          ) : null}
 
-            {error ? (
-              <Text size="1" color="red">
-                {error}
-              </Text>
-            ) : null}
-
-            {loading ? (
-              <Flex align="center" justify="center" gap="2" py="4">
-                <Spinner size="1" />
-                <Text size="1" color="gray">
-                  正在读取历史记录…
-                </Text>
-              </Flex>
-            ) : null}
-
-            {!loading && visible.length === 0 ? (
+          {!loading && visible.length === 0 ? (
+            <Center style={{ flex: 1, minHeight: 0 }} py="xl" px="md">
               <EmptyState
-                icon={<InfoCircledIcon width={18} height={18} />}
+                size="sm"
+                withIndicatorBackground
+                icon={<History strokeWidth={1.5} />}
                 title="还没有历史记录"
                 description="完成一次扫描后，结果会自动出现在这里，退出前中断的任务也会被保存。"
               />
-            ) : null}
+            </Center>
+          ) : null}
 
-            {!loading && visible.length > 0 ? (
-              <Box className="history-list">
-                <ScrollArea
-                  type="auto"
-                  scrollbars="vertical"
-                  className="history-scroll"
-                >
-                  {visible.map((item) => {
-                    const meta = SCAN_STATUS_META[item.status]
-                    const busy = loadingTaskId === item.id
-                    const isActive = item.id === activeId
+          {!loading && visible.length > 0 ? (
+            <Box className={classes.list}>
+              <ScrollArea
+                type="auto"
+                scrollbarSize={6}
+                style={{ flex: 1, minHeight: 0 }}
+              >
+                {visible.map((item) => {
+                  const restoring = loadingTaskId === item.id
+                  const deleting = deletingId === item.id
+                  const renaming = renamingId === item.id
+                  const editing = editingId === item.id
+                  const busy = restoring || deleting || renaming
+                  const isActive = item.id === activeId
+                  const restoreDisabled = Boolean(disabledReason) || busy
+                  const summaryText = summarize(item)
 
-                    return (
-                      <Flex
-                        className="history-row"
-                        key={item.id}
-                        align="center"
-                        gap="3"
-                        data-active={isActive || undefined}
-                      >
-                        <Flex
-                          direction="column"
-                          gap="1"
-                          className="history-main"
-                        >
-                          <Flex className="history-time" align="center" gap="2">
-                            <Text as="span" size="1" color="gray">
-                              {formatTime(item.createdAt)}
-                            </Text>
-                            <Badge
-                              color={meta.color}
-                              variant={meta.variant}
-                              size="1"
-                            >
-                              {meta.label}
+                  const rowTrigger = editing ? (
+                    <Stack gap={4} style={{ flex: '1 1 0', minWidth: 0 }}>
+                      <HistoryRenameInput
+                        initialValue={item.name ?? ''}
+                        placeholder={summaryText}
+                        disabled={renaming}
+                        onCommit={(next) => void handleRenameCommit(item, next)}
+                        onCancel={() => setEditingId(null)}
+                      />
+                      <Text fz="xs" c="dimmed" truncate>
+                        {summaryText}
+                      </Text>
+                    </Stack>
+                  ) : (
+                    <UnstyledButton
+                      type="button"
+                      className={classes.trigger}
+                      disabled={restoreDisabled}
+                      onClick={() => void handleRestore(item)}
+                    >
+                      <Stack gap={4} style={{ flex: '1 1 0', minWidth: 0 }}>
+                        <Group gap="xs" className="tabular">
+                          <Text fz="xs" c="dimmed">
+                            {formatTime(item.createdAt)}
+                          </Text>
+                          <ScanStatusBadge status={item.status} size="xs" />
+                          {item.status === 'completed' &&
+                          item.totalImages === 0 ? (
+                            <Badge color="yellow" variant="light" size="xs">
+                              未命中
                             </Badge>
-                            {item.status === 'completed' &&
-                            item.totalImages === 0 ? (
-                              <Badge color="amber" variant="soft" size="1">
-                                未命中
-                              </Badge>
-                            ) : null}
-                          </Flex>
-                          <button
-                            type="button"
-                            className="history-summary"
-                            title={`${item.params.machines.join('、')}\n${summarize(item)}`}
-                            onClick={() => handleRestore(item)}
-                          >
-                            <Text as="span" size="1" weight="medium">
-                              {summarize(item)}
+                          ) : null}
+                        </Group>
+                        {item.name ? (
+                          <>
+                            <Text fz="xs" fw={600} truncate>
+                              {item.name}
                             </Text>
-                          </button>
-                        </Flex>
-
-                        <Flex
-                          direction="column"
-                          align="end"
-                          className="history-stats"
-                        >
-                          <Text as="div" size="1" color="gray">
-                            {item.totalImages} 张 · {item.hitMachines}/
-                            {item.machineCount} 台
+                            <Text fz="xs" c="dimmed" truncate>
+                              {summaryText}
+                            </Text>
+                          </>
+                        ) : (
+                          <Text fz="xs" fw={500} truncate>
+                            {summaryText}
                           </Text>
-                          <Text as="div" size="1" color="gray">
-                            {formatDuration(item.elapsedMs)}
-                          </Text>
-                        </Flex>
+                        )}
+                      </Stack>
 
-                        <IconButton
-                          variant="ghost"
-                          color="gray"
-                          size="1"
-                          disabled={busy}
-                          onClick={() => void remove(item.id)}
-                          title="删除这条记录"
-                        >
-                          {busy ? (
-                            <Spinner size="1" />
-                          ) : (
-                            <TrashIcon width={14} height={14} />
-                          )}
-                        </IconButton>
-                      </Flex>
-                    )
-                  })}
-                </ScrollArea>
-              </Box>
-            ) : null}
-          </Flex>
-        </PanelBody>
-      ) : null}
-    </Panel>
+                      <Stack
+                        gap={2}
+                        align="flex-end"
+                        className="tabular"
+                        style={{ flexShrink: 0 }}
+                      >
+                        <Text fz="xs" c="dimmed" ta="right">
+                          {item.totalImages} 张 · {item.hitMachines}/
+                          {item.machineCount} 台
+                        </Text>
+                        <Text fz="xs" c="dimmed" ta="right">
+                          {formatDuration(item.elapsedMs)}
+                        </Text>
+                      </Stack>
+                    </UnstyledButton>
+                  )
+
+                  return (
+                    <Box
+                      key={item.id}
+                      className={classes.row}
+                      data-active={isActive || undefined}
+                    >
+                      {disabledReason && !editing ? (
+                        <Tooltip label={disabledReason}>
+                          <Box
+                            style={{ flex: '1 1 0', minWidth: 0 }}
+                            tabIndex={0}
+                          >
+                            {rowTrigger}
+                          </Box>
+                        </Tooltip>
+                      ) : (
+                        rowTrigger
+                      )}
+
+                      <Group gap={2} wrap="nowrap" style={{ flexShrink: 0 }}>
+                        <Tooltip label="重命名">
+                          <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            size="sm"
+                            disabled={busy || editing}
+                            loading={renaming}
+                            onClick={() => setEditingId(item.id)}
+                            aria-label="重命名这条记录"
+                          >
+                            <Pencil size={14} strokeWidth={1.75} />
+                          </ActionIcon>
+                        </Tooltip>
+
+                        <Tooltip label="删除这条记录">
+                          <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            size="sm"
+                            disabled={busy}
+                            loading={deleting}
+                            onClick={() => void handleRemove(item.id)}
+                            aria-label="删除这条记录"
+                          >
+                            <Trash2 size={14} strokeWidth={1.75} />
+                          </ActionIcon>
+                        </Tooltip>
+                      </Group>
+                    </Box>
+                  )
+                })}
+              </ScrollArea>
+            </Box>
+          ) : null}
+        </Box>
+
+        <Box className={classes.footer}>
+          {visible.length > 0 ? (
+            <Button
+              type="button"
+              variant="light"
+              color="red"
+              size="xs"
+              leftSection={<Trash2 size={14} strokeWidth={1.75} />}
+              onClick={openConfirmClear}
+            >
+              清空当前类别
+            </Button>
+          ) : (
+            <Box />
+          )}
+
+          <Button
+            type="button"
+            variant="light"
+            color="gray"
+            size="xs"
+            onClick={handleCloseDrawer}
+          >
+            关闭
+          </Button>
+        </Box>
+      </Drawer>
+
+      <ConfirmModal
+        opened={confirmClear}
+        onClose={closeConfirmClear}
+        onConfirm={handleClear}
+        title={`清空${SCAN_CATEGORY_LABEL[category]}历史？`}
+        description="将删除当前类别下所有已保存的扫描记录（不影响其他扫描类别），此操作无法撤销。"
+        confirmLabel="确认清空"
+        confirmColor="red"
+      />
+    </>
   )
 }
 

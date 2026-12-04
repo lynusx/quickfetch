@@ -1,0 +1,12 @@
+{
+  "entries": [
+    {
+      "path": ".claude/skills",
+      "include_only": [
+        "mantine-combobox",
+        "mantine-custom-components",
+        "mantine-form"
+      ]
+    }
+  ]
+}

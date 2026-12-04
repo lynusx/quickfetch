@@ -1,5 +1,4 @@
 export * from './lnk'
 export * from './shortcuts'
-export * from './lxt'
-export * from './pl'
-export * from './aoi'
+export * from './categories'
+export * from './el'

@@ -1,5 +1,10 @@
-import type { CopyPlanPreview, CopyTask, ScanTask } from '@shared/ipc'
-import { isFinalCopyStatus } from '@shared/ipc'
+import type {
+  CopyPlanPreview,
+  CopyTask,
+  ScanCategory,
+  ScanTask,
+} from '@shared/ipc'
+import { canCopyScanStatus, isFinalCopyStatus } from '@shared/ipc'
 import { formatFileSize } from '@/utils/common'
 
 export interface CopyMachineStat {
@@ -26,6 +31,32 @@ export const previewSizeLabel = (
   }
 
   return formatFileSize(preview.totalBytes)
+}
+
+export interface PreviewSizeNumeric {
+  value: number
+  unit: string
+  decimals: number
+}
+
+/**
+ * 将已知体积拆分为数值与单位，便于 RollingNumber 原地滚动数字部分。
+ * 重算中（previewing）仍保留上一次有效 preview，避免 RollingNumber 卸载重挂载丢失滚动过渡。
+ */
+export const previewSizeNumeric = (
+  preview: CopyPlanPreview | null,
+): PreviewSizeNumeric | null => {
+  if (!preview) return null
+  if (preview.total > 0 && preview.sizeUnknown >= preview.total) return null
+
+  const formatted = formatFileSize(preview.totalBytes)
+  const match = formatted.match(/^([\d.]+)\s*(.+)$/)
+  if (!match) return null
+  const value = Number(match[1])
+  if (!Number.isFinite(value)) return null
+  const dotIndex = match[1].indexOf('.')
+  const decimals = dotIndex >= 0 ? match[1].length - dotIndex - 1 : 0
+  return { value, unit: match[2], decimals }
 }
 
 export interface CopyReadModelInput {
@@ -60,6 +91,17 @@ export interface CopyReadModel {
 }
 
 /**
+ * 复制快照是否属于当前类别。
+ *
+ * 主进程把复制任务广播给所有窗口，渲染层必须先按类别过滤，
+ * 否则 EL 的完成 toast 会弹到力禧特页面上。
+ */
+export const copyTaskMatchesCategory = (
+  category: ScanCategory,
+  task: Pick<CopyTask, 'category'>,
+): boolean => task.category === category
+
+/**
  * 复制面板与进度视图共享的 read model。
  *
  * 以前 percent、selectedCount、activeDir、done 分别在 useImageCopy、
@@ -89,8 +131,7 @@ export const deriveCopyReadModel = (
 
   // 扫描没结束、没有图片、没勾机台、没选目标目录时都不能复制。
   // 目标目录是硬前置：界面上的按钮在这之前保持禁用，避免点下去才弹选择框。
-  const scanReady =
-    scanTask?.status === 'completed' || scanTask?.status === 'canceled'
+  const scanReady = scanTask ? canCopyScanStatus(scanTask.status) : false
   const canCopy =
     Boolean(scanReady) &&
     (scanTask?.totalImages ?? 0) > 0 &&

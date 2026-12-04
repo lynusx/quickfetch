@@ -1,61 +1,78 @@
-import type { ReactNode } from 'react'
-import { DownloadIcon, MagnifyingGlassIcon } from '@radix-ui/react-icons'
-import { Box, Flex, Grid } from '@radix-ui/themes'
+import { useCallback, useEffect, useState } from 'react'
+import { ChevronDown, Info, Play, Search, TriangleAlert } from 'lucide-react'
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Collapse,
+  Divider,
+  Group,
+  Stack,
+  Text,
+} from '@mantine/core'
 
-import { CopyPanel } from '@/features/copy'
-import { HistoryPanel } from '@/features/history'
-import { PageHeader } from '@/components/page-header/page-header'
+import { PageShell } from '@/components/page-shell/page-shell'
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
+import { SummaryHoverCard } from '@/components/summary-hover-card'
+import { StickyCopyBar } from '@/features/copy'
+import { HistoryPanel } from '@/features/history'
+import { useSettingsStore } from '@/features/settings'
+import { useToast } from '@/hooks/useToast'
+import type { ScanCategory, ScanHistoryItem } from '@shared/ipc'
+import { NETWORK_HINT } from '@shared/networkHint'
+import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
+
+import { useScanSession } from '../hooks/useScanSession'
+import { scanScopeOf, useScanScopeView } from '../scanScope'
+import PlantFilterPanel from './plant-filter-panel'
+import { ScanEntryRootBar, ScanEntrySetupCard } from './scan-entry-root-bar'
 import { ScanStatusBadge } from './scan-status-badge'
 import { ScanTaskPanel } from './scan-task-panel'
-import { useScanSession } from '../hooks/useScanSession'
-import { useToast } from '@/hooks/useToast'
-import type { ScanCategory, ScanTaskParams } from '@shared/ipc'
-import { SCAN_CATEGORY_META } from '@shared/scanCategories'
-import '../scan.css'
+import classes from '../scan.module.css'
+
+const NETWORK_RESUME_HINT = `${NETWORK_HINT}；点「继续」即可接着扫，已扫到的结果不会丢`
 
 interface PlantScanPageProps {
   category: ScanCategory
-  title: string
-  /** EL 与入口类页面的说明不同；不传时用入口类默认文案 */
-  description?: string
-  networkHint: string
-  /** 页面自己的提示条（未配置入口、入口没有机台）；不传就不占位 */
-  notices?: ReactNode
-  ready: boolean
-  missing?: string[]
-  getParams: () => Omit<ScanTaskParams, 'category'>
-  /**
-   * 当前扫描范围的指纹。任一项变化就收起上一轮的结果，
-   * 避免"切了日期，右边还挂着上一次的结论"。
-   */
-  filterSignature: string
-  /** 按 store 当前状态重算指纹；历史恢复后用它推进基线 */
-  getSignature: () => string
-  picker: ReactNode
-  filterPanel: ReactNode
 }
 
-const PlantScanPage = ({
-  category,
-  title,
-  description = '按入口目录中的快捷方式识别机台，按日期、班次与类型收集图片，并批量复制到本地。',
-  networkHint,
-  notices,
-  ready,
-  missing,
-  getParams,
-  filterSignature,
-  getSignature,
-  picker,
-  filterPanel,
-}: PlantScanPageProps) => {
+const PlantScanPage = ({ category }: PlantScanPageProps) => {
   const { showToast } = useToast()
+  const settings = useSettingsStore((state) => state.settings)
+  const load = useSettingsStore((state) => state.load)
+
+  const scope = scanScopeOf(category)
+  const {
+    configured,
+    hasMachines,
+    ready,
+    missing,
+    filterSignature,
+    params,
+    summarySegments,
+    summaryItems,
+  } = useScanScopeView(category, settings)
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  useEffect(() => {
+    scope.reconcile(settings)
+  }, [scope, settings])
+
+  const getSignature = useCallback(
+    () => scope.project(useSettingsStore.getState().settings).filterSignature,
+    [scope],
+  )
 
   const {
     task,
     creating,
+    acting,
     busy,
+    copyLocked,
     other,
     otherLabel,
     error,
@@ -68,76 +85,264 @@ const PlantScanPage = ({
   } = useScanSession({
     category,
     showToast,
-    getParams,
+    getParams: () => params,
     filterSignature,
     getSignature,
   })
 
-  const canStart = ready && !busy && !creating && !other
+  const taskId = task?.id ?? null
+  const [prevTaskId, setPrevTaskId] = useState<string | null>(taskId)
+  const [scopeExpanded, setScopeExpanded] = useState<boolean>(taskId === null)
+
+  if (taskId !== prevTaskId) {
+    setPrevTaskId(taskId)
+    setScopeExpanded(taskId === null)
+  }
+
+  const locked = busy || copyLocked
+  const lockReason = busy
+    ? '扫描进行中，请先等待或取消当前扫描'
+    : copyLocked
+      ? '复制进行中，请先等待或取消当前复制'
+      : null
+
+  const handleRestore = async (item: ScanHistoryItem) => {
+    if (locked) return
+    setScopeExpanded(false)
+    await restoreHistory(item)
+  }
+
+  const canStart = ready && !locked && !creating && !other
+  const startDisabledReason =
+    lockReason ??
+    (other && otherLabel
+      ? otherLabel
+      : !configured
+        ? '请先配置入口目录'
+        : !ready && missing.length
+          ? `请先选择：${missing.join('、')}`
+          : null)
+
+  const needsSetup = !configured || !hasMachines
+  const showSetupCard = needsSetup && !task
+  const isScopeExpanded = scopeExpanded || !task
 
   return (
-    <Box>
-      <PageHeader
-        eyebrow={SCAN_CATEGORY_META[category].eyebrow}
-        title={title}
-        description={description}
-        badge={task ? <ScanStatusBadge status={task.status} /> : null}
-      />
-
-      <Grid className="workbench-grid">
-        <Panel>
-          <PanelHeader
-            icon={<MagnifyingGlassIcon width={13} height={13} />}
-            title="扫描范围"
-            description="按顺序选好入口目录、机台、时间与类型"
+    <PageShell
+      title={SCAN_CATEGORY_LABEL[category]}
+      badge={task ? <ScanStatusBadge status={task.status} /> : null}
+      fillViewport={showSetupCard}
+      footer={
+        !showSetupCard ? (
+          <StickyCopyBar
+            category={category}
+            visible={Boolean(task && task.totalImages > 0)}
+            showToast={showToast}
           />
-          <PanelBody>
-            {picker}
-            <Box className="panel-section">{filterPanel}</Box>
-          </PanelBody>
-        </Panel>
-
-        <Flex className="panel-stack" direction="column">
-          <ScanTaskPanel
-            task={task}
-            creating={creating}
-            busy={busy}
-            ready={ready}
-            missing={missing}
-            canStart={canStart}
-            error={error}
-            other={other}
-            otherLabel={otherLabel}
-            networkHint={networkHint}
-            notices={notices}
-            onStart={() => void start()}
-            onPause={() => void pause()}
-            onResume={() => void resume()}
-            onCancel={() => void cancel()}
-            onClear={clearResult}
-          />
-
-          <Panel>
-            <PanelHeader
-              icon={<DownloadIcon width={13} height={13} />}
-              title="复制到本地"
-              description="按机台勾选，平铺或分组写入目标目录"
+        ) : null
+      }
+      actions={
+        <>
+          {!showSetupCard ? (
+            <ScanEntryRootBar
+              category={category}
+              disabled={locked || creating}
+              disabledReason={lockReason}
             />
-            <PanelBody>
-              <CopyPanel category={category} showToast={showToast} />
-            </PanelBody>
-          </Panel>
-
+          ) : null}
           <HistoryPanel
             category={category}
-            onRestore={(item) => void restoreHistory(item)}
+            onRestore={handleRestore}
             showToast={showToast}
             activeId={task?.id ?? null}
             activeStatus={task?.status ?? null}
+            disabledReason={lockReason}
           />
-        </Flex>
-      </Grid>
-    </Box>
+        </>
+      }
+    >
+      {showSetupCard ? (
+        <Box
+          key="setup"
+          className="app-panel-enter"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <ScanEntrySetupCard
+            category={category}
+            noMachines={configured && !hasMachines}
+          />
+        </Box>
+      ) : (
+        <Stack key="workspace" gap="md" className="app-panel-enter">
+          <Panel>
+            <PanelHeader
+              icon={<Search size={14} strokeWidth={1.75} />}
+              title={
+                isScopeExpanded ? (
+                  '扫描范围'
+                ) : (
+                  <SummaryHoverCard items={summaryItems}>
+                    <Text fz="sm" fw={500} truncate className="tabular">
+                      {summarySegments.join(' · ')}
+                    </Text>
+                  </SummaryHoverCard>
+                )
+              }
+              pb={!isScopeExpanded ? 'md' : undefined}
+              actions={
+                <>
+                  {isScopeExpanded && locked ? (
+                    <Badge color="blue" variant="light">
+                      {busy ? '扫描中 · 仅查看' : '复制中 · 仅查看'}
+                    </Badge>
+                  ) : null}
+                  {task ? (
+                    <Button
+                      type="button"
+                      variant="light"
+                      color="gray"
+                      size="xs"
+                      rightSection={
+                        <ChevronDown
+                          size={14}
+                          strokeWidth={1.75}
+                          className="app-collapse-chevron"
+                          data-expanded={isScopeExpanded ? 'true' : undefined}
+                        />
+                      }
+                      onClick={() => setScopeExpanded((prev) => !prev)}
+                    >
+                      {isScopeExpanded
+                        ? '收起'
+                        : locked
+                          ? '查看范围'
+                          : '修改范围'}
+                    </Button>
+                  ) : null}
+                </>
+              }
+            />
+            <Collapse expanded={isScopeExpanded}>
+              <PanelBody>
+                <Stack gap="md">
+                  <Box>
+                    <Stack
+                      gap="md"
+                      className={classes.scopeMatrix}
+                      data-readonly={locked ? 'true' : undefined}
+                      aria-disabled={locked || undefined}
+                      inert={locked}
+                    >
+                      <PlantFilterPanel category={category} />
+                    </Stack>
+
+                    <Collapse
+                      expanded={Boolean(
+                        !task && ((other && otherLabel) || error),
+                      )}
+                      keepMounted={false}
+                      transitionDuration={180}
+                    >
+                      <Stack gap="xs" pt="md">
+                        {!task && other && otherLabel ? (
+                          <Alert
+                            color="blue"
+                            variant="light"
+                            py="xs"
+                            icon={<Info size={14} strokeWidth={1.75} />}
+                          >
+                            <Text fz="xs">
+                              <Text span fw={600}>
+                                另一类扫描正在进行：
+                              </Text>{' '}
+                              {otherLabel}
+                            </Text>
+                          </Alert>
+                        ) : null}
+
+                        {!task && error ? (
+                          <Alert
+                            color="red"
+                            variant="light"
+                            py="xs"
+                            icon={
+                              <TriangleAlert size={14} strokeWidth={1.75} />
+                            }
+                          >
+                            <Text fz="xs">
+                              <Text span fw={600}>
+                                启动扫描失败：
+                              </Text>{' '}
+                              {error}
+                            </Text>
+                          </Alert>
+                        ) : null}
+                      </Stack>
+                    </Collapse>
+                  </Box>
+
+                  {!task && !locked ? (
+                    <>
+                      <Divider />
+                      <Group justify="space-between" gap="sm" wrap="wrap">
+                        {!configured ? (
+                          <Text fz="sm" c="dimmed">
+                            请先配置入口目录
+                          </Text>
+                        ) : !ready && missing.length ? (
+                          <Text fz="sm" c="dimmed">
+                            请先选择：{missing.join('、')}
+                          </Text>
+                        ) : (
+                          <Box />
+                        )}
+                        <Button
+                          type="button"
+                          disabled={!canStart}
+                          loading={creating}
+                          leftSection={<Play size={14} strokeWidth={1.75} />}
+                          onClick={() => void start()}
+                        >
+                          开始扫描
+                        </Button>
+                      </Group>
+                    </>
+                  ) : null}
+                </Stack>
+              </PanelBody>
+            </Collapse>
+          </Panel>
+
+          {task ? (
+            <Box key={task.id} className="app-panel-enter">
+              <ScanTaskPanel
+                category={category}
+                task={task}
+                creating={creating}
+                acting={acting}
+                busy={busy}
+                canStart={canStart}
+                startDisabledReason={startDisabledReason}
+                error={error}
+                other={other}
+                otherLabel={otherLabel}
+                networkHint={NETWORK_RESUME_HINT}
+                onStart={() => void start()}
+                onPause={() => void pause()}
+                onResume={() => void resume()}
+                onCancel={() => void cancel()}
+                onClear={clearResult}
+              />
+            </Box>
+          ) : null}
+        </Stack>
+      )}
+    </PageShell>
   )
 }
 

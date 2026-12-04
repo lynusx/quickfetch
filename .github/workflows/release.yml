@@ -32,7 +32,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          node-version-file: package.json
           cache: pnpm
 
       - name: Verify tag
@@ -53,6 +53,8 @@ jobs:
             echo "::error::tag 指向的提交不在 main 上，拒绝发版"
             exit 1
           fi
+
+          node scripts/release-notes.cjs --version "$tag" --check
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -115,24 +117,15 @@ jobs:
           metadata="release/latest.yml"
           portable="release/QuickFetch-${version}-win-x64.zip"
           assets=("$installer" "$blockmap" "$metadata" "$portable")
+          notesFile="release/release-notes.md"
+
+          node scripts/release-notes.cjs --version "$tag" --out "$notesFile"
 
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --notes-file "$notesFile"
           else
             gh release create "$tag" "${assets[@]}" \
               --title "$tag" \
-              --generate-notes
-          fi
-
-          # 幂等追加安装方式说明；重复运行不会重复写入
-          body="$(gh release view "$tag" --json body -q .body)"
-          if [[ "$body" != *"<!-- quickfetch-update-note -->"* ]]; then
-            gh release edit "$tag" --notes "${body}
-
-          <!-- quickfetch-update-note -->
-          ## 安装方式
-
-          - **安装版**（.exe）支持自动更新，推荐大多数现场使用。
-          - **免安装版**（.zip）给禁止安装外部应用的机台：解压即用，但需要手动下载新 zip 替换，不会自动升级。
-          - 设置与历史保存在 \`%APPDATA%\\QuickFetch\`，升级不会清空。"
+              --notes-file "$notesFile"
           fi

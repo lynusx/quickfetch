@@ -1,4 +1,4 @@
-import type { ScanHistoryItem } from '../../shared/ipc'
+import type { ScanCategory, ScanHistoryItem } from '../../shared/ipc'
 import { getArchive } from '../services/scanner'
 import { saveHistoryLimit } from '../services/settings'
 import { handle } from './handle'
@@ -12,6 +12,13 @@ export const registerHistoryIpc = (): void => {
     getArchive().load(taskId),
   )
 
+  handle('renameScanHistory', async (_event, taskId: string, name: string) => {
+    const archive = getArchive()
+
+    await archive.rename(taskId, name)
+    return archive.list()
+  })
+
   handle('deleteScanHistory', async (_event, taskId: string) => {
     const archive = getArchive()
 
@@ -19,17 +26,12 @@ export const registerHistoryIpc = (): void => {
     return archive.list()
   })
 
-  handle('clearScanHistory', async () => {
+  handle('clearScanHistory', async (_event, category?: ScanCategory) => {
     const archive = getArchive()
 
-    await archive.clear()
+    await archive.clear(category)
     return archive.list()
   })
 
-  handle('setHistoryLimit', async (_event, limit: number) => {
-    const settings = await saveHistoryLimit(limit)
-
-    await getArchive().trim(settings.historyLimit)
-    return settings
-  })
+  handle('setHistoryLimit', (_event, limit: number) => saveHistoryLimit(limit))
 }

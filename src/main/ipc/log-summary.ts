@@ -1,14 +1,13 @@
-import { serializeLogValue } from '../services/log/format'
 import type { IpcInvokeMethod } from '../../shared/ipc'
 
 /**
  * IPC 参数摘要：只保留排障需要的小字段。
  *
  * 大数组转 `{count, sample}`，Uint8Array 只留字节数，路径截断到 300 字符；
- * 没有专门规则的方法走浅序列化，最终 JSON 超过 4 KB 只留 `{__truncated:true}`。
+ * 最终 JSON 超过 4 KB 只留 `{__truncated:true}`。
  *
- * 入参是方法名而不是通道字符串：与 `handle()` 共用同一张描述表，
- * 漏写或拼错在编译期就能发现。
+ * 用 `Record<IpcInvokeMethod, ...>` 穷举全部方法：新增 IPC 方法时若漏写
+ * 摘要规则，编译期直接报错，不再静默落入兜底分支。
  */
 
 const MAX_PATH_CHARS = 300
@@ -28,6 +27,14 @@ const sample = (value: unknown): unknown =>
   Array.isArray(value)
     ? { count: value.length, sample: value.slice(0, 5) }
     : value
+
+const emptySummary = (): Record<string, unknown> => ({})
+const taskIdSummary = (args: readonly unknown[]): Record<string, unknown> => ({
+  taskId: args[0],
+})
+const copyIdSummary = (args: readonly unknown[]): Record<string, unknown> => ({
+  copyId: args[0],
+})
 
 const paramsSummary = (value: unknown): Record<string, unknown> => {
   const params = asRecord(value)
@@ -58,97 +65,107 @@ const copyParamsSummary = (
   }
 }
 
-const buildSummary = (
-  method: IpcInvokeMethod,
-  args: readonly unknown[],
-): Record<string, unknown> => {
-  switch (method) {
-    case 'createScanTask':
-      return paramsSummary(args[0])
-    case 'startScanTask':
-    case 'pauseScanTask':
-    case 'resumeScanTask':
-    case 'cancelScanTask':
-    case 'getScanTask':
-      return { taskId: args[0] }
-    case 'getScanTaskImages':
-      return { taskId: args[0], offset: args[1], limit: args[2] }
-    case 'loadScanHistory':
-    case 'deleteScanHistory':
-      return { taskId: args[0] }
-    case 'setHistoryLimit':
-      return { limit: args[0] }
-    case 'listScanHistory':
-    case 'clearScanHistory':
-    case 'readSettings':
-    case 'refreshMachines':
-    case 'getVersion':
-    case 'getLogInfo':
-    case 'openLogDir':
-    case 'getUpdateState':
-    case 'checkForUpdates':
-    case 'downloadUpdate':
-    case 'installUpdate':
-    case 'openUpdateReleasePage':
-      return {}
-    case 'saveRootPath':
-      return { rootPath: truncatePath(args[0]) }
-    case 'savePreferences': {
-      const patch = asRecord(args[0])
+type ArgSummarizer = (args: readonly unknown[]) => Record<string, unknown>
 
-      return { keys: Object.keys(patch), values: patch }
+const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
+  createScanTask: (args) => paramsSummary(args[0]),
+  startScanTask: taskIdSummary,
+  pauseScanTask: taskIdSummary,
+  resumeScanTask: taskIdSummary,
+  cancelScanTask: taskIdSummary,
+  getScanTask: taskIdSummary,
+  getScanTaskImages: (args) => ({
+    taskId: args[0],
+    offset: args[1],
+    limit: args[2],
+  }),
+  loadScanHistory: taskIdSummary,
+  renameScanHistory: (args) => ({
+    taskId: args[0],
+    nameLength: typeof args[1] === 'string' ? args[1].length : 0,
+  }),
+  deleteScanHistory: taskIdSummary,
+  setHistoryLimit: (args) => ({ limit: args[0] }),
+  clearScanHistory: (args) => ({ category: args[0] }),
+  listScanHistory: emptySummary,
+  listExcelHistory: emptySummary,
+  loadExcelHistory: (args) => ({ id: args[0] }),
+  saveExcelHistory: (args) => {
+    const params = asRecord(args[0])
+    return {
+      id: params.id,
+      fileName: params.fileName,
+      sheetCount: Array.isArray(params.sheets) ? params.sheets.length : 0,
     }
-    case 'setupLxtRoot':
-    case 'setupPlRoot':
-    case 'setupAoiRoot':
-      return { entryRoot: truncatePath(args[0]) }
-    case 'refreshLxtMachines':
-    case 'refreshPlMachines':
-    case 'refreshAoiMachines':
-      return {}
-    case 'reprobeShares':
-      return { category: args[0], keys: sample(args[1]) }
-    case 'previewCopyPlan':
-      return copyParamsSummary(args[1], {
-        taskId: args[0],
-        targetDir: truncatePath(args[2]),
-      })
-    case 'startCopyTask':
-      return copyParamsSummary(args[2], {
-        taskId: args[0],
-        targetDir: truncatePath(args[1]),
-      })
-    case 'revealCopyTarget':
-      return { targetDir: truncatePath(args[0]) }
-    case 'pauseCopyTask':
-    case 'resumeCopyTask':
-    case 'cancelCopyTask':
-    case 'retryCopyFailures':
-    case 'getCopyTask':
-      return { copyId: args[0] }
-    case 'pickDirectory':
-      return { title: asRecord(args[0]).title }
-    case 'saveExcel': {
-      const params = asRecord(args[0])
-      const data = params.data
+  },
+  updateExcelHistoryFilter: (args) => {
+    const filter = asRecord(args[1])
+    return {
+      id: args[0],
+      sheetIndex: filter.sheetIndex,
+      lines: sample(filter.selectedLines),
+      defects: sample(filter.selectedDefects),
+    }
+  },
+  renameExcelHistory: (args) => ({
+    id: args[0],
+    nameLength: typeof args[1] === 'string' ? args[1].length : 0,
+  }),
+  deleteExcelHistory: (args) => ({ id: args[0] }),
+  clearExcelHistory: emptySummary,
+  setExcelHistoryLimit: (args) => ({ limit: args[0] }),
+  readSettings: emptySummary,
+  getSettingsPath: emptySummary,
+  getVersion: emptySummary,
+  getLogInfo: emptySummary,
+  openLogDir: emptySummary,
+  getUpdateState: emptySummary,
+  checkForUpdates: emptySummary,
+  downloadUpdate: emptySummary,
+  installUpdate: emptySummary,
+  openUpdateReleasePage: emptySummary,
+  setupEntryRoot: (args) => ({
+    category: args[0],
+    entryRoot: truncatePath(args[1]),
+  }),
+  refreshEntryMachines: (args) => ({ category: args[0] }),
+  setTypeCatalog: (args) => ({
+    category: args[0],
+    types: sample(args[1]),
+    groupCount: Object.keys(asRecord(args[2])).length,
+  }),
+  savePreferences: (args) => {
+    const patch = asRecord(args[0])
+    return { keys: Object.keys(patch), values: patch }
+  },
+  reprobeShares: (args) => ({ category: args[0], keys: sample(args[1]) }),
+  previewCopyPlan: (args) =>
+    copyParamsSummary(args[1], {
+      taskId: args[0],
+      targetDir: truncatePath(args[2]),
+    }),
+  startCopyTask: (args) =>
+    copyParamsSummary(args[2], {
+      taskId: args[0],
+      targetDir: truncatePath(args[1]),
+    }),
+  revealCopyTarget: (args) => ({ targetDir: truncatePath(args[0]) }),
+  pauseCopyTask: copyIdSummary,
+  resumeCopyTask: copyIdSummary,
+  cancelCopyTask: copyIdSummary,
+  retryCopyFailures: copyIdSummary,
+  getCopyTask: copyIdSummary,
+  pickDirectory: (args) => ({ title: asRecord(args[0]).title }),
+  saveExcel: (args) => {
+    const params = asRecord(args[0])
+    const data = params.data
 
-      return {
-        defaultName: params.defaultName,
-        dataBytes: ArrayBuffer.isView(data) ? data.byteLength : undefined,
-      }
+    return {
+      defaultName: params.defaultName,
+      dataBytes: ArrayBuffer.isView(data) ? data.byteLength : undefined,
     }
-    default:
-      return {
-        args: args.map((arg) =>
-          serializeLogValue(arg, {
-            maxDepth: 2,
-            maxArray: 5,
-            maxString: 200,
-            maxKeys: 12,
-          }),
-        ),
-      }
-  }
+  },
+  showItemInFolder: (args) => ({ filePath: truncatePath(args[0]) }),
 }
 
 export const summarizeIpcArgs = (
@@ -156,7 +173,7 @@ export const summarizeIpcArgs = (
   args: readonly unknown[],
 ): Record<string, unknown> => {
   try {
-    const summary = buildSummary(method, args)
+    const summary = SUMMARIZERS[method](args)
     const json = JSON.stringify(summary)
 
     return json && json.length > MAX_SUMMARY_CHARS

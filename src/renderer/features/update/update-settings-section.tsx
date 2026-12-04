@@ -1,20 +1,25 @@
-import { useEffect, useState } from 'react'
-import { ExclamationTriangleIcon, InfoCircledIcon } from '@radix-ui/react-icons'
+import { useEffect } from 'react'
+import { ExternalLink, Info, TriangleAlert } from 'lucide-react'
 import {
+  Alert,
   Badge,
   Box,
   Button,
-  Callout,
-  Flex,
-  Heading,
+  Code,
+  Collapse,
+  Group,
+  Loader,
   Progress,
-  Spinner,
+  Stack,
   Switch,
   Text,
-} from '@radix-ui/themes'
+} from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
 
 import type { AppPreferences, UpdatePhase } from '@shared/ipc'
-import { Panel, PanelBody } from '@/components/panel'
+import { ConfirmModal } from '@/components/confirm-modal'
+import { SettingsGroup } from '@/features/settings/components/settings-group'
+import { SettingsRow } from '@/features/settings/components/settings-row'
 import { useToast } from '@/hooks/useToast'
 import { formatClockTime, formatFileSize } from '@/utils/common'
 import {
@@ -22,7 +27,6 @@ import {
   useSettingsStore,
 } from '@/features/settings/settingsStore'
 import { useUpdateStore } from './updateStore'
-import './update.css'
 
 const PHASE_LABEL: Record<UpdatePhase, string> = {
   idle: '未检查',
@@ -38,7 +42,7 @@ const PHASE_LABEL: Record<UpdatePhase, string> = {
 
 const PHASE_COLOR: Record<
   UpdatePhase,
-  'green' | 'blue' | 'amber' | 'red' | 'gray'
+  'green' | 'blue' | 'yellow' | 'red' | 'gray'
 > = {
   idle: 'gray',
   checking: 'blue',
@@ -51,22 +55,10 @@ const PHASE_COLOR: Record<
   disabled: 'gray',
 }
 
-const PHASE_TEXT: Record<UpdatePhase, string> = {
-  idle: '尚未检查更新',
-  checking: '正在检查更新…',
-  'up-to-date': '已是最新版本',
-  available: '发现新版本',
-  downloading: '正在下载更新…',
-  downloaded: '更新已下载，重启后生效',
-  installing: '正在退出并安装更新…',
-  error: '更新失败',
-  disabled: '当前版本不支持自动更新',
-}
-
 /**
  * 设置页「更新」分区。
  *
- * 安装版提供下载与重启安装；免安装版只给下载页面入口，
+ * 安装版提供下载与重启安装（安装前二次确认）；免安装版只给下载页面入口，
  * 两种情况都不会绕过运行中任务的保护。
  */
 export const UpdateSettingsSection = () => {
@@ -80,15 +72,16 @@ export const UpdateSettingsSection = () => {
   const openReleasePage = useUpdateStore((store) => store.openReleasePage)
   const clearActionError = useUpdateStore((store) => store.clearActionError)
   const { showToast } = useToast()
-  // 记录被「稍后」的版本号；新版本或阶段变化后自动失效，不需要 effect 复位
-  const [postponedVersion, setPostponedVersion] = useState<string | null>(null)
+  const [
+    confirmInstall,
+    { open: openConfirmInstall, close: closeConfirmInstall },
+  ] = useDisclosure(false)
 
   const phase: UpdatePhase = state?.phase ?? 'idle'
   const busy =
     phase === 'checking' || phase === 'downloading' || phase === 'installing'
   const installed = state?.installMode === 'installed'
   const portable = state?.installMode === 'portable'
-  const postponed = postponedVersion === state?.availableVersion
 
   useEffect(() => {
     if (!actionError) return
@@ -101,28 +94,17 @@ export const UpdateSettingsSection = () => {
     void savePreferences(next)
   }
 
-  const runCheck = async () => {
-    const next = await check()
-
-    if (next?.phase === 'error' && next.error) {
-      showToast('检查更新失败', next.error, 'error')
-    }
+  const runCheck = () => {
+    void check()
   }
 
-  const runDownload = async () => {
-    const next = await download()
-
-    if (next?.phase === 'error' && next.error) {
-      showToast('下载更新失败', next.error, 'error')
-    }
+  const runDownload = () => {
+    void download()
   }
 
-  const runInstall = async () => {
-    const next = await install()
-
-    if (next?.phase === 'error' && next.error) {
-      showToast('安装更新失败', next.error, 'error')
-    }
+  const runInstall = () => {
+    closeConfirmInstall()
+    void install()
   }
 
   const runOpenPage = async () => {
@@ -131,216 +113,245 @@ export const UpdateSettingsSection = () => {
     if (error) showToast('无法打开下载页面', error, 'error')
   }
 
-  const statusText =
-    phase === 'available' && state?.availableVersion
-      ? `发现新版本 v${state.availableVersion}`
-      : phase === 'error' && state?.error
-        ? state.error
-        : phase === 'disabled' && state?.message
-          ? state.message
-          : PHASE_TEXT[phase]
+  const footerSummary = (() => {
+    switch (phase) {
+      case 'checking':
+        return '正在检查新版本…'
+      case 'up-to-date':
+        return '当前已是最新版本'
+      case 'available':
+        return state?.availableVersion
+          ? `可更新至 v${state.availableVersion}`
+          : '可下载新版本'
+      case 'downloading':
+        return state?.availableVersion
+          ? `正在下载 v${state.availableVersion}…`
+          : '正在下载更新…'
+      case 'downloaded':
+        return state?.availableVersion
+          ? `v${state.availableVersion} 已下载，重启后生效`
+          : '更新已下载，重启后生效'
+      case 'installing':
+        return '正在退出并安装更新…'
+      case 'disabled':
+        return state?.message || '当前版本不支持自动更新'
+      case 'error':
+        return '检查或下载更新失败'
+      default:
+        return '尚未检查更新'
+    }
+  })()
 
   const showManualEntry =
     phase === 'error' ||
     (portable && (phase === 'available' || phase === 'downloaded'))
 
+  const showTaskBlocked =
+    Boolean(state?.blockedByTasks && state.blockedReason) &&
+    (phase === 'available' || phase === 'downloading' || phase === 'downloaded')
+
+  const canRetryDownload =
+    installed && phase === 'error' && Boolean(state?.availableVersion)
+
   return (
-    <Box id="update" className="settings-section">
-      <Box className="settings-section-head">
-        <Heading as="h2" size="3" className="settings-section-title">
-          更新
-        </Heading>
-        <Text as="p" size="1" color="gray" className="settings-section-desc">
-          安装版自动检查并安装；免安装版只提示下载 zip 手动替换。
-        </Text>
-      </Box>
+    <>
+      <SettingsGroup id="update" title="更新">
+        <SettingsRow
+          label="当前版本"
+          description={`v${state?.currentVersion ?? '…'} · ${
+            installed
+              ? '安装版，可自动更新'
+              : portable
+                ? '免安装版，需手动替换'
+                : '正在识别安装方式'
+          }`}
+        >
+          <Badge color={PHASE_COLOR[phase]} variant="light" size="sm">
+            {PHASE_LABEL[phase]}
+          </Badge>
+        </SettingsRow>
 
-      <Panel>
-        <PanelBody>
-          <Flex
-            className="setting-row"
-            align="center"
-            justify="between"
-            gap="5"
-          >
-            <Box className="setting-row-main">
-              <Text
-                as="p"
-                size="2"
-                weight="medium"
-                className="setting-row-label"
-              >
-                当前版本
-              </Text>
-              <Text as="p" size="1" color="gray" className="setting-row-hint">
-                v{state?.currentVersion ?? '…'} ·{' '}
-                {installed
-                  ? '安装版，可自动更新'
-                  : portable
-                    ? '免安装版，需手动替换'
-                    : '正在识别安装方式'}
-              </Text>
-            </Box>
-            <Badge color={PHASE_COLOR[phase]} variant="soft">
-              {PHASE_LABEL[phase]}
-            </Badge>
-          </Flex>
+        <SettingsRow label="自动检查更新">
+          <Switch
+            checked={preferences.updateAutoCheckEnabled}
+            aria-label="自动检查更新"
+            onChange={(event) =>
+              patch({ updateAutoCheckEnabled: event.currentTarget.checked })
+            }
+          />
+        </SettingsRow>
 
-          <Flex
-            className="setting-row"
-            align="center"
-            justify="between"
-            gap="5"
-          >
-            <Box className="setting-row-main">
-              <Text
-                as="p"
-                size="2"
-                weight="medium"
-                className="setting-row-label"
-              >
-                启动时自动检查更新
-              </Text>
-              <Text as="p" size="1" color="gray" className="setting-row-hint">
-                启动约 10 秒后检查一次，不轮询；失败只写日志。
-              </Text>
-            </Box>
-            <Switch
-              checked={preferences.updateAutoCheckEnabled}
-              aria-label="启动时自动检查更新"
-              onCheckedChange={(checked) =>
-                patch({ updateAutoCheckEnabled: checked })
-              }
-            />
-          </Flex>
-
-          <Box className="update-state" aria-live="polite">
-            <Flex align="center" gap="2">
-              {busy ? <Spinner size="1" /> : null}
-              <Text
-                as="p"
-                size="2"
-                weight="medium"
-                className="setting-row-label"
-              >
-                {statusText}
-              </Text>
-            </Flex>
-
-            {phase === 'downloading' ? (
-              <>
-                <Progress value={state?.percent ?? 0} />
-                <Text as="p" size="1" color="gray" className="tabular">
-                  {state?.percent ?? 0}% ·{' '}
-                  {formatFileSize(state?.transferred ?? 0)} /{' '}
-                  {formatFileSize(state?.total ?? 0)} ·{' '}
-                  {formatFileSize(state?.bytesPerSecond ?? 0)}/s
+        <Box px="md" py="sm" aria-live="polite">
+          <Group justify="space-between" gap="sm" wrap="wrap">
+            <Stack gap={2} miw={0}>
+              <Group gap="xs" miw={0}>
+                {phase === 'downloading' || phase === 'installing' ? (
+                  <Loader size={14} />
+                ) : null}
+                <Text
+                  fz="sm"
+                  c={
+                    phase === 'idle' || phase === 'up-to-date'
+                      ? 'dimmed'
+                      : undefined
+                  }
+                  fw={
+                    phase === 'available' || phase === 'downloaded'
+                      ? 500
+                      : undefined
+                  }
+                >
+                  {footerSummary}
                 </Text>
-              </>
-            ) : null}
+              </Group>
+              {state?.lastCheckedAt ? (
+                <Text fz="xs" c="dimmed" className="tabular">
+                  上次检查：{formatClockTime(state.lastCheckedAt)}
+                </Text>
+              ) : null}
+            </Stack>
 
-            {state?.lastCheckedAt ? (
-              <Text as="p" size="1" color="gray">
-                上次检查：{formatClockTime(state.lastCheckedAt)}
-              </Text>
-            ) : null}
-          </Box>
-
-          <Flex className="update-actions" gap="2" wrap="wrap">
-            <Button
-              variant="soft"
-              color="gray"
-              size="2"
-              disabled={busy || phase === 'downloaded' || phase === 'disabled'}
-              onClick={() => void runCheck()}
-            >
-              检查更新
-            </Button>
-
-            {installed && phase === 'available' ? (
-              <Button size="2" onClick={() => void runDownload()}>
-                下载更新
-              </Button>
-            ) : null}
-
-            {installed && phase === 'downloaded' ? (
+            <Group gap="xs" wrap="wrap">
               <Button
-                size="2"
-                disabled={!state?.canInstall}
-                onClick={() => void runInstall()}
-              >
-                立即重启安装
-              </Button>
-            ) : null}
-
-            {showManualEntry ? (
-              <Button
-                variant="soft"
+                type="button"
+                variant="light"
                 color="gray"
-                size="2"
-                onClick={() => void runOpenPage()}
+                size="xs"
+                loading={phase === 'checking'}
+                disabled={
+                  (busy && phase !== 'checking') ||
+                  phase === 'downloaded' ||
+                  phase === 'disabled'
+                }
+                onClick={runCheck}
               >
-                打开下载页面
+                检查更新
               </Button>
+
+              {installed && phase === 'available' ? (
+                <Button type="button" size="xs" onClick={runDownload}>
+                  下载更新
+                </Button>
+              ) : null}
+
+              {canRetryDownload ? (
+                <Button type="button" size="xs" onClick={runDownload}>
+                  重试下载
+                </Button>
+              ) : null}
+
+              {installed && phase === 'downloaded' ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={!state?.canInstall}
+                  onClick={openConfirmInstall}
+                >
+                  立即重启安装
+                </Button>
+              ) : null}
+
+              {showManualEntry ? (
+                <Button
+                  type="button"
+                  variant="light"
+                  color="gray"
+                  size="xs"
+                  rightSection={<ExternalLink size={13} strokeWidth={1.75} />}
+                  onClick={() => void runOpenPage()}
+                >
+                  打开下载页面
+                </Button>
+              ) : null}
+            </Group>
+          </Group>
+
+          <Collapse
+            expanded={phase === 'downloading'}
+            keepMounted={false}
+            transitionDuration={180}
+          >
+            <Stack gap={4} pt="sm">
+              <Progress value={state?.percent ?? 0} size="sm" animated />
+              <Text fz="xs" c="dimmed" className="tabular">
+                {state?.percent ?? 0}% ·{' '}
+                {formatFileSize(state?.transferred ?? 0)} /{' '}
+                {formatFileSize(state?.total ?? 0)} ·{' '}
+                {formatFileSize(state?.bytesPerSecond ?? 0)}/s
+              </Text>
+            </Stack>
+          </Collapse>
+
+          <Collapse
+            expanded={portable && phase === 'available'}
+            keepMounted={false}
+            transitionDuration={180}
+          >
+            <Box pt="sm">
+              <Alert
+                color="yellow"
+                variant="light"
+                py="xs"
+                icon={<Info size={14} strokeWidth={1.75} />}
+              >
+                <Text fz="xs">
+                  当前为免安装版，无法自动安装。请下载
+                  zip，关闭应用后覆盖原目录； 数据保存在{' '}
+                  <Code fz="xs">%APPDATA%\QuickFetch</Code>，不会丢失。
+                </Text>
+              </Alert>
+            </Box>
+          </Collapse>
+
+          <Collapse
+            expanded={Boolean(showTaskBlocked && state?.blockedReason)}
+            keepMounted={false}
+            transitionDuration={180}
+          >
+            {state?.blockedReason ? (
+              <Box pt="sm">
+                <Alert
+                  color="yellow"
+                  variant="light"
+                  py="xs"
+                  icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+                >
+                  <Text fz="xs">{state.blockedReason}</Text>
+                </Alert>
+              </Box>
             ) : null}
-          </Flex>
+          </Collapse>
 
-          {portable && phase === 'available' ? (
-            <Callout.Root color="amber" className="update-callout">
-              <Callout.Icon>
-                <InfoCircledIcon width={16} height={16} />
-              </Callout.Icon>
-              <Callout.Text>
-                当前为免安装版，无法自动安装。请下载 zip，关闭应用后覆盖原目录；
-                数据保存在 %APPDATA%\QuickFetch，不会丢失。
-              </Callout.Text>
-            </Callout.Root>
-          ) : null}
+          <Collapse
+            expanded={Boolean(phase === 'error' && state?.error)}
+            keepMounted={false}
+            transitionDuration={180}
+          >
+            {state?.error ? (
+              <Box pt="sm">
+                <Alert
+                  color="red"
+                  variant="light"
+                  py="xs"
+                  role="alert"
+                  icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+                >
+                  <Text fz="xs">{state.error}</Text>
+                </Alert>
+              </Box>
+            ) : null}
+          </Collapse>
+        </Box>
+      </SettingsGroup>
 
-          {installed && phase === 'downloaded' && !postponed ? (
-            <Callout.Root color="green" className="update-callout">
-              <Callout.Icon>
-                <InfoCircledIcon width={16} height={16} />
-              </Callout.Icon>
-              <Callout.Text>
-                <Flex align="center" justify="between" gap="3" wrap="wrap">
-                  <Text>
-                    更新 v{state?.availableVersion ?? ''} 已下载，重启后生效。
-                  </Text>
-                  <Button
-                    variant="soft"
-                    color="gray"
-                    size="1"
-                    onClick={() =>
-                      setPostponedVersion(state?.availableVersion ?? null)
-                    }
-                  >
-                    稍后
-                  </Button>
-                </Flex>
-              </Callout.Text>
-            </Callout.Root>
-          ) : null}
-
-          {state?.blockedByTasks && state.blockedReason ? (
-            <Callout.Root color="amber" className="update-callout">
-              <Callout.Icon>
-                <ExclamationTriangleIcon width={16} height={16} />
-              </Callout.Icon>
-              <Callout.Text>{state.blockedReason}</Callout.Text>
-            </Callout.Root>
-          ) : null}
-
-          {phase === 'error' && state?.error ? (
-            <Callout.Root color="red" role="alert" className="update-callout">
-              <Callout.Icon>
-                <ExclamationTriangleIcon width={16} height={16} />
-              </Callout.Icon>
-              <Callout.Text>{state.error}</Callout.Text>
-            </Callout.Root>
-          ) : null}
-        </PanelBody>
-      </Panel>
-    </Box>
+      <ConfirmModal
+        opened={confirmInstall}
+        onClose={closeConfirmInstall}
+        onConfirm={runInstall}
+        title="立即重启并安装更新？"
+        description={`应用将关闭并安装 v${state?.availableVersion ?? ''}；当前未导出的 Excel 解析结果会丢失，扫描历史与设置不受影响。`}
+        confirmLabel="确认重启安装"
+      />
+    </>
   )
 }

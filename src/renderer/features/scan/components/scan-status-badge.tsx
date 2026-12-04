@@ -1,13 +1,14 @@
-import { Badge } from '@radix-ui/themes'
+import { Badge } from '@mantine/core'
+import type { MantineSize } from '@mantine/core'
 import type { ScanTaskStatus } from '@shared/ipc'
 import { SCAN_STATUS_META } from './scanStatus'
 
 export const ScanStatusBadge = ({
   status,
-  size = '2',
+  size = 'sm',
 }: {
   status: ScanTaskStatus
-  size?: '1' | '2' | '3'
+  size?: MantineSize
 }) => {
   const meta = SCAN_STATUS_META[status]
 
@@ -17,5 +18,3 @@ export const ScanStatusBadge = ({
     </Badge>
   )
 }
-
-export default ScanStatusBadge
