@@ -48,7 +48,7 @@ export const PageShell = ({
           gap="sm"
           wrap="nowrap"
           w="100%"
-          px="lg"
+          px="md"
           miw={0}
         >
           <Group gap="sm" wrap="nowrap" miw={0}>
@@ -74,8 +74,8 @@ export const PageShell = ({
             className={classes.fillInner}
             maw={contentMaxWidth}
             mx={contentMaxWidth ? 'auto' : undefined}
-            px="lg"
-            py="md"
+            px="md"
+            py="sm"
           >
             {description ? (
               <Text fz="xs" c="dimmed" mb="md" style={{ flexShrink: 0 }}>
@@ -99,8 +99,8 @@ export const PageShell = ({
               className={classes.scrollInner}
               maw={contentMaxWidth}
               mx={contentMaxWidth ? 'auto' : undefined}
-              px="lg"
-              py="md"
+              px="md"
+              py="sm"
             >
               {description ? (
                 <Text fz="xs" c="dimmed" mb="md">
@@ -117,7 +117,7 @@ export const PageShell = ({
           className={classes.footer}
           maw={contentMaxWidth}
           mx={contentMaxWidth ? 'auto' : undefined}
-          px="lg"
+          px="md"
         >
           {footer}
         </Box>

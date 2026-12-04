@@ -1,5 +1,5 @@
 import type { ScanCategory } from './ipc'
-import { NETWORK_HINT } from './networkHint'
+import { networkHintFor } from './networkHint'
 
 /**
  * 扫描类别的唯一描述表。
@@ -61,7 +61,7 @@ export interface ScanCategoryMeta {
 export const SCAN_CATEGORY_META = {
   el: {
     label: 'EL',
-    networkHint: `共享盘连接中断，任务已暂停。${NETWORK_HINT}`,
+    networkHint: `共享盘连接中断，任务已暂停。${networkHintFor('el')}`,
     hasSlots: true,
     paddedSlots: false,
     requiresLevels: false,
@@ -76,7 +76,7 @@ export const SCAN_CATEGORY_META = {
   },
   lxt: {
     label: '力禧特EL',
-    networkHint: `连不上力禧特机台，任务已暂停。${NETWORK_HINT}`,
+    networkHint: `连不上力禧特机台，任务已暂停。${networkHintFor('lxt')}`,
     hasSlots: true,
     paddedSlots: false,
     requiresLevels: false,
@@ -91,7 +91,7 @@ export const SCAN_CATEGORY_META = {
   },
   pl: {
     label: '利珀PL',
-    networkHint: `连不上利珀机台，任务已暂停。${NETWORK_HINT}`,
+    networkHint: `连不上利珀机台，任务已暂停。${networkHintFor('pl')}`,
     hasSlots: true,
     paddedSlots: true,
     requiresLevels: true,
@@ -106,7 +106,7 @@ export const SCAN_CATEGORY_META = {
   },
   aoi: {
     label: '森标 AOI',
-    networkHint: `连不上森标 AOI 机台，任务已暂停。${NETWORK_HINT}`,
+    networkHint: `连不上森标 AOI 机台，任务已暂停。${networkHintFor('aoi')}`,
     hasSlots: false,
     paddedSlots: false,
     requiresLevels: false,

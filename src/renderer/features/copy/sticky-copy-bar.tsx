@@ -472,14 +472,9 @@ export const StickyCopyBar = ({
                           {copyPaused ? '复制已暂停' : '正在复制到本地…'}
                         </Text>
                       </Group>
-                      <RollingNumber
-                        value={copyPercent}
-                        suffix="%"
-                        animationDuration={reducedMotion ? 0 : 150}
-                        tabularNumbers
-                        fz="sm"
-                        fw={700}
-                      />
+                      <Text className="tabular" fz="sm" fw={700}>
+                        {copyPercent}%
+                      </Text>
                     </Group>
 
                     <Progress

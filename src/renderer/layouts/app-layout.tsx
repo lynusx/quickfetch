@@ -179,7 +179,7 @@ const LayoutPage = () => {
     >
       <AppShell.Header
         className={classes.header}
-        withBorder={false}
+        withBorder
         aria-hidden="true"
       />
       <AppShell.Navbar className={classes.navbar} withBorder={false} p={0}>

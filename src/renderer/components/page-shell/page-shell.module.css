@@ -40,8 +40,8 @@
 }
 
 .viewport {
-  scroll-padding-top: var(--mantine-spacing-md);
-  scroll-padding-bottom: var(--mantine-spacing-md);
+  scroll-padding-top: var(--mantine-spacing-sm);
+  scroll-padding-bottom: var(--mantine-spacing-sm);
 }
 
 /* 让空态/引导态可以在滚动视口内通过 flex: 1 自然垂直居中，无需硬编码 calc(100vh - ...) */

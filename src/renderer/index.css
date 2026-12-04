@@ -18,6 +18,20 @@ body {
   background-color: var(--app-shell-bg);
   color: var(--mantine-color-text);
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+/* 仅对输入框、路径/代码、报错提示与表格数据开放文本选中 */
+input,
+textarea,
+[contenteditable='true'],
+code,
+pre,
+.mantine-Code-root,
+.mantine-Alert-root,
+.mantine-Table-td,
+.selectable {
+  user-select: text;
 }
 
 /* 全局应用令牌、基线与共享工具类 */

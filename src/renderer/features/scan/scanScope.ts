@@ -25,6 +25,7 @@ import {
   getAllPaddedTimes,
   getShiftInfo,
 } from '../../utils/common'
+import { formatMachineKey, formatMachineName } from './machineDisplay'
 import type {
   AoiSideGroup,
   PickableMachine,
@@ -249,7 +250,7 @@ export const deriveScopeView = (
 
   const summaryTooltip = [
     slice.selectedMachines.length > 0
-      ? `机台：${slice.selectedMachines.join('、')}`
+      ? `机台：${slice.selectedMachines.map((item) => formatMachineKey(category, item)).join('、')}`
       : null,
     slice.types.length > 0 ? `类型：${slice.types.join('、')}` : null,
   ]
@@ -258,7 +259,8 @@ export const deriveScopeView = (
 
   const machineDisplayNames = slice.selectedMachines.map((item) => {
     const slash = item.indexOf('/')
-    return slash >= 0 ? item.slice(slash + 1) : item
+    const rawName = slash >= 0 ? item.slice(slash + 1) : item
+    return formatMachineName(category, rawName)
   })
 
   const summaryItems: Array<{ label: string; value: string }> = []

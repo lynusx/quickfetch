@@ -16,6 +16,28 @@ import { describeAccessError } from '../scanner/diagnosis'
 
 const EL_ENTRY_DIR = 'EL'
 const PROBE_BATCH_SIZE = 8
+const ENTRY_READ_TIMEOUT_MS = 5_000
+
+const readdirWithTimeout = async (
+  fsPath: string,
+  timeoutMs = ENTRY_READ_TIMEOUT_MS,
+) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      readdir(fsPath, { withFileTypes: true }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error('读取入口目录超时') as NodeJS.ErrnoException
+          err.code = 'ETIMEDOUT'
+          reject(err)
+        }, timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 const compareMachine = (a: string, b: string): number =>
   a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' })
@@ -51,11 +73,12 @@ export const discoverMachines = async (
 ): Promise<MachineInfo[]> => {
   let entries
   try {
-    entries = await readdir(toFsPath(rootPath), { withFileTypes: true })
+    entries = await readdirWithTimeout(toFsPath(rootPath))
   } catch (error) {
     throw new Error(
       describeAccessError(error, rootPath, {
         permissionSuffix: '共享目录访问权限',
+        category: 'el',
       }),
     )
   }

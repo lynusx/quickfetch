@@ -20,7 +20,7 @@ import { HistoryPanel } from '@/features/history'
 import { useSettingsStore } from '@/features/settings'
 import { useToast } from '@/hooks/useToast'
 import type { ScanCategory, ScanHistoryItem } from '@shared/ipc'
-import { NETWORK_HINT } from '@shared/networkHint'
+import { networkHintFor } from '@shared/networkHint'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 
 import { useScanSession } from '../hooks/useScanSession'
@@ -31,7 +31,8 @@ import { ScanStatusBadge } from './scan-status-badge'
 import { ScanTaskPanel } from './scan-task-panel'
 import classes from '../scan.module.css'
 
-const NETWORK_RESUME_HINT = `${NETWORK_HINT}；点「继续」即可接着扫，已扫到的结果不会丢`
+const networkResumeHint = (category: ScanCategory): string =>
+  `${networkHintFor(category)}；点「继续」即可接着扫，已扫到的结果不会丢`
 
 interface PlantScanPageProps {
   category: ScanCategory
@@ -331,7 +332,7 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                 error={error}
                 other={other}
                 otherLabel={otherLabel}
-                networkHint={NETWORK_RESUME_HINT}
+                networkHint={networkResumeHint(category)}
                 onStart={() => void start()}
                 onPause={() => void pause()}
                 onResume={() => void resume()}

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
@@ -28,10 +28,14 @@ import {
 import { useToast } from '@/hooks/useToast'
 import { selectCategoryConfig, useSettingsStore } from '@/features/settings'
 import type { EntrySetupResult, ScanCategory, SkippedLink } from '@shared/ipc'
+import { EL_NETWORK_NAME } from '@shared/networkHint'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 import classes from '../scan.module.css'
 
 const ENTRY_ROOT_LABEL = '入口目录'
+const EL_SHARE_HOST = '10.108.164.2'
+const EL_SHARE_PORT = 445
+const EL_PROBE_TIMEOUT_MS = 1500
 
 interface CategoryBarConfig {
   placeholder: string
@@ -358,6 +362,44 @@ export const ScanEntrySetupCard = ({
   } = useEntryRootActions(category, onChanged)
 
   const [skippedOpen, setSkippedOpen] = useState(true)
+  const [elReachable, setElReachable] = useState<boolean | null>(null)
+  const [probingEl, setProbingEl] = useState(false)
+
+  const checkElNetwork = useCallback(async () => {
+    if (category !== 'el' || entryRoot) return
+    setProbingEl(true)
+    try {
+      const ok = await window.electronAPI.probeHost(
+        EL_SHARE_HOST,
+        EL_SHARE_PORT,
+        EL_PROBE_TIMEOUT_MS,
+      )
+      setElReachable(ok)
+    } catch {
+      setElReachable(false)
+    } finally {
+      setProbingEl(false)
+    }
+  }, [category, entryRoot])
+
+  useEffect(() => {
+    if (category !== 'el' || entryRoot) return
+    let cancelled = false
+
+    window.electronAPI
+      .probeHost(EL_SHARE_HOST, EL_SHARE_PORT, EL_PROBE_TIMEOUT_MS)
+      .then((ok) => {
+        if (!cancelled) setElReachable(ok)
+      })
+      .catch(() => {
+        if (!cancelled) setElReachable(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [category, entryRoot])
+
   const hasDraftChange =
     draft.trim().length > 0 && draft.trim() !== (entryRoot ?? '')
 
@@ -369,7 +411,7 @@ export const ScanEntrySetupCard = ({
     ? category === 'el'
       ? '入口目录下未识别到机台子目录，请确认路径正确后重试。'
       : '请确认入口目录内包含指向网络路径（\\\\主机）的 .lnk 快捷方式，本地路径会被跳过。'
-    : config.hint
+    : undefined
 
   return (
     <Center style={{ flex: 1, minHeight: 0 }} py="md">
@@ -439,6 +481,49 @@ export const ScanEntrySetupCard = ({
                 </Button>
               ) : null}
             </Group>
+
+            <Collapse
+              expanded={
+                category === 'el' && !entryRoot && elReachable === false
+              }
+              keepMounted={false}
+              transitionDuration={160}
+            >
+              {category === 'el' && !entryRoot && elReachable === false ? (
+                <Box pt="sm">
+                  <Alert
+                    color="yellow"
+                    variant="light"
+                    py="xs"
+                    icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+                  >
+                    <Group
+                      justify="space-between"
+                      align="center"
+                      gap="xs"
+                      wrap="nowrap"
+                    >
+                      <Text fz="xs">
+                        未检测到 EL 共享网络（{EL_SHARE_HOST}），请先确认已连接{' '}
+                        {EL_NETWORK_NAME}{' '}
+                        网络，否则在目录选择器中打开共享路径会长时间卡顿。
+                      </Text>
+                      <Button
+                        type="button"
+                        size="compact-xs"
+                        variant="light"
+                        color="yellow"
+                        loading={probingEl}
+                        onClick={() => void checkElNetwork()}
+                        style={{ flexShrink: 0 }}
+                      >
+                        重新检测
+                      </Button>
+                    </Group>
+                  </Alert>
+                </Box>
+              ) : null}
+            </Collapse>
 
             <Collapse
               expanded={Boolean(error)}

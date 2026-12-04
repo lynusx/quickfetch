@@ -128,6 +128,11 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
     category: args[0],
     entryRoot: truncatePath(args[1]),
   }),
+  probeHost: (args) => ({
+    host: args[0],
+    port: args[1],
+    timeoutMs: args[2],
+  }),
   refreshEntryMachines: (args) => ({ category: args[0] }),
   setTypeCatalog: (args) => ({
     category: args[0],

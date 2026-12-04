@@ -24,6 +24,7 @@ import type { Plant, ScanCategory } from '@shared/ipc'
 import { plantLabel } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
+import { formatMachineName } from '../machineDisplay'
 import { scanScopeOf } from '../scanScope'
 import type { AoiSideGroup, PickableMachine } from './plant-machine-model'
 import {
@@ -139,7 +140,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
             label: AOI_SIDE_GROUP_LABEL[sideGroup],
             children: inSide.map((machine) => ({
               value: machine.key,
-              label: machine.name,
+              label: formatMachineName(category, machine.name),
             })),
           })
         }
@@ -156,7 +157,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
         label: plantItem.label,
         children: inPlant.map((machine) => ({
           value: machine.key,
-          label: machine.name,
+          label: formatMachineName(category, machine.name),
         })),
       }
     })
@@ -166,7 +167,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
       groupMetaMap: groups,
       machineMap: machines,
     }
-  }, [activeMachines, plants, meta.hasSideFilter])
+  }, [activeMachines, category, plants, meta.hasSideFilter])
 
   const handleDropdownOpen = () => {
     if (selectedMachines.length === 0 || !plant) {
@@ -346,7 +347,9 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
       }
     >
       <Tooltip
-        label={selectedMachines.map((m) => m.split('/').pop() ?? m).join('、')}
+        label={selectedMachines
+          .map((m) => formatMachineName(category, m.split('/').pop() ?? m))
+          .join('、')}
         disabled={selectedMachines.length <= 2}
         multiline
         maw={320}

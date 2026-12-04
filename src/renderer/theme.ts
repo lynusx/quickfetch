@@ -1,4 +1,46 @@
-import { createTheme, Modal, ScrollArea, Tooltip } from '@mantine/core'
+import {
+  createTheme,
+  Modal,
+  ScrollArea,
+  Tooltip,
+  TreeSelect,
+} from '@mantine/core'
+
+const TREE_SELECT_WHEEL_MAX_STEP_PX = 56
+const WHEEL_LINE_PX = 16
+
+/**
+ * 限制 TreeSelect 下拉框的离散鼠标滚轮步长（约 2 项 / 56px），
+ * 仅拦截单次位移超过阈值的滚轮事件，保留触控板精细平滑滚动。
+ * 使用原生 non-passive listener，避免 React 合成 onWheel 无法 preventDefault。
+ */
+const attachTreeSelectWheelThrottle = (
+  viewport: HTMLDivElement | null,
+): (() => void) | void => {
+  if (!viewport) return
+
+  const onWheel = (event: WheelEvent) => {
+    if (event.ctrlKey || event.deltaY === 0) return
+    if (viewport.scrollHeight <= viewport.clientHeight) return
+
+    const pixelDelta =
+      event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? event.deltaY * WHEEL_LINE_PX
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? event.deltaY * viewport.clientHeight
+          : event.deltaY
+
+    if (Math.abs(pixelDelta) <= TREE_SELECT_WHEEL_MAX_STEP_PX) return
+
+    event.preventDefault()
+    viewport.scrollTop += Math.sign(pixelDelta) * TREE_SELECT_WHEEL_MAX_STEP_PX
+  }
+
+  viewport.addEventListener('wheel', onWheel, { passive: false })
+  return () => {
+    viewport.removeEventListener('wheel', onWheel)
+  }
+}
 
 /**
  * Mantine v9 全局主题配置。
@@ -27,6 +69,13 @@ export const appTheme = createTheme({
     ScrollArea: ScrollArea.extend({
       defaultProps: {
         type: 'auto',
+      },
+    }),
+    TreeSelect: TreeSelect.extend({
+      defaultProps: {
+        scrollAreaProps: {
+          viewportRef: attachTreeSelectWheelThrottle,
+        },
       },
     }),
   },

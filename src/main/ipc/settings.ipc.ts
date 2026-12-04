@@ -1,4 +1,5 @@
 import { app, dialog } from 'electron'
+import { createConnection } from 'node:net'
 import { basename } from 'node:path'
 
 import type {
@@ -17,6 +18,33 @@ import {
 } from '../services/settings'
 import { handle } from './handle'
 import { getParentWindow } from './window'
+
+const probeTcpHost = (
+  host: string,
+  port = 445,
+  timeoutMs = 1500,
+): Promise<boolean> => {
+  const trimmedHost = host.trim()
+  if (!trimmedHost) return Promise.resolve(false)
+
+  const clampedTimeout = Math.min(Math.max(timeoutMs, 300), 5000)
+
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (reachable: boolean) => {
+      if (settled) return
+      settled = true
+      socket.destroy()
+      resolve(reachable)
+    }
+
+    const socket = createConnection({ host: trimmedHost, port })
+    socket.setTimeout(clampedTimeout)
+    socket.once('connect', () => finish(true))
+    socket.once('timeout', () => finish(false))
+    socket.once('error', () => finish(false))
+  })
+}
 
 export const registerSettingsIpc = (): void => {
   handle('getVersion', () => app.getVersion())
@@ -77,5 +105,11 @@ export const registerSettingsIpc = (): void => {
 
   handle('reprobeShares', (_event, category: 'lxt' | 'pl', keys?: string[]) =>
     reprobeCategoryShares(category, keys),
+  )
+
+  handle(
+    'probeHost',
+    (_event, host: string, port?: number, timeoutMs?: number) =>
+      probeTcpHost(host, port, timeoutMs),
   )
 }
