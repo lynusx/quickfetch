@@ -3737,7 +3737,9 @@ const ledgerTests = async () => {
         }
       }
 
-      if (path.endsWith('/NG')) {
+      const normalized = path.replaceAll('\\', '/')
+
+      if (normalized.endsWith('/NG')) {
         return {
           status: 'ok' as const,
           dirs: [],
@@ -3745,13 +3747,13 @@ const ledgerTests = async () => {
           elapsedMs: 1,
         }
       }
-      if (path.endsWith('/8')) {
+      if (normalized.endsWith('/8')) {
         return { status: 'ok' as const, dirs: ['NG'], files: [], elapsedMs: 1 }
       }
-      if (path.endsWith('/白班')) {
+      if (normalized.endsWith('/白班')) {
         return { status: 'ok' as const, dirs: ['8'], files: [], elapsedMs: 1 }
       }
-      if (path.endsWith('/20261104')) {
+      if (normalized.endsWith('/20261104')) {
         return {
           status: 'ok' as const,
           dirs: ['白班'],
