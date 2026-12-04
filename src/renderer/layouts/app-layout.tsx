@@ -7,20 +7,22 @@ import {
   useState,
 } from 'react'
 import { AppShell, Center, Loader, useAppShellResize } from '@mantine/core'
-import { useHotkeys, useLocalStorage } from '@mantine/hooks'
+import { useHotkeys } from '@mantine/hooks'
 import { Outlet } from 'react-router'
 
+import { SIDEBAR_WIDTH_RANGE } from '@shared/ipc'
 import { PageTransitionProvider } from '@/components/page-shell/page-transition-context'
+import {
+  selectPreferences,
+  useSettingsStore,
+} from '@/features/settings/settingsStore'
 import { AppSidebar } from './app-sidebar'
 import classes from './app-layout.module.css'
 
-const SIDEBAR_DEFAULT_WIDTH = 220
-const SIDEBAR_MAX_WIDTH = 360
+const SIDEBAR_DEFAULT_WIDTH = SIDEBAR_WIDTH_RANGE.default
+const SIDEBAR_MAX_WIDTH = SIDEBAR_WIDTH_RANGE.max
 const SIDEBAR_COLLAPSED_WIDTH = 64
-const SIDEBAR_COMPACT_THRESHOLD = 100
-
-const SIDEBAR_COLLAPSED_STORAGE_KEY = 'quickfetch.sidebar.collapsed'
-const SIDEBAR_WIDTH_STORAGE_KEY = 'quickfetch.sidebar.width'
+const SIDEBAR_COMPACT_THRESHOLD = SIDEBAR_WIDTH_RANGE.min
 
 const clampExpandedWidth = (value: number): number => {
   if (!Number.isFinite(value)) return SIDEBAR_DEFAULT_WIDTH
@@ -47,25 +49,15 @@ const PageLoader = () => (
  * - Main 占满剩余视口高度，内嵌 Suspense 边界，切页懒加载时侧边栏保持稳定不闪烁。
  */
 const LayoutPage = () => {
-  const [collapsed, setCollapsed] = useLocalStorage<boolean>({
-    key: SIDEBAR_COLLAPSED_STORAGE_KEY,
-    defaultValue: false,
-    getInitialValueInEffect: false,
-  })
-
-  const [storedWidth, setStoredWidth] = useLocalStorage<number>({
-    key: SIDEBAR_WIDTH_STORAGE_KEY,
-    defaultValue: SIDEBAR_DEFAULT_WIDTH,
-    getInitialValueInEffect: false,
-    deserialize: (value) =>
-      value === undefined
-        ? SIDEBAR_DEFAULT_WIDTH
-        : clampExpandedWidth(Number(value)),
-  })
+  const hydrated = useSettingsStore((state) => state.settings !== null)
+  const { sidebarCollapsed: collapsed, sidebarWidth: storedWidth } =
+    useSettingsStore(selectPreferences)
+  const savePreferences = useSettingsStore((state) => state.savePreferences)
 
   const expandedWidth = clampExpandedWidth(storedWidth)
   const [previewCompact, setPreviewCompact] = useState<boolean | null>(null)
   const wasPointerDraggingRef = useRef(false)
+  const syncedHydratedRef = useRef(false)
 
   const initialSizes = useMemo(
     () => ({
@@ -106,21 +98,22 @@ const LayoutPage = () => {
         navbar > SIDEBAR_COLLAPSED_WIDTH &&
         navbar < SIDEBAR_COMPACT_THRESHOLD
       ) {
-        setCollapsed(false)
-        setStoredWidth(SIDEBAR_COMPACT_THRESHOLD)
+        void savePreferences({
+          sidebarCollapsed: false,
+          sidebarWidth: SIDEBAR_COMPACT_THRESHOLD,
+        })
         resize.navbar.setSize(SIDEBAR_COMPACT_THRESHOLD)
         return
       }
 
       if (navbar < SIDEBAR_COMPACT_THRESHOLD) {
-        setCollapsed(true)
+        void savePreferences({ sidebarCollapsed: true })
         resize.navbar.setSize(SIDEBAR_COLLAPSED_WIDTH)
         return
       }
 
       const clamped = clampExpandedWidth(navbar)
-      setCollapsed(false)
-      setStoredWidth(clamped)
+      void savePreferences({ sidebarCollapsed: false, sidebarWidth: clamped })
       if (clamped !== navbar) {
         resize.navbar.setSize(clamped)
       }
@@ -132,6 +125,13 @@ const LayoutPage = () => {
   useEffect(() => {
     wasPointerDraggingRef.current = isDraggingNavbar
   }, [isDraggingNavbar])
+
+  // settings.json 异步加载完成后，同步一次已持久化的侧边栏宽度/折叠态
+  useEffect(() => {
+    if (!hydrated || syncedHydratedRef.current) return
+    syncedHydratedRef.current = true
+    resize.navbar.setSize(collapsed ? SIDEBAR_COLLAPSED_WIDTH : expandedWidth)
+  }, [collapsed, expandedWidth, hydrated, resize.navbar])
 
   // 屏蔽 Mantine 原生 resizeHandle 双击触发的 reset()，边框线仅保留拖拽与键盘微调
   const appShellResize = useMemo(
@@ -147,14 +147,17 @@ const LayoutPage = () => {
 
   const toggleCollapsed = useCallback(() => {
     const nextCollapsed = !collapsed
-    setCollapsed(nextCollapsed)
     if (nextCollapsed) {
+      void savePreferences({ sidebarCollapsed: true })
       resize.navbar.setSize(SIDEBAR_COLLAPSED_WIDTH)
       return
     }
-    setStoredWidth(SIDEBAR_DEFAULT_WIDTH)
+    void savePreferences({
+      sidebarCollapsed: false,
+      sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+    })
     resize.navbar.setSize(SIDEBAR_DEFAULT_WIDTH)
-  }, [collapsed, resize.navbar, setCollapsed, setStoredWidth])
+  }, [collapsed, resize.navbar, savePreferences])
 
   useHotkeys([['mod+B', toggleCollapsed]])
 

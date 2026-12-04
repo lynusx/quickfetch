@@ -20,6 +20,7 @@ import {
 } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import {
   getAllAvailableTimes,
   getAllPaddedTimes,
@@ -97,10 +98,12 @@ export interface ScanScopeMachineView {
 }
 
 export interface CreateScanScopeOptions {
-  /** 测试注入内存存储；浏览器默认走 window.localStorage */
+  /** 测试注入内存存储；不传时默认使用内存存储（生产单例由 settings.json 持久化） */
   storage?: StateStorage
   /** 测试注入时钟；默认取当前系统时间 */
   now?: () => Date
+  /** 类型选择变更回调，供生产单例同步回写到 settings.json */
+  onTypesChange?: (types: string[]) => void
 }
 
 const createMemoryStorage = (): StateStorage => {
@@ -115,18 +118,6 @@ const createMemoryStorage = (): StateStorage => {
       map.delete(name)
     },
   }
-}
-
-const resolveDefaultStorage = (): StateStorage => {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage
-    }
-  } catch {
-    // 无浏览器存储时回退内存实例
-  }
-
-  return createMemoryStorage()
 }
 
 const plantOfCompositeKey = (key: string): string => {
@@ -370,7 +361,7 @@ export const createScanScope = (
   const meta = SCAN_CATEGORY_META[category]
   const plantOf = plantResolverOf(category)
   const now = options.now ?? (() => new Date())
-  const storage = options.storage ?? resolveDefaultStorage()
+  const storage = options.storage ?? createMemoryStorage()
 
   let dateSeeded = false
   let levelsSeeded = false
@@ -397,6 +388,15 @@ export const createScanScope = (
       { name: `filter:${category}` },
     ),
   )
+
+  if (options.onTypesChange) {
+    const notifyTypes = options.onTypesChange
+    store.subscribe((state, prevState) => {
+      if (state.types !== prevState.types) {
+        notifyTypes(state.types)
+      }
+    })
+  }
 
   const availableSlots = (
     shift: ScanShift = store.getState().shift,
@@ -732,8 +732,70 @@ export const createScanScope = (
 
 const scopes: Partial<Record<ScanCategory, ScanScope>> = {}
 
+const sameStringList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((item, index) => item === b[index])
+
+const createPersistedScope = (category: ScanCategory): ScanScope => {
+  let hydrating = false
+  let hydrated = false
+  let touchedByUser = false
+
+  const scope = createScanScope(category, {
+    onTypesChange: (nextTypes) => {
+      if (hydrating) return
+      touchedByUser = true
+
+      const currentSettings = useSettingsStore.getState().settings
+      if (!currentSettings) return
+
+      const currentMap = currentSettings.preferences.scanSelectedTypes
+      const existing = currentMap[category] ?? []
+      if (sameStringList(existing, nextTypes)) return
+
+      const nextMap = { ...currentMap }
+      if (nextTypes.length > 0) {
+        nextMap[category] = nextTypes
+      } else {
+        delete nextMap[category]
+      }
+
+      void useSettingsStore
+        .getState()
+        .savePreferences({ scanSelectedTypes: nextMap })
+    },
+  })
+
+  const tryHydrate = (settings: AppSettings | null): void => {
+    if (hydrated || !settings) return
+    hydrated = true
+    if (touchedByUser) return
+
+    const saved = settings.preferences.scanSelectedTypes[category]
+    if (!saved || saved.length === 0) return
+
+    hydrating = true
+    try {
+      scope.setTypes(saved)
+    } finally {
+      hydrating = false
+    }
+  }
+
+  tryHydrate(useSettingsStore.getState().settings)
+  if (!hydrated) {
+    const unsubscribe = useSettingsStore.subscribe((state) => {
+      if (state.settings) {
+        tryHydrate(state.settings)
+        unsubscribe()
+      }
+    })
+  }
+
+  return scope
+}
+
 export const scanScopeOf = (category: ScanCategory): ScanScope =>
-  (scopes[category] ??= createScanScope(category))
+  (scopes[category] ??= createPersistedScope(category))
 
 /** 工作区与摘要条共用的窄订阅视图 */
 export const useScanScopeView = (

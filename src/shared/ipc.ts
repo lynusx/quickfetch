@@ -633,6 +633,12 @@ export const EXCEL_LAYOUT_GROUP_SIZE_RANGE = {
   step: 1,
 } as const
 
+export const SIDEBAR_WIDTH_RANGE = {
+  min: 100,
+  max: 360,
+  default: 220,
+} as const
+
 export interface AppPreferences {
   /** 界面明暗主题 */
   appearance: ThemeAppearance
@@ -661,6 +667,12 @@ export interface AppPreferences {
   debugLogEnabled: boolean
   /** 启动后是否自动检查更新；关闭后只能手动检查，默认开启 */
   updateAutoCheckEnabled: boolean
+  /** 侧边栏是否折叠为图标态 */
+  sidebarCollapsed: boolean
+  /** 侧边栏展开时的记忆宽度（px） */
+  sidebarWidth: number
+  /** 各扫描类别上次勾选的不良类型清单 */
+  scanSelectedTypes: Partial<Record<ScanCategory, string[]>>
 }
 
 /**
@@ -680,6 +692,9 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   copyBatchSize: 5,
   debugLogEnabled: false,
   updateAutoCheckEnabled: true,
+  sidebarCollapsed: false,
+  sidebarWidth: SIDEBAR_WIDTH_RANGE.default,
+  scanSelectedTypes: {},
 }
 
 /**

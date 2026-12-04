@@ -313,5 +313,5 @@ let excelHistoryStore: ExcelHistoryStore | null = null
 
 export const getExcelHistoryStore = (): ExcelHistoryStore =>
   (excelHistoryStore ??= createExcelHistoryStore(
-    join(app.getPath('userData'), 'excel-history'),
+    join(app.getPath('userData'), 'history', 'excel'),
   ))
