@@ -113,14 +113,15 @@ export const PageShell = ({
         </ScrollArea>
       )}
       {footer ? (
-        <Box
-          className={classes.footer}
-          maw={contentMaxWidth}
-          mx={contentMaxWidth ? 'auto' : undefined}
-          px="md"
-        >
-          {footer}
-        </Box>
+        <PageTransitionItem className={classes.footer}>
+          <Box
+            maw={contentMaxWidth}
+            mx={contentMaxWidth ? 'auto' : undefined}
+            px="md"
+          >
+            {footer}
+          </Box>
+        </PageTransitionItem>
       ) : null}
     </Box>
   </Box>

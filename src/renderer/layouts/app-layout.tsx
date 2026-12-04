@@ -1,17 +1,9 @@
-import {
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppShell, Center, Loader, useAppShellResize } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
-import { Outlet } from 'react-router'
 
 import { SIDEBAR_WIDTH_RANGE } from '@shared/ipc'
-import { PageTransitionProvider } from '@/components/page-shell/page-transition-context'
+import { PageTransitionOutlet } from '@/components/page-shell/page-transition-context'
 import {
   selectPreferences,
   useSettingsStore,
@@ -192,11 +184,7 @@ const LayoutPage = () => {
         />
       </AppShell.Navbar>
       <AppShell.Main className={classes.main}>
-        <PageTransitionProvider>
-          <Suspense fallback={<PageLoader />}>
-            <Outlet />
-          </Suspense>
-        </PageTransitionProvider>
+        <PageTransitionOutlet fallback={<PageLoader />} />
       </AppShell.Main>
     </AppShell>
   )
