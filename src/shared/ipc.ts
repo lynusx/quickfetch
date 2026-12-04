@@ -101,38 +101,11 @@ export const DEFAULT_AOI_IMAGE_KIND: AoiImageKind = 'whole'
  */
 export type AoiSide = 'all' | 'front' | 'back'
 
-export const AOI_SIDE_LABEL: Record<AoiSide, string> = {
-  all: '全部',
-  front: '正面',
-  back: '背面',
-}
-
 export const aoiSideOfName = (name: string): AoiSide | null => {
   if (name.includes('正检')) return 'front'
   if (name.includes('背检')) return 'back'
 
   return null
-}
-
-/** 复合键「厂区/机台」→ 检测面；键里没有斜杠时按整串判 */
-export const aoiSideOfKey = (key: string): AoiSide | null => {
-  const index = key.indexOf('/')
-
-  return aoiSideOfName(index === -1 ? key : key.slice(index + 1))
-}
-
-/**
- * 一组机台键的检测面：全正面 → front，全背面 → back，
- * 混选、空集或名字里认不出 → all。
- */
-export const aoiSideOfMachines = (keys: string[]): AoiSide => {
-  const sides = new Set(keys.map(aoiSideOfKey))
-
-  if (sides.size !== 1) return 'all'
-
-  const [only] = sides
-
-  return only === 'front' || only === 'back' ? only : 'all'
 }
 
 /** 森标 AOI 班次目录映射；参数与历史里仍保存「白班/夜班」 */
@@ -146,8 +119,6 @@ export const PL_FIXED = { matting: 'Matting', fail: 'Fail' } as const
 
 /** 利珀的缺陷等级，全部可选 */
 export const PL_LEVELS = ['A', 'B', 'C'] as const
-
-export type PlLevel = (typeof PL_LEVELS)[number]
 
 /** 偏好里能调数值的四项，用来标注「被环境变量接管」 */
 export type PreferenceKey =

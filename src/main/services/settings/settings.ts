@@ -545,16 +545,6 @@ export const createCategoryEntryActions = (
     })
   }
 
-  /** 扫描过程中异步回写单台共享名；失败只记日志，不中断扫描 */
-  const rememberShareSafe = async (
-    category: 'lxt' | 'pl',
-    key: string,
-    share: ShareState,
-    host: string,
-  ): Promise<void> => {
-    await rememberSharesSafe(category, [{ key, share, host }])
-  }
-
   /** 批量安全回写共享探测结果；失败只记日志，不中断扫描 */
   const rememberSharesSafe = async (
     category: 'lxt' | 'pl',
@@ -611,7 +601,6 @@ export const createCategoryEntryActions = (
     setupEntry,
     refreshEntry,
     rememberShares,
-    rememberShareSafe,
     rememberSharesSafe,
     reprobeShares,
   }
@@ -668,14 +657,6 @@ export const setupEntryRoot = (
 export const refreshEntryMachines = (
   category: ScanCategory,
 ): Promise<EntrySetupResult> => defaultEntryActions().refreshEntry(category)
-
-export const rememberCategoryShare = (
-  category: 'lxt' | 'pl',
-  key: string,
-  share: ShareState,
-  host: string,
-): Promise<void> =>
-  defaultEntryActions().rememberShareSafe(category, key, share, host)
 
 export const rememberCategoryShares = (
   category: 'lxt' | 'pl',

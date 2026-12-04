@@ -57,11 +57,3 @@ export const ENTRY_DESCRIPTORS = {
     ),
   } satisfies ShortcutEntryDescriptor<AoiMachine>,
 } as const
-
-export type EntryCategory = keyof typeof ENTRY_DESCRIPTORS
-
-export const ENTRY_CATEGORIES = [
-  'lxt',
-  'pl',
-  'aoi',
-] as const satisfies readonly EntryCategory[]

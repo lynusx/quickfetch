@@ -48,9 +48,6 @@ export const startCopy = (
 export const getCopyRunner = (id: string): CopyTaskRunner | null =>
   runners.get(id)
 
-export const getCopyTask = (id: string): CopyTask | null =>
-  runners.get(id)?.snapshot() ?? null
-
 /** 同一扫描任务正在进行/待开始的复制；主进程启动前用它做互斥 */
 export const getActiveCopyForScan = (scanTaskId: string): CopyTask | null =>
   runners
