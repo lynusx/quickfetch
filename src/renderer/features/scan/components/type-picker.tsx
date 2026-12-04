@@ -5,7 +5,6 @@ import {
   Autocomplete,
   Box,
   Button,
-  CheckboxIndicator,
   Collapse,
   Group,
   Modal,
@@ -22,8 +21,9 @@ import { useDisclosure } from '@mantine/hooks'
 import { Field } from '@/components/field'
 import {
   TreeGroupRow,
-  getTreeSelectClassNames,
+  TreeLeafRow,
   treeSelectClasses,
+  useTreeSelectState,
 } from '@/components/tree-select'
 import { useSettingsStore } from '@/features/settings'
 import type { ScanCategory } from '@shared/ipc'
@@ -74,8 +74,14 @@ const TypePicker = ({ category }: TypePickerProps) => {
 
   const selectedTypes = scope.useSlice((state) => state.types)
 
-  const [expandedValues, setExpandedValues] = useState<string[]>([])
-  const [searchValue, setSearchValue] = useState('')
+  const hasValue = selectedTypes.length > 0
+  const {
+    expandedValues,
+    setExpandedValues,
+    searchValue,
+    setSearchValue,
+    treeClassNames,
+  } = useTreeSelectState(hasValue)
   const [editOpen, { open: openEditModal, close: closeEdit }] =
     useDisclosure(false)
   const [newType, setNewType] = useState('')
@@ -288,14 +294,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
       )
     }
 
-    return (
-      <div className={treeSelectClasses.treeRow}>
-        <CheckboxIndicator checked={checked} size="18px" />
-        <Text span fz="sm" truncate style={{ flex: 1, minWidth: 0 }}>
-          {node.label}
-        </Text>
-      </div>
-    )
+    return <TreeLeafRow label={node.label} checked={checked} />
   }
 
   const renderEditablePill = (type: string) => (
@@ -330,10 +329,6 @@ const TypePicker = ({ category }: TypePickerProps) => {
       </Pill>
     </Tooltip>
   )
-
-  const hasValue = selectedTypes.length > 0
-  const isSearching = searchValue.length > 0
-  const treeClassNames = getTreeSelectClassNames(hasValue, isSearching)
 
   return (
     <>

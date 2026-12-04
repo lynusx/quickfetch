@@ -60,7 +60,7 @@ let archive: TaskArchive | null = null
  */
 export const getArchive = (): TaskArchive => {
   archive ??= createTaskArchive({
-    dir: join(app.getPath('userData'), 'history'),
+    dir: join(app.getPath('userData'), 'history', 'scan'),
     live: {
       task: (id) => tasks.get(id)?.snapshot() ?? null,
       images: (id) => tasks.get(id)?.getImages() ?? null,

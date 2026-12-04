@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useDebouncedCallback } from '@mantine/hooks'
 import { useShallow } from 'zustand/react/shallow'
 
 import type { CopyTask, ScanCategory, ScanTask } from '@shared/ipc'
@@ -232,13 +233,14 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
     setError,
   ])
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void refreshPreview()
-    }, 250)
+  const scheduleRefreshPreview = useDebouncedCallback(() => {
+    void refreshPreview()
+  }, 250)
 
-    return () => window.clearTimeout(timer)
-  }, [refreshPreview])
+  useEffect(() => {
+    scheduleRefreshPreview()
+    return () => scheduleRefreshPreview.cancel()
+  }, [refreshPreview, scheduleRefreshPreview])
 
   const handlePickTarget = useCallback(async (): Promise<string | null> => {
     const picked = await window.electronAPI.pickDirectory({

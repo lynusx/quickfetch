@@ -325,12 +325,6 @@ export const initLogger = async (options: {
   active = instance
 
   try {
-    await mkdir(dir, { recursive: true })
-  } catch {
-    // 目录建不出来时继续创建实例；写盘会失败一次并提示一次
-  }
-
-  try {
     await pruneOldLogs(dir, localDayKey(new Date()), instance.retentionDays)
   } catch {
     // 清理失败不影响本次运行

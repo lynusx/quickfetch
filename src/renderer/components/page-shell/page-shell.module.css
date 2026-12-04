@@ -40,8 +40,8 @@
 }
 
 .viewport {
-  scroll-padding-top: var(--mantine-spacing-md);
-  scroll-padding-bottom: var(--mantine-spacing-md);
+  scroll-padding-top: var(--mantine-spacing-sm);
+  scroll-padding-bottom: var(--mantine-spacing-sm);
 }
 
 /* 让空态/引导态可以在滚动视口内通过 flex: 1 自然垂直居中，无需硬编码 calc(100vh - ...) */
@@ -87,6 +87,16 @@
   min-width: 0;
 }
 
-.pageEnter {
-  animation: app-page-enter 160ms cubic-bezier(0.2, 0, 0, 1) both;
+.transitionItem {
+  transition: opacity 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.transitionItem[data-phase='exiting'] {
+  opacity: 0;
+  transition-duration: 90ms;
+  pointer-events: none;
+}
+
+.transitionItem[data-phase='entering'] {
+  animation: app-fade-enter 140ms cubic-bezier(0.2, 0, 0, 1) both;
 }

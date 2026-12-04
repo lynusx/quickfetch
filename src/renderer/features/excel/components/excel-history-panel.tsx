@@ -243,11 +243,7 @@ const ExcelHistoryPanel = () => {
 
           {!loading && items.length > 0 ? (
             <Box className={historyClasses.list}>
-              <ScrollArea
-                type="auto"
-                scrollbarSize={6}
-                style={{ flex: 1, minHeight: 0 }}
-              >
+              <ScrollArea scrollbarSize={6} style={{ flex: 1, minHeight: 0 }}>
                 {items.map((item) => {
                   const restoring = loadingRecordId === item.id
                   const deleting = deletingId === item.id

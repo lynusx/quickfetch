@@ -33,6 +33,11 @@ import {
   isInstallingUpdate,
 } from './services/update'
 import { getArchive, persistUnfinished } from './services/scanner'
+import {
+  cleanupLegacyChromiumFiles,
+  migrateLegacyHistoryDirs,
+  resolveSessionDataDir,
+} from './utils/runtimePaths'
 
 // electron-vite 在开发模式下注入渲染层 dev server 地址
 const rendererDevUrl = process.env['ELECTRON_RENDERER_URL']
@@ -179,6 +184,10 @@ const createWindow = (): BrowserWindow => {
 // 必须在 app ready 之前设置
 app.commandLine.appendSwitch('lang', 'zh-CN')
 
+// 将 Chromium 内核缓存与 Profile 迁出 userData，保持 userData 目录只含应用自身数据
+// 必须在 app ready 之前设置
+app.setPath('sessionData', resolveSessionDataDir())
+
 // 只记录，不主动退出：现场工具宁可继续跑，也不要因为一次异常直接消失。
 // initLogger 之前 logger 是 no-op，这段时间的异常仍会出现在终端。
 process.on('uncaughtException', (error) => {
@@ -220,6 +229,11 @@ if (!hasSingleInstanceLock) {
     if (process.platform === 'darwin' && !appIcon.isEmpty()) {
       app.dock?.setIcon(appIcon)
     }
+
+    // 清理老版本遗留在 userData 根目录的 Chromium 缓存并迁移旧版历史目录结构
+    const userDataDir = app.getPath('userData')
+    await cleanupLegacyChromiumFiles(userDataDir)
+    await migrateLegacyHistoryDirs(userDataDir)
 
     // 先按已落盘的开关初始化日志与外观（明暗主题与缩放），首屏窗口即按目标主题底色创建
     const settings = await readSettings().catch(() => null)

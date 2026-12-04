@@ -138,16 +138,6 @@ const toStatus = (error: unknown): DirReadStatus => {
 export const isNetworkError = (status: DirReadStatus): boolean =>
   status === 'unreachable'
 
-/**
- * 判断是否「这台机器压根没读通」。
- *
- * 与 isNetworkError 的区别：unreadable 多半是没认证，接回网络解决不了，
- * 所以不进断网熔断（否则整批没认证的机台会把任务暂停掉）。
- * 但界面上它必须算「不可访问」，不能像 missing 那样混进「目录不存在」。
- */
-export const isInaccessible = (status: DirReadStatus): boolean =>
-  status === 'unreachable' || status === 'denied' || status === 'unreadable'
-
 const compareName = (a: string, b: string): number =>
   a.localeCompare(b, 'zh-CN', { numeric: true })
 

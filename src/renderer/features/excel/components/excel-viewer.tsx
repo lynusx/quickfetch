@@ -19,6 +19,7 @@ import {
   Text,
 } from '@mantine/core'
 import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
+import { useDisclosure } from '@mantine/hooks'
 
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
 import SheetFilterPanel from './sheet-filter-panel'
@@ -55,11 +56,12 @@ const ExcelViewer = () => {
 
   const fileId = file?.id ?? null
   const [prevFileId, setPrevFileId] = useState<string | null>(fileId)
-  const [filterExpanded, setFilterExpanded] = useState(false)
+  const [filterExpanded, { open: openFilter, close: closeFilter }] =
+    useDisclosure(false)
 
   if (fileId !== prevFileId) {
     setPrevFileId(fileId)
-    setFilterExpanded(false)
+    closeFilter()
   }
 
   useEffect(() => {
@@ -99,7 +101,7 @@ const ExcelViewer = () => {
       <Stack gap="md" miw={0} style={{ flex: 1, minHeight: 0 }}>
         <SheetFilterPanel
           expanded={filterExpanded}
-          onExpandedChange={setFilterExpanded}
+          onExpandedChange={(next) => (next ? openFilter() : closeFilter())}
         />
 
         <Panel
@@ -114,7 +116,9 @@ const ExcelViewer = () => {
             icon={<Table2 size={14} strokeWidth={1.75} />}
             title={
               <Group gap="xs" wrap="nowrap">
-                <span>解析结果</span>
+                <Text span inherit>
+                  解析结果
+                </Text>
                 {hasResultData && sheet ? (
                   <Text span fz="sm" fw={400} c="dimmed" className="tabular">
                     {sheet.rowCount} 行 × {sheet.colCount} 列

@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { ChevronDown, Filter, Layers, LayoutGrid, Table2 } from 'lucide-react'
 import {
   Box,
   Button,
-  CheckboxIndicator,
   Collapse,
   Group,
   NumberInput,
@@ -23,8 +22,9 @@ import { SummaryHoverCard } from '@/components/summary-hover-card'
 import type { SummaryDetailItem } from '@/components/summary-hover-card'
 import {
   TreeGroupRow,
-  getTreeSelectClassNames,
+  TreeLeafRow,
   treeSelectClasses,
+  useTreeSelectState,
 } from '@/components/tree-select'
 import { selectPreferences, useSettingsStore } from '@/features/settings'
 import {
@@ -63,8 +63,14 @@ const FlatTreeSelectField = ({
   nothingFoundMessage,
   ariaLabel,
 }: FlatTreeSelectFieldProps) => {
-  const [expandedValues, setExpandedValues] = useState<string[]>([allNodeValue])
-  const [searchValue, setSearchValue] = useState('')
+  const hasValue = value.length > 0
+  const {
+    expandedValues,
+    setExpandedValues,
+    searchValue,
+    setSearchValue,
+    treeClassNames,
+  } = useTreeSelectState(hasValue, [allNodeValue])
 
   const selectedSet = useMemo(() => new Set(value), [value])
 
@@ -126,19 +132,8 @@ const FlatTreeSelectField = ({
       )
     }
 
-    return (
-      <div className={treeSelectClasses.treeRow}>
-        <CheckboxIndicator checked={checked} size="18px" />
-        <Text span fz="sm" truncate style={{ flex: 1, minWidth: 0 }}>
-          {node.label}
-        </Text>
-      </div>
-    )
+    return <TreeLeafRow label={node.label} checked={checked} />
   }
-
-  const hasValue = value.length > 0
-  const isSearching = searchValue.length > 0
-  const treeClassNames = getTreeSelectClassNames(hasValue, isSearching)
 
   return (
     <Field

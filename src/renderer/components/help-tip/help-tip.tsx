@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { CircleHelp } from 'lucide-react'
 import { ActionIcon, Popover, Text } from '@mantine/core'
+import { useDisclosure, useTimeout } from '@mantine/hooks'
 
 interface HelpTipProps {
   /** 卡片标题，同时作为触发按钮的无障碍名字 */
@@ -15,36 +16,34 @@ interface HelpTipProps {
  * 同时支持鼠标悬停、点击切换与键盘 Enter/Escape，兼顾高频查看与无障碍访问。
  */
 export const HelpTip = ({ title, children }: HelpTipProps) => {
-  const [opened, setOpened] = useState(false)
+  const [opened, { open, close }] = useDisclosure(false)
   const [pinned, setPinned] = useState(false)
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const clearCloseTimer = () => {
-    if (closeTimerRef.current !== null) {
-      clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = null
-    }
-  }
+  const { start: scheduleClose, clear: clearCloseTimer } = useTimeout(
+    close,
+    180,
+  )
 
   const handleMouseEnter = () => {
     clearCloseTimer()
-    setOpened(true)
+    open()
   }
 
   const handleMouseLeave = () => {
     if (pinned) return
     clearCloseTimer()
-    closeTimerRef.current = setTimeout(() => {
-      setOpened(false)
-    }, 180)
+    scheduleClose()
   }
 
   return (
     <Popover
       opened={opened}
       onChange={(next) => {
-        setOpened(next)
-        if (!next) setPinned(false)
+        if (next) {
+          open()
+        } else {
+          close()
+          setPinned(false)
+        }
       }}
       width={300}
       shadow="md"
@@ -66,7 +65,8 @@ export const HelpTip = ({ title, children }: HelpTipProps) => {
             clearCloseTimer()
             setPinned((prev) => {
               const next = !prev
-              setOpened(next)
+              if (next) open()
+              else close()
               return next
             })
           }}

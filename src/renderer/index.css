@@ -18,6 +18,20 @@ body {
   background-color: var(--app-shell-bg);
   color: var(--mantine-color-text);
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+/* 仅对输入框、路径/代码、报错提示与表格数据开放文本选中 */
+input,
+textarea,
+[contenteditable='true'],
+code,
+pre,
+.mantine-Code-root,
+.mantine-Alert-root,
+.mantine-Table-td,
+.selectable {
+  user-select: text;
 }
 
 /* 全局应用令牌、基线与共享工具类 */
@@ -79,12 +93,6 @@ body {
 /* 数字统一等宽，进度与统计不会跳动 */
 .tabular {
   font-variant-numeric: tabular-nums;
-}
-
-/* 目录输入框显示绝对路径，跨 scan / copy 共享等宽样式 */
-.dir-input,
-.dir-input input {
-  font-family: var(--mantine-font-family-monospace);
 }
 
 @keyframes app-page-enter {

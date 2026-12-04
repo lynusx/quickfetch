@@ -1,8 +1,15 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react'
-import { Box, Group, Paper, Stack, Text, ThemeIcon, Title } from '@mantine/core'
+import {
+  Box,
+  Group,
+  Paper,
+  Stack,
+  Text,
+  ThemeIcon,
+  Title,
+  useComputedColorScheme,
+} from '@mantine/core'
 import type { BoxProps, PaperProps } from '@mantine/core'
-
-import classes from './panel.module.css'
 
 export type PanelProps = PaperProps &
   Omit<ComponentPropsWithRef<'div'>, keyof PaperProps>
@@ -14,18 +21,27 @@ export const Panel = ({
   children,
   withBorder = false,
   shadow = 'xs',
-  className,
+  bd,
   ...props
-}: PanelProps) => (
-  <Paper
-    withBorder={withBorder}
-    shadow={shadow}
-    className={className ? `${classes.panel} ${className}` : classes.panel}
-    {...props}
-  >
-    {children}
-  </Paper>
-)
+}: PanelProps) => {
+  const colorScheme = useComputedColorScheme('light')
+
+  return (
+    <Paper
+      withBorder={withBorder}
+      shadow={shadow}
+      bd={
+        bd ??
+        (!withBorder && colorScheme === 'dark'
+          ? '1px solid var(--mantine-color-dark-5)'
+          : undefined)
+      }
+      {...props}
+    >
+      {children}
+    </Paper>
+  )
+}
 
 interface PanelHeaderProps {
   title: ReactNode

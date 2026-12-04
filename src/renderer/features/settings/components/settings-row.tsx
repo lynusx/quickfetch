@@ -2,8 +2,6 @@ import type { ReactNode } from 'react'
 import { Box, Group, Text } from '@mantine/core'
 
 import { HelpTip } from '@/components/help-tip/help-tip'
-import { cn } from '@/lib/utils'
-import classes from './settings-row.module.css'
 
 interface SettingsRowProps {
   label: string
@@ -44,7 +42,16 @@ export const SettingsRow = ({
   className,
   controlGrow,
 }: SettingsRowProps) => (
-  <Box className={cn(classes.row, className)} style={{ flexWrap: 'wrap' }}>
+  <Group
+    align="center"
+    justify="space-between"
+    gap="md"
+    wrap="wrap"
+    mih="var(--app-settings-row-min-height)"
+    py="xs"
+    px="md"
+    className={className}
+  >
     <Box miw={0} style={{ flex: '1 1 180px' }}>
       <SettingsLabel label={label} help={help} />
       {description ? (
@@ -65,5 +72,5 @@ export const SettingsRow = ({
         {children}
       </Group>
     ) : null}
-  </Box>
+  </Group>
 )

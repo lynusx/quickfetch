@@ -17,18 +17,17 @@ import {
   Group,
   Loader,
   Progress,
-  RollingNumber,
   Stack,
   Table,
   Text,
   Tooltip,
 } from '@mantine/core'
-import { useReducedMotion } from '@mantine/hooks'
 
 import { Panel } from '@/components/panel'
 import { useCopyTableSelection } from '@/features/copy'
 import type { ScanCategory, ScanTask } from '@shared/ipc'
 
+import { formatMachineKey } from '../machineDisplay'
 import { deriveScanTaskView, elapsedLabel } from '../scanReadModel'
 
 const DOT_COLOR: Record<string, string> = {
@@ -86,7 +85,6 @@ export const ScanTaskPanel = ({
   onCancel,
   onClear,
 }: ScanTaskPanelProps) => {
-  const reducedMotion = useReducedMotion()
   const view = deriveScanTaskView(task)
   const {
     machines,
@@ -182,14 +180,9 @@ export const ScanTaskPanel = ({
                     {progressHeadline}
                   </Text>
                 </Group>
-                <RollingNumber
-                  value={task.progress.percent}
-                  suffix="%"
-                  animationDuration={reducedMotion ? 0 : 150}
-                  tabularNumbers
-                  fz="sm"
-                  fw={700}
-                />
+                <Text className="tabular" fz="sm" fw={700}>
+                  {task.progress.percent}%
+                </Text>
               </Group>
 
               <Progress
@@ -421,7 +414,7 @@ export const ScanTaskPanel = ({
                           size="xs"
                           checked={isChecked}
                           disabled={!hasImages || copyLocked}
-                          aria-label={`选择机台 ${row.machine}`}
+                          aria-label={`选择机台 ${formatMachineKey(category, row.machine)}`}
                           onChange={(event) =>
                             toggleMachine(
                               row.machine,
@@ -432,7 +425,7 @@ export const ScanTaskPanel = ({
                       </Table.Td>
                       <Table.Td>
                         <Text fz="xs" ff="monospace" truncate>
-                          {row.machine}
+                          {formatMachineKey(category, row.machine)}
                         </Text>
                       </Table.Td>
                       <Table.Td>

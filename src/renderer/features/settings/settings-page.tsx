@@ -379,7 +379,9 @@ const SettingsPage = () => {
                 label: (
                   <Group gap={6} wrap="nowrap" justify="center">
                     {APPEARANCE_ICON[value]}
-                    <span>{THEME_APPEARANCE_LABEL[value]}</span>
+                    <Text span inherit>
+                      {THEME_APPEARANCE_LABEL[value]}
+                    </Text>
                   </Group>
                 ),
               }))}

@@ -1,6 +1,0 @@
-/* 浅色模式靠 shadow="xs" 与浅灰画布分离；深色模式阴影几乎不可见，保留极淡边框 */
-.panel {
-  @mixin dark {
-    border: 1px solid var(--mantine-color-dark-5);
-  }
-}

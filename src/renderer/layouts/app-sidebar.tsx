@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import {
   AppShell,
+  Box,
   Divider,
   FloatingIndicator,
   Group,
@@ -22,6 +23,7 @@ import {
   Transition,
   UnstyledButton,
 } from '@mantine/core'
+import { useOs } from '@mantine/hooks'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 
 import { BrandMark } from '@/components/brand-mark/brand-mark'
@@ -31,11 +33,6 @@ import classes from './app-sidebar.module.css'
 
 const LABEL_TRANSITION_DURATION = 150
 const INDICATOR_TRANSITION_DURATION = 180
-
-const TOGGLE_SHORTCUT_LABEL =
-  typeof navigator !== 'undefined' && /mac/i.test(navigator.userAgent)
-    ? '⌘B'
-    : 'Ctrl+B'
 
 interface NavItemConfig {
   label: string
@@ -175,7 +172,7 @@ const NavGroupSection = ({
         }
         mod={{ visible: isActiveInGroup }}
       />
-      <div className={classes.groupHeader}>
+      <Box className={classes.groupHeader}>
         <Transition
           mounted={!collapsed}
           transition="fade"
@@ -208,14 +205,14 @@ const NavGroupSection = ({
             )}
           </Transition>
         ) : null}
-      </div>
+      </Box>
 
       {group.items.map((item) => {
         const isActive = item.to === pathname
         const Icon = item.icon
 
         return (
-          <div key={item.to} ref={itemRefCallbacks[item.to]}>
+          <Box key={item.to} ref={itemRefCallbacks[item.to]}>
             <Tooltip label={item.label} position="right" disabled={!collapsed}>
               <NavLink
                 component={RouterNavLink}
@@ -229,9 +226,14 @@ const NavGroupSection = ({
                     timingFunction="ease"
                   >
                     {(styles) => (
-                      <span className={classes.navLabel} style={styles}>
+                      <Text
+                        component="span"
+                        inherit
+                        className={classes.navLabel}
+                        style={styles}
+                      >
                         {item.label}
-                      </span>
+                      </Text>
                     )}
                   </Transition>
                 }
@@ -240,7 +242,7 @@ const NavGroupSection = ({
                 aria-label={collapsed ? item.label : undefined}
               />
             </Tooltip>
-          </div>
+          </Box>
         )
       })}
     </Stack>
@@ -257,6 +259,8 @@ export const AppSidebar = ({
   onToggleCollapsed,
 }: AppSidebarProps) => {
   const { pathname } = useLocation()
+  const os = useOs()
+  const toggleShortcutLabel = os === 'macos' ? '⌘B' : 'Ctrl+B'
 
   const isSettingsActive = pathname === ROUTES.SETTINGS
 
@@ -267,7 +271,7 @@ export const AppSidebar = ({
       <AppShell.Section className={classes.brandSection}>
         <Group gap="xs" wrap="nowrap" w="100%" miw={0}>
           <Tooltip
-            label={`${toggleLabel} (${TOGGLE_SHORTCUT_LABEL})`}
+            label={`${toggleLabel} (${toggleShortcutLabel})`}
             position={collapsed ? 'right' : 'bottom-start'}
             openDelay={400}
           >
@@ -325,9 +329,14 @@ export const AppSidebar = ({
                   timingFunction="ease"
                 >
                   {(styles) => (
-                    <span className={classes.navLabel} style={styles}>
+                    <Text
+                      component="span"
+                      inherit
+                      className={classes.navLabel}
+                      style={styles}
+                    >
                       设置
-                    </span>
+                    </Text>
                   )}
                 </Transition>
               }

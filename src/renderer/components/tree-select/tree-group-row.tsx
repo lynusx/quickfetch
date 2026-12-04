@@ -1,8 +1,40 @@
 import type { MouseEvent, ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { CheckboxIndicator, Text, UnstyledButton } from '@mantine/core'
+import { Box, CheckboxIndicator, Text, UnstyledButton } from '@mantine/core'
 
 import classes from './tree-select.module.css'
+
+interface TreeLeafRowProps {
+  label: ReactNode
+  checked: boolean
+  /** 机台/时段等编码类节点使用等宽小字号 */
+  mono?: boolean
+  rightSection?: ReactNode
+}
+
+/**
+ * TreeSelect 叶子节点行：统一复选框、截断文本与右侧附加徽章布局。
+ */
+export const TreeLeafRow = ({
+  label,
+  checked,
+  mono = false,
+  rightSection,
+}: TreeLeafRowProps) => (
+  <Box className={classes.treeRow}>
+    <CheckboxIndicator checked={checked} size="18px" />
+    <Text
+      span
+      fz={mono ? 'xs' : 'sm'}
+      ff={mono ? 'monospace' : undefined}
+      truncate
+      style={mono ? undefined : { flex: 1, minWidth: 0 }}
+    >
+      {label}
+    </Text>
+    {rightSection}
+  </Box>
+)
 
 interface TreeGroupRowProps {
   label: ReactNode
@@ -41,7 +73,7 @@ export const TreeGroupRow = ({
   }
 
   return (
-    <div
+    <Box
       className={classes.treeRow}
       onClick={handleGroupClick}
       onMouseDown={handleMouseDown}
@@ -73,6 +105,6 @@ export const TreeGroupRow = ({
       <Text span fz="xs" c="dimmed" className="tabular">
         {selectedCount > 0 ? `${selectedCount}/${totalCount}` : totalCount}
       </Text>
-    </div>
+    </Box>
   )
 }

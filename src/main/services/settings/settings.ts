@@ -27,6 +27,7 @@ import {
   LXT_SHARES,
   PERFORMANCE_PROFILES,
   PREFERENCE_RANGE,
+  SIDEBAR_WIDTH_RANGE,
   THEME_APPEARANCES,
   UI_DENSITIES,
   UI_SCALES,
@@ -37,6 +38,7 @@ import {
 } from '../../../shared/historyLimit'
 import {
   normalizeScanCategory,
+  SCAN_CATEGORIES,
   SCAN_CATEGORY_LABEL,
 } from '../../../shared/scanCategories'
 import { ENTRY_DESCRIPTORS } from '../discovery/categories'
@@ -160,6 +162,34 @@ export const normalizePreferences = (raw: unknown): AppPreferences => {
       typeof merged.updateAutoCheckEnabled === 'boolean'
         ? merged.updateAutoCheckEnabled
         : DEFAULT_PREFERENCES.updateAutoCheckEnabled,
+    sidebarCollapsed: merged.sidebarCollapsed === true,
+    sidebarWidth: (() => {
+      const parsed =
+        typeof merged.sidebarWidth === 'number'
+          ? merged.sidebarWidth
+          : Number(merged.sidebarWidth)
+      if (!Number.isFinite(parsed)) {
+        return DEFAULT_PREFERENCES.sidebarWidth
+      }
+      return Math.min(
+        SIDEBAR_WIDTH_RANGE.max,
+        Math.max(SIDEBAR_WIDTH_RANGE.min, Math.round(parsed)),
+      )
+    })(),
+    scanSelectedTypes: (() => {
+      const rawMap = merged.scanSelectedTypes
+      if (!isRecord(rawMap) || Array.isArray(rawMap)) return {}
+      const result: Partial<Record<ScanCategory, string[]>> = {}
+      for (const category of SCAN_CATEGORIES) {
+        if (category in rawMap) {
+          const list = normalizeTypeCatalog(rawMap[category])
+          if (list.length > 0) {
+            result[category] = list
+          }
+        }
+      }
+      return result
+    })(),
   }
 }
 
@@ -545,16 +575,6 @@ export const createCategoryEntryActions = (
     })
   }
 
-  /** 扫描过程中异步回写单台共享名；失败只记日志，不中断扫描 */
-  const rememberShareSafe = async (
-    category: 'lxt' | 'pl',
-    key: string,
-    share: ShareState,
-    host: string,
-  ): Promise<void> => {
-    await rememberSharesSafe(category, [{ key, share, host }])
-  }
-
   /** 批量安全回写共享探测结果；失败只记日志，不中断扫描 */
   const rememberSharesSafe = async (
     category: 'lxt' | 'pl',
@@ -611,7 +631,6 @@ export const createCategoryEntryActions = (
     setupEntry,
     refreshEntry,
     rememberShares,
-    rememberShareSafe,
     rememberSharesSafe,
     reprobeShares,
   }
@@ -668,14 +687,6 @@ export const setupEntryRoot = (
 export const refreshEntryMachines = (
   category: ScanCategory,
 ): Promise<EntrySetupResult> => defaultEntryActions().refreshEntry(category)
-
-export const rememberCategoryShare = (
-  category: 'lxt' | 'pl',
-  key: string,
-  share: ShareState,
-  host: string,
-): Promise<void> =>
-  defaultEntryActions().rememberShareSafe(category, key, share, host)
 
 export const rememberCategoryShares = (
   category: 'lxt' | 'pl',

@@ -1,6 +1,11 @@
-import type { ScanBranch } from '../../../shared/ipc'
-import { AUTH_HINT, NETWORK_HINT } from '../../../shared/networkHint'
+import type { ScanBranch, ScanCategory } from '../../../shared/ipc'
+import {
+  AUTH_HINT,
+  NETWORK_HINT,
+  networkHintFor,
+} from '../../../shared/networkHint'
 
+import { NETWORK_CODES } from './fsx'
 import type { DirReadResult, DirReadStatus } from './fsx'
 
 /**
@@ -308,7 +313,11 @@ export const describeLeafFailure = (
 export const describeAccessError = (
   error: unknown,
   path: string,
-  options: { noun?: string; permissionSuffix?: string } = {},
+  options: {
+    noun?: string
+    permissionSuffix?: string
+    category?: ScanCategory
+  } = {},
 ): string => {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
   const noun = options.noun ?? '目录'
@@ -321,6 +330,13 @@ export const describeAccessError = (
     return `没有读取「${path}」的权限，请检查${
       options.permissionSuffix ?? '目录访问权限'
     }`
+  }
+
+  if (code && NETWORK_CODES.has(code)) {
+    const hint = options.category
+      ? networkHintFor(options.category)
+      : NETWORK_HINT
+    return `无法访问「${path}」（${code}），${hint}`
   }
 
   return `无法访问「${path}」：${(error as Error)?.message ?? '未知错误'}`

@@ -69,11 +69,7 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
   return (
     <Stack gap={0} w="100%" miw={0} style={{ flex: '1 1 0', minHeight: 0 }}>
       <Box className={classes.tableFrame}>
-        <ScrollArea
-          type="auto"
-          scrollbarSize={8}
-          style={{ flex: 1, minHeight: 0 }}
-        >
+        <ScrollArea scrollbarSize={8} style={{ flex: 1, minHeight: 0 }}>
           <Table highlightOnHover withColumnBorders={false}>
             <Table.Tbody>
               {displayRows.map((row) =>

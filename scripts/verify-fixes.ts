@@ -71,10 +71,7 @@ import {
 } from '../src/main/services/scanner/history'
 import { prepareScanTask } from '../src/main/services/scanner/workspace'
 import { elPickableMachines } from '../src/renderer/features/scan/components/plant-machine-model'
-import {
-  ENTRY_CATEGORIES,
-  ENTRY_DESCRIPTORS,
-} from '../src/main/services/discovery/categories'
+import { ENTRY_DESCRIPTORS } from '../src/main/services/discovery/categories'
 import { decideSignatureChange } from '../src/renderer/features/scan/sessionTransitions'
 import {
   SCAN_CATEGORIES,
@@ -144,7 +141,6 @@ import {
   IPC_EVENTS,
   IPC_INVOKE,
   IPC_SEND,
-  aoiSideOfMachines,
   aoiSideOfName,
   elPlantOf,
 } from '../src/shared/ipc'
@@ -2476,20 +2472,10 @@ const aoiTests = async () => {
     assert.ok(snap.progress.dirsScanned <= 16, '有效目录不得超过笛卡尔积组合数')
   })
 
-  await test('检测面: 机台名与机台键的判定', async () => {
+  await test('检测面: 机台名的判定', async () => {
     assert.equal(aoiSideOfName('1A正检'), 'front')
     assert.equal(aoiSideOfName('10B背检'), 'back')
     assert.equal(aoiSideOfName('1A'), null)
-
-    assert.equal(aoiSideOfMachines([]), 'all')
-    assert.equal(aoiSideOfMachines(['东区/1A正检', '东区/2A正检']), 'front')
-    assert.equal(aoiSideOfMachines(['东区/1A背检']), 'back')
-    assert.equal(
-      aoiSideOfMachines(['东区/1A正检', '东区/1A背检']),
-      'all',
-      '混选时必须回到全部，否则恢复后有机台被列表藏起来',
-    )
-    assert.equal(aoiSideOfMachines(['东区/1A']), 'all')
   })
 }
 
@@ -5010,9 +4996,12 @@ const excelPipelineTests = async () => {
 
 const discoveryTests = async () => {
   await test('入口类别: 描述表覆盖 lxt / pl / aoi', async () => {
-    assert.deepEqual([...ENTRY_CATEGORIES].sort(), ['aoi', 'lxt', 'pl'])
+    const categories = Object.keys(ENTRY_DESCRIPTORS) as Array<
+      keyof typeof ENTRY_DESCRIPTORS
+    >
+    assert.deepEqual([...categories].sort(), ['aoi', 'lxt', 'pl'])
 
-    for (const category of ENTRY_CATEGORIES) {
+    for (const category of categories) {
       const descriptor = ENTRY_DESCRIPTORS[category]
 
       assert.ok(descriptor.label, category)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDebouncedCallback, useTimeout } from '@mantine/hooks'
 
 import { selectPreferences, useSettingsStore } from '@/features/settings'
 import { useToast } from '@/hooks/useToast'
@@ -19,7 +20,10 @@ export const useExcelViewer = () => {
   const [isCopy, setIsCopy] = useState(false)
   const [copied, setCopied] = useState(false)
   const [isExport, setIsExport] = useState(false)
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const { start: scheduleResetCopied, clear: clearResetCopied } = useTimeout(
+    () => setCopied(false),
+    COPIED_FEEDBACK_MS,
+  )
 
   const { copyToClipboard, exportToExcel } = useExcelOperations()
   const { setSheet, file } = useExcelStore()
@@ -41,8 +45,25 @@ export const useExcelViewer = () => {
   const lastSyncedFileIdRef = useRef<string | null>(null)
   const lastSyncedFilterKeyRef = useRef<string>('')
 
+  const syncFilterDebounced = useDebouncedCallback(
+    (
+      fileId: string,
+      filterKey: string,
+      filter: {
+        sheetIndex: number
+        selectedLines: string[]
+        selectedDefects: string[]
+      },
+    ) => {
+      lastSyncedFilterKeyRef.current = filterKey
+      void useExcelHistoryStore.getState().updateFilter(fileId, filter)
+    },
+    FILTER_SYNC_DEBOUNCE_MS,
+  )
+
   useEffect(() => {
     if (!file) {
+      syncFilterDebounced.cancel()
       lastSyncedFileIdRef.current = null
       lastSyncedFilterKeyRef.current = ''
       return
@@ -56,6 +77,7 @@ export const useExcelViewer = () => {
 
     // 切换文件或从历史恢复时的首次状态不触发多余回写
     if (lastSyncedFileIdRef.current !== file.id) {
+      syncFilterDebounced.cancel()
       lastSyncedFileIdRef.current = file.id
       lastSyncedFilterKeyRef.current = filterKey
       return
@@ -63,25 +85,12 @@ export const useExcelViewer = () => {
 
     if (filterKey === lastSyncedFilterKeyRef.current) return
 
-    const fileId = file.id
-    const timer = setTimeout(() => {
-      lastSyncedFilterKeyRef.current = filterKey
-      void useExcelHistoryStore.getState().updateFilter(fileId, {
-        sheetIndex,
-        selectedLines,
-        selectedDefects,
-      })
-    }, FILTER_SYNC_DEBOUNCE_MS)
-
-    return () => clearTimeout(timer)
-  }, [file, sheetIndex, selectedLines, selectedDefects])
-
-  useEffect(
-    () => () => {
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
-    },
-    [],
-  )
+    syncFilterDebounced(file.id, filterKey, {
+      sheetIndex,
+      selectedLines,
+      selectedDefects,
+    })
+  }, [file, sheetIndex, selectedLines, selectedDefects, syncFilterDebounced])
 
   // 处理复制操作
   const handleCopyToClipboard = async (sheet: ExcelSheet) => {
@@ -89,11 +98,8 @@ export const useExcelViewer = () => {
       setIsCopy(true)
       await copyToClipboard(sheet)
       setCopied(true)
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
-      copiedTimerRef.current = setTimeout(() => {
-        setCopied(false)
-        copiedTimerRef.current = null
-      }, COPIED_FEEDBACK_MS)
+      clearResetCopied()
+      scheduleResetCopied()
     } catch (error) {
       showToast(
         '复制失败',

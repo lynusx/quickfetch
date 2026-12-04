@@ -309,11 +309,7 @@ const HistoryPanel = ({
 
           {!loading && visible.length > 0 ? (
             <Box className={classes.list}>
-              <ScrollArea
-                type="auto"
-                scrollbarSize={6}
-                style={{ flex: 1, minHeight: 0 }}
-              >
+              <ScrollArea scrollbarSize={6} style={{ flex: 1, minHeight: 0 }}>
                 {visible.map((item) => {
                   const restoring = loadingTaskId === item.id
                   const deleting = deletingId === item.id
