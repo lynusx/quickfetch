@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { useColorScheme } from '@mantine/hooks'
+import { useColorScheme, useReducedMotion } from '@mantine/hooks'
 
 import type { ThemeAppearance, UiDensity, UiScale } from '@shared/ipc'
 
@@ -13,6 +13,7 @@ export const useResolvedAppearance = (
   ready = true,
 ): 'light' | 'dark' => {
   const systemScheme = useColorScheme('light')
+  const reducedMotion = useReducedMotion()
   const resolved: 'light' | 'dark' =
     appearance === 'system' ? systemScheme : appearance
   const [displayed, setDisplayed] = useState<'light' | 'dark'>(resolved)
@@ -29,9 +30,6 @@ export const useResolvedAppearance = (
   useEffect(() => {
     if (!ready || displayed === resolved) return
 
-    const reducedMotion = window.matchMedia(
-      '(prefers-reduced-motion: reduce)',
-    ).matches
     const startViewTransition = (
       document as Document & {
         startViewTransition?: (cb: () => void) => unknown
@@ -51,7 +49,7 @@ export const useResolvedAppearance = (
         setDisplayed(resolved)
       })
     })
-  }, [displayed, ready, resolved])
+  }, [displayed, ready, reducedMotion, resolved])
 
   return displayed
 }

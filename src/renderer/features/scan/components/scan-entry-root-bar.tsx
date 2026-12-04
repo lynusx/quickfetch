@@ -24,6 +24,7 @@ import {
   TextInput,
   Tooltip,
 } from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
 
 import { useToast } from '@/hooks/useToast'
 import { selectCategoryConfig, useSettingsStore } from '@/features/settings'
@@ -181,7 +182,10 @@ export const ScanEntryRootBar = ({
     runRefresh,
   } = useEntryRootActions(category, onChanged)
 
-  const [open, setOpen] = useState(false)
+  const [
+    open,
+    { open: openPopover, close: closePopover, toggle: togglePopover },
+  ] = useDisclosure(false)
   const isDisabled = disabled || saving
   const configured = Boolean(entryRoot)
   const hasDraftChange =
@@ -201,7 +205,7 @@ export const ScanEntryRootBar = ({
       size="xs"
       disabled={isDisabled}
       onClick={() => {
-        if (!isDisabled) setOpen((prev) => !prev)
+        if (!isDisabled) togglePopover()
       }}
       leftSection={<Monitor size={14} strokeWidth={1.75} />}
       rightSection={<ChevronDown size={12} strokeWidth={1.75} />}
@@ -225,8 +229,12 @@ export const ScanEntryRootBar = ({
     <Popover
       opened={open}
       onChange={(next) => {
-        setOpen(next)
-        if (!next) setDraft(entryRoot ?? '')
+        if (next) {
+          openPopover()
+        } else {
+          closePopover()
+          setDraft(entryRoot ?? '')
+        }
       }}
       width={420}
       position="bottom-end"
@@ -282,7 +290,9 @@ export const ScanEntryRootBar = ({
                 }
               }}
               size="xs"
-              className="dir-input"
+              styles={{
+                input: { fontFamily: 'var(--mantine-font-family-monospace)' },
+              }}
               style={{ flex: '1 1 0', minWidth: 0 }}
             />
             {hasDraftChange ? (
@@ -361,7 +371,7 @@ export const ScanEntrySetupCard = ({
     runRefresh,
   } = useEntryRootActions(category, onChanged)
 
-  const [skippedOpen, setSkippedOpen] = useState(true)
+  const [skippedOpen, { toggle: toggleSkipped }] = useDisclosure(true)
   const [elReachable, setElReachable] = useState<boolean | null>(null)
   const [probingEl, setProbingEl] = useState(false)
 
@@ -444,7 +454,9 @@ export const ScanEntrySetupCard = ({
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') void commitDraft()
                 }}
-                className="dir-input"
+                styles={{
+                  input: { fontFamily: 'var(--mantine-font-family-monospace)' },
+                }}
                 style={{ flex: '1 1 0', minWidth: 0 }}
               />
               {hasDraftChange ? (
@@ -559,15 +571,17 @@ export const ScanEntrySetupCard = ({
                     <ChevronRight size={13} strokeWidth={1.75} />
                   )
                 }
-                onClick={() => setSkippedOpen((value) => !value)}
+                onClick={toggleSkipped}
               >
                 <Group gap={4}>
                   <TriangleAlert size={13} strokeWidth={1.75} />
-                  <span>{skipped.length} 个快捷方式已跳过</span>
+                  <Text span inherit>
+                    {skipped.length} 个快捷方式已跳过
+                  </Text>
                 </Group>
               </Button>
               <Collapse expanded={skippedOpen}>
-                <ScrollArea.Autosize mah={160} type="auto" scrollbarSize={6}>
+                <ScrollArea.Autosize mah={160} scrollbarSize={6}>
                   <Stack gap={4} mt="xs">
                     {skipped.map((item) => (
                       <Group

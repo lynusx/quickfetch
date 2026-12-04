@@ -26,6 +26,7 @@ import {
   TextInput,
   Tooltip,
   Transition,
+  useComputedColorScheme,
 } from '@mantine/core'
 import { useDisclosure, useReducedMotion } from '@mantine/hooks'
 
@@ -41,7 +42,6 @@ import {
 
 import { previewSizeLabel, previewSizeNumeric } from './copyReadModel'
 import { useImageCopy } from './useImageCopy'
-import classes from './sticky-copy-bar.module.css'
 
 interface StickyCopyBarProps {
   category: ScanCategory
@@ -90,6 +90,7 @@ export const StickyCopyBar = ({
     { open: openConfirmOverwrite, close: closeConfirmOverwrite },
   ] = useDisclosure(false)
   const reducedMotion = useReducedMotion()
+  const isDark = useComputedColorScheme('light') === 'dark'
 
   const {
     selectedCount,
@@ -179,8 +180,23 @@ export const StickyCopyBar = ({
         timingFunction="cubic-bezier(0.2, 0, 0, 1)"
       >
         {(transitionStyles) => (
-          <div className={classes.bar} style={transitionStyles}>
-            <Paper shadow="sm" py="sm" px="md" className={classes.card}>
+          <Box style={{ ...transitionStyles, zIndex: 1 }}>
+            <Paper
+              shadow="sm"
+              py="sm"
+              px="md"
+              bg="var(--mantine-color-body)"
+              style={{
+                borderRadius:
+                  'var(--mantine-radius-sm) var(--mantine-radius-sm) 0 0',
+                ...(isDark
+                  ? {
+                      border: '1px solid var(--mantine-color-dark-5)',
+                      borderBottom: 'none',
+                    }
+                  : {}),
+              }}
+            >
               <Box
                 key={copyRunning || copyPaused ? 'progress' : 'idle'}
                 className="app-fade-enter"
@@ -208,9 +224,10 @@ export const StickyCopyBar = ({
                               void handlePickTarget()
                             }
                           }}
-                          className="dir-input"
                           styles={{
                             input: {
+                              fontFamily:
+                                'var(--mantine-font-family-monospace)',
                               cursor: copyBusy ? 'not-allowed' : 'pointer',
                             },
                           }}
@@ -270,11 +287,11 @@ export const StickyCopyBar = ({
                               <Text
                                 component="span"
                                 inherit
-                                className={
-                                  previewing
-                                    ? classes.sizePending
-                                    : classes.sizeValue
-                                }
+                                style={{
+                                  opacity: previewing ? 0.55 : 1,
+                                  transition:
+                                    'opacity 150ms cubic-bezier(0.2, 0, 0, 1)',
+                                }}
                               >
                                 {' · 预估 '}
                                 <RollingNumber
@@ -304,7 +321,7 @@ export const StickyCopyBar = ({
                               <CircleCheck
                                 size={14}
                                 strokeWidth={1.75}
-                                className={classes.doneIcon}
+                                color="var(--mantine-color-green-6)"
                               />
                               <Text fz="sm" c="green" className="tabular">
                                 已复制 {copyTask.progress.copied} 张
@@ -395,15 +412,24 @@ export const StickyCopyBar = ({
                             <Box pt="xs">
                               <ScrollArea.Autosize
                                 mah={160}
-                                type="auto"
                                 scrollbarSize={6}
-                                className={classes.failureList}
+                                bd="1px solid var(--mantine-color-red-light-color)"
+                                bdrs="sm"
+                                bg="var(--mantine-color-red-light)"
                               >
-                                {copyTask.failures.map((failure) => (
+                                {copyTask.failures.map((failure, index) => (
                                   <Stack
                                     key={`${failure.path}-${failure.to}`}
                                     gap={2}
-                                    className={classes.failureRow}
+                                    p="xs"
+                                    style={
+                                      index > 0
+                                        ? {
+                                            borderTop:
+                                              '1px solid var(--mantine-color-default-border)',
+                                          }
+                                        : undefined
+                                    }
                                   >
                                     <Text
                                       fz="xs"
@@ -532,7 +558,7 @@ export const StickyCopyBar = ({
                 )}
               </Box>
             </Paper>
-          </div>
+          </Box>
         )}
       </Transition>
 

@@ -95,12 +95,6 @@ pre,
   font-variant-numeric: tabular-nums;
 }
 
-/* 目录输入框显示绝对路径，跨 scan / copy 共享等宽样式 */
-.dir-input,
-.dir-input input {
-  font-family: var(--mantine-font-family-monospace);
-}
-
 @keyframes app-page-enter {
   from {
     opacity: 0;

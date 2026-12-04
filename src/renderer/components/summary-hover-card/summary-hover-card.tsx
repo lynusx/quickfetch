@@ -31,7 +31,7 @@ export const SummaryHoverCard = ({
     >
       <HoverCard.Target>{children}</HoverCard.Target>
       <HoverCard.Dropdown p="sm">
-        <ScrollArea.Autosize mah={280} type="auto" scrollbarSize={6}>
+        <ScrollArea.Autosize mah={280} scrollbarSize={6}>
           <DataList
             orientation="horizontal"
             size="xs"

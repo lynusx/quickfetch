@@ -1,6 +1,16 @@
 import { NavLink as RouterNavLink } from 'react-router'
 import { ArrowDownToLine, RotateCw } from 'lucide-react'
-import { Indicator, Loader, Text, Tooltip, Transition } from '@mantine/core'
+import {
+  Box,
+  Center,
+  Group,
+  Indicator,
+  Loader,
+  Progress,
+  Text,
+  Tooltip,
+  Transition,
+} from '@mantine/core'
 
 import type { UpdateState } from '@shared/ipc'
 import { ROUTES } from '@/routes/paths'
@@ -93,7 +103,11 @@ export const SidebarUpdateBanner = ({
 
     if (model.phase === 'downloaded') {
       return (
-        <RotateCw size={16} strokeWidth={1.75} className={classes.iconGreen} />
+        <RotateCw
+          size={16}
+          strokeWidth={1.75}
+          color="var(--mantine-color-green-filled)"
+        />
       )
     }
 
@@ -101,7 +115,7 @@ export const SidebarUpdateBanner = ({
       <ArrowDownToLine
         size={16}
         strokeWidth={1.75}
-        className={classes.iconGreen}
+        color="var(--mantine-color-green-filled)"
       />
     )
   }
@@ -115,18 +129,22 @@ export const SidebarUpdateBanner = ({
         data-collapsed={collapsed ? '' : undefined}
         aria-label={model.tooltip}
       >
-        <span className={classes.iconSlot}>
+        <Center component="span" w={16} h={16} inline style={{ flexShrink: 0 }}>
           <Indicator
             inline
             color="green"
             size={7}
             offset={1}
             disabled={!(collapsed && model.showCollapsedDot)}
-            className={classes.iconIndicator}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
             {renderIcon()}
           </Indicator>
-        </span>
+        </Center>
 
         <Transition
           mounted={!collapsed}
@@ -135,13 +153,19 @@ export const SidebarUpdateBanner = ({
           timingFunction="ease"
         >
           {(styles) => (
-            <div className={classes.body} style={styles}>
-              <div className={classes.titleRow}>
+            <Box
+              miw={0}
+              flex={1}
+              ps="sm"
+              style={{ ...styles, overflow: 'hidden' }}
+            >
+              <Group justify="space-between" gap={6} wrap="nowrap" miw={0}>
                 <Text
                   fz="xs"
                   fw={model.phase === 'downloaded' ? 600 : 500}
                   lh={1.35}
-                  className={classes.title}
+                  truncate
+                  miw={0}
                 >
                   {model.title}
                 </Text>
@@ -150,29 +174,36 @@ export const SidebarUpdateBanner = ({
                     fz="xs"
                     fw={600}
                     lh={1.35}
-                    className={`${classes.percent} tabular`}
+                    c="blue"
+                    className="tabular"
+                    style={{ flexShrink: 0 }}
                   >
                     {model.percent}%
                   </Text>
                 ) : null}
-              </div>
+              </Group>
 
               {model.subtitle ? (
-                <Text fz="xs" c="dimmed" lh={1.3} className={classes.subtitle}>
+                <Text fz="xs" c="dimmed" lh={1.3} truncate>
                   {model.subtitle}
                 </Text>
               ) : null}
-            </div>
+            </Box>
           )}
         </Transition>
 
         {!collapsed && model.percent !== undefined ? (
-          <div className={classes.progressTrack} aria-hidden="true">
-            <div
-              className={classes.progressBar}
-              style={{ width: `${model.percent}%` }}
-            />
-          </div>
+          <Progress
+            value={model.percent}
+            size={3}
+            radius={0}
+            color="blue"
+            pos="absolute"
+            left={0}
+            right={0}
+            bottom={0}
+            aria-hidden="true"
+          />
         ) : null}
       </RouterNavLink>
     </Tooltip>

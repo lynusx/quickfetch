@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Building2, RefreshCw } from 'lucide-react'
 import {
   ActionIcon,
   Badge,
   Box,
-  CheckboxIndicator,
   Pill,
   Text,
   Tooltip,
@@ -15,8 +14,9 @@ import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 import { Field } from '@/components/field'
 import {
   TreeGroupRow,
-  getTreeSelectClassNames,
+  TreeLeafRow,
   treeSelectClasses,
+  useTreeSelectState,
 } from '@/components/tree-select'
 import { useSettingsStore } from '@/features/settings'
 import { useToast } from '@/hooks/useToast'
@@ -80,8 +80,14 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
   const { configured, activeMachines, plants, activeGroupTotal } =
     scope.projectMachines(settings)
 
-  const [expandedValues, setExpandedValues] = useState<string[]>([])
-  const [searchValue, setSearchValue] = useState('')
+  const hasValue = selectedMachines.length > 0
+  const {
+    expandedValues,
+    setExpandedValues,
+    searchValue,
+    setSearchValue,
+    treeClassNames,
+  } = useTreeSelectState(hasValue)
 
   const selectedSet = useMemo(
     () => new Set(selectedMachines),
@@ -284,17 +290,18 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
     const isLx = machine ? isLxMachine(machine.name) : false
 
     const leafContent = (
-      <div className={treeSelectClasses.treeRow}>
-        <CheckboxIndicator checked={checked} size="18px" />
-        <Text span fz="xs" ff="monospace" truncate>
-          {node.label}
-        </Text>
-        {isLx ? (
-          <Badge size="xs" variant="light" color="gray" ml="auto">
-            LX
-          </Badge>
-        ) : null}
-      </div>
+      <TreeLeafRow
+        label={node.label}
+        checked={checked}
+        mono
+        rightSection={
+          isLx ? (
+            <Badge size="xs" variant="light" color="gray" ml="auto">
+              LX
+            </Badge>
+          ) : null
+        }
+      />
     )
 
     if (!path) return leafContent
@@ -310,10 +317,6 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
     selectedMachines.length > 0 && plant
       ? `${plantLabel(plant)} ${selectedMachines.length}/${activeGroupTotal}`
       : `0/${activeGroupTotal}`
-
-  const hasValue = selectedMachines.length > 0
-  const isSearching = searchValue.length > 0
-  const treeClassNames = getTreeSelectClassNames(hasValue, isSearching)
 
   if (!configured || activeMachines.length === 0) {
     return (

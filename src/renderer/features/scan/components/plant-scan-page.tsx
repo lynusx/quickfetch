@@ -11,6 +11,7 @@ import {
   Stack,
   Text,
 } from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
 
 import { PageShell } from '@/components/page-shell/page-shell'
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
@@ -93,11 +94,15 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
 
   const taskId = task?.id ?? null
   const [prevTaskId, setPrevTaskId] = useState<string | null>(taskId)
-  const [scopeExpanded, setScopeExpanded] = useState<boolean>(taskId === null)
+  const [
+    scopeExpanded,
+    { open: openScope, close: closeScope, toggle: toggleScope },
+  ] = useDisclosure(taskId === null)
 
   if (taskId !== prevTaskId) {
     setPrevTaskId(taskId)
-    setScopeExpanded(taskId === null)
+    if (taskId === null) openScope()
+    else closeScope()
   }
 
   const locked = busy || copyLocked
@@ -109,7 +114,7 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
 
   const handleRestore = async (item: ScanHistoryItem) => {
     if (locked) return
-    setScopeExpanded(false)
+    closeScope()
     await restoreHistory(item)
   }
 
@@ -216,7 +221,7 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                           data-expanded={isScopeExpanded ? 'true' : undefined}
                         />
                       }
-                      onClick={() => setScopeExpanded((prev) => !prev)}
+                      onClick={toggleScope}
                     >
                       {isScopeExpanded
                         ? '收起'

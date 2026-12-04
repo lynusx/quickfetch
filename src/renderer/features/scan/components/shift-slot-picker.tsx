@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { SunMoon } from 'lucide-react'
-import { CheckboxIndicator, Pill, Text, TreeSelect } from '@mantine/core'
+import { Pill, TreeSelect } from '@mantine/core'
 import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 
 import { Field } from '@/components/field'
 import {
   TreeGroupRow,
-  getTreeSelectClassNames,
+  TreeLeafRow,
   treeSelectClasses,
+  useTreeSelectState,
 } from '@/components/tree-select'
 import type { ScanCategory } from '@shared/ipc'
 
@@ -42,8 +43,14 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
     slots: state.slots,
   }))
 
-  const [expandedValues, setExpandedValues] = useState<string[]>([])
-  const [searchValue, setSearchValue] = useState('')
+  const hasValue = slots.length > 0
+  const {
+    expandedValues,
+    setExpandedValues,
+    searchValue,
+    setSearchValue,
+    treeClassNames,
+  } = useTreeSelectState(hasValue)
 
   const selectedSet = useMemo(() => new Set(slots), [slots])
 
@@ -137,24 +144,13 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
       )
     }
 
-    return (
-      <div className={treeSelectClasses.treeRow}>
-        <CheckboxIndicator checked={checked} size="18px" />
-        <Text span fz="xs" ff="monospace">
-          {node.label}
-        </Text>
-      </div>
-    )
+    return <TreeLeafRow label={node.label} checked={checked} mono />
   }
 
   const countText =
     slots.length > 0
       ? `${shift} ${slots.length}/${activeShiftTotal}`
       : `0/${activeShiftTotal}`
-
-  const hasValue = slots.length > 0
-  const isSearching = searchValue.length > 0
-  const treeClassNames = getTreeSelectClassNames(hasValue, isSearching)
 
   return (
     <Field
