@@ -1,6 +1,6 @@
 # QuickFetch（秒取）
 
-RCA EL、力禧特EL、利珀PL、森标 AOI 图片拷贝与 Excel 解析工具，基于 Electron + React + Mantine 的桌面应用（Windows x64）。
+面向内部全工序的缺陷图片批量抓取与 Excel 数据解析桌面工具，基于 Electron + React + Mantine（Windows x64）。
 
 ## 开发启动
 
@@ -142,7 +142,7 @@ git push origin v3.9.0
 
 ## 相关文档
 
-- [`GLOSSARY.md`](GLOSSARY.md)：领域术语表（品类、入口目录、网络环境、工序块）
+- [`GLOSSARY.md`](GLOSSARY.md)：领域术语表（品类、入口目录、网络环境、Excel 表头与统计块）
 - [`docs/adr/`](docs/adr/)：架构决策记录（ADR）
 - [`docs/usage.md`](docs/usage.md)：设备目录规范、扫描与复制规则、性能档位与环境变量、历史记录、自动更新
 - [`docs/architecture.md`](docs/architecture.md)：目录结构、架构约定、并发硬约束、Mantine v9 UI 约定

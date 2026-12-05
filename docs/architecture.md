@@ -62,6 +62,7 @@ src/
 - **模块格式**：主进程与 preload 打包为 CommonJS（`.cjs`），渲染层为 ESM；仓库本身是 `"type": "module"`。
 - **路由模式**：使用 `HashRouter`（生产环境通过 `file://` 加载，history 路由会 404）。
 - **路径别名**：`@/*` → `src/renderer/*`（`tsconfig*.json` 与 `electron.vite.config.ts` 同步配置）。
+- **Excel 解析纯逻辑与样本夹具**：Excel 表头识别、筛选与工序块排布全部收拢在纯函数模块 `src/renderer/features/excel/pipeline.ts`，按「双行表头 → 标准单行表头 → 无名工序单行表头」顺序识别；`docs/samples/excel/` 存放三类真实样本文件，同时作为 `scripts/verify-fixes.ts` 的回归测试夹具。`.xlsx` 读取与带样式导出均由主进程 `src/main/services/excel/` 使用 `exceljs` 完成，渲染层不引入 Excel 依赖（详见 [ADR-0002](./adr/0002-exceljs-in-main-for-excel-io.md)）。
 
 ## 并发与资源硬约束
 
