@@ -2,9 +2,18 @@
   "name": "quickfetch",
   "productName": "QuickFetch",
   "private": true,
-  "version": "3.10.0",
-  "description": "RCA EL、力禧特EL、利珀PL、森标 AOI 图片拷贝与 Excel 解析桌面工具",
+  "version": "3.11.0",
+  "description": "面向内部全工序的缺陷图片批量抓取与 Excel 数据解析桌面工具",
   "author": "lynusx",
+  "license": "MIT",
+  "homepage": "https://github.com/lynusx/quickfetch#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lynusx/quickfetch.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lynusx/quickfetch/issues"
+  },
   "type": "module",
   "main": "out/main/index.cjs",
   "scripts": {
@@ -66,7 +75,6 @@
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.74.0",
     "vite": "^7.3.8",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zustand": "^5.1.0"
   },
   "engines": {
@@ -74,6 +82,7 @@
   },
   "packageManager": "pnpm@12.26.0+sha512.5b4e5e08e703dcbc8bfe091e747d1cf70b3449d96da39137b050cb4904f3eaa4ce3cf9e45fb09a3290a64f03d8e8b370f95b90ef9a937fd00fb39f83348345a9",
   "dependencies": {
-    "electron-updater": "6.8.11"
+    "electron-updater": "6.8.11",
+    "exceljs": "^4.4.0"
   }
 }

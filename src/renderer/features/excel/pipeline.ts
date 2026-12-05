@@ -1,3 +1,7 @@
+import {
+  COUNT_COLUMN_HEADER,
+  TOTAL_ROW_LABEL,
+} from '../../../shared/excelExport'
 import type { ExcelFile, ExcelSheet } from './types'
 
 /**
@@ -7,7 +11,7 @@ import type { ExcelFile, ExcelSheet } from './types'
  * 直接打包执行；hook 只保留 FileReader、XLSX、clipboard 与 store 写回。
  */
 
-export type HeaderMode = 'single' | 'double'
+export type HeaderMode = 'single' | 'double' | 'single-anonymous'
 
 /** 公共字段列索引（首个进站时间列之前） */
 export interface PublicColumns {
@@ -77,10 +81,77 @@ export const DEFAULT_LAYOUT: LayoutConfig = {
 }
 
 export const BLANK_DEVICE_LABEL = '(空白)'
-export const COUNT_COLUMN_HEADER = '数量'
-export const TOTAL_ROW_LABEL = '总计'
+export { COUNT_COLUMN_HEADER, TOTAL_ROW_LABEL }
 
 const ENTRY_TIME_KEYWORD = '进站时间'
+const ANONYMOUS_PROCESS_PREFIX = '工序'
+const DEVICE_CODE_SEGMENT_INDEX = 3
+const HAS_LETTER_REGEX = /[a-zA-Z]/
+
+/**
+ * 从机台号中提取工序简码：遵循 `xxx_xx_xx_<简码>_...`（下划线第 4 段且含字母）。
+ */
+const extractProcessCodeFromDevice = (device: string): string | null => {
+  const trimmed = device.trim()
+  if (!trimmed) return null
+  const segments = trimmed.split('_')
+  if (segments.length <= DEVICE_CODE_SEGMENT_INDEX) return null
+  const candidate = segments[DEVICE_CODE_SEGMENT_INDEX]?.trim() ?? ''
+  return HAS_LETTER_REGEX.test(candidate) ? candidate : null
+}
+
+/**
+ * 为无名工序单行表头的单个工序块推断名称：
+ * 扫描该工序设备列所有非空机台号，取提取出的简码众数；无有效简码时兜底为 `工序N`。
+ */
+const inferAnonymousProcessName = (
+  rows: readonly ParsedRow[],
+  procIndex: number,
+): string => {
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    const code = extractProcessCodeFromDevice(row.devices[procIndex] ?? '')
+    if (!code) continue
+    counts.set(code, (counts.get(code) ?? 0) + 1)
+  }
+
+  let bestCode: string | null = null
+  let bestCount = 0
+  for (const [code, count] of counts.entries()) {
+    if (count > bestCount) {
+      bestCode = code
+      bestCount = count
+    }
+  }
+
+  return bestCode ?? `${ANONYMOUS_PROCESS_PREFIX}${procIndex + 1}`
+}
+
+/** 为重复的推断工序名追加 ` (2)`、` (3)` 后缀，保证工序筛选按名称唯一。 */
+const deduplicateProcessNames = (processes: ProcessMeta[]): void => {
+  const used = new Set<string>()
+  const counts = new Map<string, number>()
+
+  for (const proc of processes) {
+    const base = proc.name
+    const count = (counts.get(base) ?? 0) + 1
+    counts.set(base, count)
+
+    if (count === 1 && !used.has(base)) {
+      used.add(base)
+      continue
+    }
+
+    let suffix = count
+    let candidate = `${base} (${suffix})`
+    while (used.has(candidate)) {
+      suffix += 1
+      candidate = `${base} (${suffix})`
+    }
+    proc.name = candidate
+    used.add(candidate)
+  }
+}
 
 const emptySheet = (): ExcelSheet => ({
   name: '',
@@ -168,7 +239,8 @@ const findPublicColumns = (
 }
 
 /**
- * 解析工作表：自动识别双行/单行表头、公共字段、全部工序（按列顺序、不剔除）及有效数据行。
+ * 解析工作表：按「双行表头 -> 标准单行表头 -> 无名工序单行表头」顺序识别表头、
+ * 公共字段、全部工序（按列顺序、不剔除）及有效数据行。
  */
 export const parseSheet = (sheet: ExcelSheet): ParsedSheet => {
   if (sheet.rowCount < 2 || sheet.colCount === 0) return emptyParsedSheet()
@@ -223,7 +295,7 @@ export const parseSheet = (sheet: ExcelSheet): ParsedSheet => {
       proc.deviceCol = findDeviceCol(headerRow2, proc.startCol, proc.endCol)
     }
   } else {
-    // 2. 判定单行表头：第 1 行存在「<工序名>进站时间」
+    // 2. 判定标准单行表头：第 1 行存在「<工序名>进站时间」
     let singleFirstProcessCol = -1
     for (let col = 0; col < colCount; col++) {
       const label = toTrimmedString(headerRow1[col])
@@ -236,41 +308,78 @@ export const parseSheet = (sheet: ExcelSheet): ParsedSheet => {
       }
     }
 
-    if (singleFirstProcessCol < 0) return emptyParsedSheet()
+    if (singleFirstProcessCol >= 0) {
+      headerMode = 'single'
+      firstProcessCol = singleFirstProcessCol
+      dataStartRow = 1
 
-    headerMode = 'single'
-    firstProcessCol = singleFirstProcessCol
-    dataStartRow = 1
+      let current: ProcessMeta | null = null
+      for (let col = firstProcessCol; col < colCount; col++) {
+        const label = toTrimmedString(headerRow1[col])
+        if (!label) continue
 
-    let current: ProcessMeta | null = null
-    for (let col = firstProcessCol; col < colCount; col++) {
-      const label = toTrimmedString(headerRow1[col])
-      if (!label) continue
-
-      if (
-        label.length > ENTRY_TIME_KEYWORD.length &&
-        label.endsWith(ENTRY_TIME_KEYWORD)
-      ) {
-        const procName = label.slice(0, -ENTRY_TIME_KEYWORD.length).trim()
-        current = {
-          name: procName,
-          startCol: col,
-          endCol: col,
-          deviceCol: -1,
+        if (
+          label.length > ENTRY_TIME_KEYWORD.length &&
+          label.endsWith(ENTRY_TIME_KEYWORD)
+        ) {
+          const procName = label.slice(0, -ENTRY_TIME_KEYWORD.length).trim()
+          current = {
+            name: procName,
+            startCol: col,
+            endCol: col,
+            deviceCol: -1,
+          }
+          processes.push(current)
+        } else if (current) {
+          current.endCol = col
         }
-        processes.push(current)
-      } else if (current) {
-        current.endCol = col
       }
-    }
 
-    for (const proc of processes) {
-      proc.deviceCol = findDeviceCol(
-        headerRow1,
-        proc.startCol,
-        proc.endCol,
-        proc.name,
-      )
+      for (const proc of processes) {
+        proc.deviceCol = findDeviceCol(
+          headerRow1,
+          proc.startCol,
+          proc.endCol,
+          proc.name,
+        )
+      }
+    } else {
+      // 3. 判定无名工序单行表头：第 1 行存在裸「进站时间」（如双行表头删去首行工序名后的变体）
+      let anonymousFirstProcessCol = -1
+      for (let col = 0; col < colCount; col++) {
+        if (toTrimmedString(headerRow1[col]) === ENTRY_TIME_KEYWORD) {
+          anonymousFirstProcessCol = col
+          break
+        }
+      }
+
+      if (anonymousFirstProcessCol < 0) return emptyParsedSheet()
+
+      headerMode = 'single-anonymous'
+      firstProcessCol = anonymousFirstProcessCol
+      dataStartRow = 1
+
+      let current: ProcessMeta | null = null
+      for (let col = firstProcessCol; col < colCount; col++) {
+        const label = toTrimmedString(headerRow1[col])
+        if (!label) continue
+
+        if (label === ENTRY_TIME_KEYWORD) {
+          current = {
+            name: '',
+            startCol: col,
+            endCol: col,
+            deviceCol: -1,
+          }
+          processes.push(current)
+        } else if (current) {
+          current.endCol = col
+        }
+      }
+
+      for (const proc of processes) {
+        proc.deviceCol = findDeviceCol(headerRow1, proc.startCol, proc.endCol)
+      }
     }
   }
 
@@ -314,6 +423,13 @@ export const parseSheet = (sheet: ExcelSheet): ParsedSheet => {
     )
 
     rows.push({ waferId, line, defect, devices })
+  }
+
+  if (headerMode === 'single-anonymous') {
+    for (let i = 0; i < processes.length; i++) {
+      processes[i].name = inferAnonymousProcessName(rows, i)
+    }
+    deduplicateProcessNames(processes)
   }
 
   return {

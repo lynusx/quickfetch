@@ -162,12 +162,23 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
   retryCopyFailures: copyIdSummary,
   getCopyTask: copyIdSummary,
   pickDirectory: (args) => ({ title: asRecord(args[0]).title }),
-  saveExcel: (args) => {
+  pickExcel: () => ({}),
+  readExcel: (args) => {
     const params = asRecord(args[0])
     const data = params.data
 
     return {
+      dataBytes: ArrayBuffer.isView(data) ? data.byteLength : undefined,
+    }
+  },
+  saveExcel: (args) => {
+    const params = asRecord(args[0])
+    const rows = params.rows
+    const data = params.data
+
+    return {
       defaultName: params.defaultName,
+      rowCount: Array.isArray(rows) ? rows.length : undefined,
       dataBytes: ArrayBuffer.isView(data) ? data.byteLength : undefined,
     }
   },

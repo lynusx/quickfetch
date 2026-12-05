@@ -16,6 +16,11 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import ExcelJS from 'exceljs'
+
+import { buildExcelExportFileName } from '../src/shared/excelExport'
+import { buildStyledExcelBuffer } from '../src/main/services/excel/export'
+import { readExcelBuffer } from '../src/main/services/excel/read'
 
 import { readDirSafe } from '../src/main/services/scanner/fsx'
 import {
@@ -5785,6 +5790,270 @@ async function networkGuardAndProcessFilterTests(): Promise<void> {
       partialSnap.failures[0]?.reason,
       '源文件不存在，可能已被远程清理',
     )
+  })
+
+  await test('Excel 预览管线: 无名工序单行表头支持简码众数推断、空列兜底与重名去重', () => {
+    const sheet: ExcelSheet = {
+      name: 'sheet1',
+      data: [
+        [
+          'RunID',
+          'WaferID',
+          '线别',
+          '不良项',
+          '进站时间',
+          '设备ID',
+          '进站时间',
+          '设备ID',
+          '进站时间',
+          '设备ID',
+          '进站时间',
+          '设备',
+        ],
+        [
+          'R1',
+          'W1',
+          'L1',
+          '划伤',
+          't1',
+          '101_01_02_ZR_SL_A01',
+          't2',
+          '101_02_02_PY_ZD_A02',
+          't3',
+          '',
+          't4',
+          '101_03_02_ZR_SL_A03',
+        ],
+        [
+          'R2',
+          'W2',
+          'L1',
+          '脏污',
+          't1',
+          '101_01_02_ZR_SL_A02',
+          't2',
+          '101_02_02_DH_A02',
+          't3',
+          '101_01_02_999_A01',
+          't4',
+          '101_04_02_ZR_SL_A04',
+        ],
+        [
+          'R3',
+          'W3',
+          'L2',
+          '划伤',
+          't1',
+          '101_01_02_ZR_SL_A01',
+          't2',
+          '101_02_02_PY_ZD_A03',
+          't3',
+          'SHORT-DEV',
+          't4',
+          '101_04_02_ZR_SL_A04',
+        ],
+      ],
+      rowCount: 4,
+      colCount: 12,
+    }
+
+    const parsed = parseSheet(sheet)
+    assert.equal(parsed.headerMode, 'single-anonymous')
+    assert.deepEqual(
+      parsed.processes.map((p) => p.name),
+      ['ZR', 'PY', '工序3', 'ZR (2)'],
+    )
+    assert.equal(parsed.rows.length, 3)
+
+    const file: ExcelFile = {
+      id: 'anon-single-test',
+      name: 'anon.xlsx',
+      size: '1 KB',
+      sheets: [sheet],
+    }
+    const initialPreview = buildPreview({
+      file,
+      lines: new Set(),
+      defects: new Set(),
+      selectedLines: [],
+      selectedDefects: [],
+      selectedProcesses: null,
+    })
+    assert.equal(initialPreview.hasProcessStructure, true)
+    assert.deepEqual(initialPreview.allProcesses, [
+      'ZR',
+      'PY',
+      '工序3',
+      'ZR (2)',
+    ])
+
+    const filteredPreview = buildPreview({
+      file,
+      lines: initialPreview.allLines,
+      defects: initialPreview.allDefects,
+      selectedLines: Array.from(initialPreview.allLines),
+      selectedDefects: Array.from(initialPreview.allDefects),
+      selectedProcesses: ['ZR (2)'],
+    })
+    const flat = filteredPreview.sheet.data.flat().map(String)
+    assert.ok(flat.includes('ZR (2)'))
+    assert.ok(!flat.includes('PY'))
+  })
+
+  await test('Excel 样本夹具: docs/samples/excel 三类真实文件端到端解析校验', async () => {
+    const loadSampleFile = async (filename: string): Promise<ExcelFile> => {
+      const fullPath = join(process.cwd(), 'docs/samples/excel', filename)
+      assert.ok(existsSync(fullPath), `样本文件缺失: ${fullPath}`)
+      const buf = await readFile(fullPath)
+      const sheets = await readExcelBuffer(buf)
+      return {
+        id: filename,
+        name: filename,
+        size: `${buf.byteLength} B`,
+        sheets,
+      }
+    }
+
+    // 1. 标准单行表头样本
+    const singleFile = await loadSampleFile('single-header.xlsx')
+    const singleParsed = parseSheet(singleFile.sheets[0])
+    assert.equal(singleParsed.headerMode, 'single')
+    assert.equal(singleParsed.processes.length, 12)
+    assert.ok(singleParsed.rows.length > 0)
+    // 透视结果页（Sheet2）不应被误识别为原始工序表
+    assert.equal(parseSheet(singleFile.sheets[1]).headerMode, null)
+
+    // 2. 双行表头样本
+    const doubleFile = await loadSampleFile('double-header.xlsx')
+    const doubleParsed = parseSheet(doubleFile.sheets[0])
+    assert.equal(doubleParsed.headerMode, 'double')
+    assert.equal(doubleParsed.processes.length, 12)
+    assert.equal(parseSheet(doubleFile.sheets[1]).headerMode, null)
+
+    // 3. 无名工序单行表头样本（双行表头删去首行工序名的变体）
+    const variantFile = await loadSampleFile('single-anonymous-header.xlsx')
+    const variantParsed = parseSheet(variantFile.sheets[0])
+    assert.equal(variantParsed.headerMode, 'single-anonymous')
+    assert.deepEqual(
+      variantParsed.processes.map((p) => p.name),
+      [
+        'ZR',
+        'PY',
+        'DH',
+        'BSG',
+        'POLY',
+        'TH',
+        'BPF',
+        'PSG',
+        'ALD',
+        'ZM',
+        'BM',
+        'YS',
+      ],
+    )
+    assert.equal(variantParsed.rows.length, doubleParsed.rows.length)
+
+    // 变体与双行原表生成的各工序块设备分布与总计必须完全一致
+    const doubleBlocks = buildProcessStatBlocks(
+      doubleParsed.processes,
+      doubleParsed.rows,
+    )
+    const variantBlocks = buildProcessStatBlocks(
+      variantParsed.processes,
+      variantParsed.rows,
+    )
+    assert.equal(variantBlocks.length, doubleBlocks.length)
+    for (let i = 0; i < doubleBlocks.length; i++) {
+      assert.equal(variantBlocks[i].total, doubleBlocks[i].total)
+      assert.deepEqual(variantBlocks[i].items, doubleBlocks[i].items)
+    }
+
+    const variantPreview = buildPreview({
+      file: variantFile,
+      lines: new Set(),
+      defects: new Set(),
+      selectedLines: [],
+      selectedDefects: [],
+      selectedProcesses: null,
+    })
+    assert.equal(variantPreview.hasProcessStructure, true)
+    assert.equal(variantPreview.allProcesses.length, 12)
+  })
+
+  await test('Excel 导出: 本地时间文件名格式与非法字符清理', () => {
+    const fixed = new Date(2026, 11, 5, 18, 8, 30)
+    assert.equal(
+      buildExcelExportFileName('sheet1', fixed),
+      'sheet1-20261205-180830.xlsx',
+    )
+    assert.equal(
+      buildExcelExportFileName('Sheet:1/2*?', fixed),
+      'Sheet_1_2__-20261205-180830.xlsx',
+    )
+    assert.equal(
+      buildExcelExportFileName('   ', fixed),
+      'sheet-20261205-180830.xlsx',
+    )
+  })
+
+  await test('Excel 导出: ExcelJS 生成带样式工作簿并对齐浅色预览规则', async () => {
+    const rows = [
+      ['制绒', '数量', '', '硼氧', '数量'],
+      ['101_03_02_ZR_SL_A03', 37, '', '101_14_02_PY_ZD_A14', 1200],
+      ['总计', 37, '', '总计', 1200],
+      ['', '', '', '', ''],
+      ['丝网印刷', '数量', '', '', ''],
+      ['101_05_02_YS_A05B', 5, '', '', ''],
+      ['总计', 5, '', '', ''],
+    ]
+
+    const buf = await buildStyledExcelBuffer(rows, '解析结果')
+    assert.ok(buf.byteLength > 0)
+
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(buf as unknown as ArrayBuffer)
+    const ws = wb.getWorksheet('解析结果')
+    assert.ok(ws, '应包含「解析结果」工作表')
+
+    // 表头行：加粗、微软雅黑 10pt、#F8F9FA 底色、左/右对齐
+    const hLeft = ws.getCell('A1')
+    const hRight = ws.getCell('B1')
+    assert.equal(hLeft.font?.name, 'Microsoft YaHei')
+    assert.equal(hLeft.font?.size, 10)
+    assert.equal(hLeft.font?.bold, true)
+    assert.equal(hLeft.alignment?.horizontal, 'left')
+    assert.equal(hRight.alignment?.horizontal, 'right')
+    assert.equal(
+      hLeft.fill?.type === 'pattern' ? hLeft.fill.fgColor?.argb : undefined,
+      'FFF8F9FA',
+    )
+    assert.equal(hLeft.border?.top?.color?.argb, 'FFDEE2E6')
+    assert.equal(hLeft.border?.bottom?.color?.argb, 'FFDEE2E6')
+
+    // 数据行：非加粗、数量列右对齐且带 #,##0 格式
+    const dLeft = ws.getCell('A2')
+    const dRight = ws.getCell('E2')
+    assert.equal(dLeft.font?.bold, undefined)
+    assert.equal(dRight.value, 1200)
+    assert.equal(dRight.numFmt, '#,##0')
+    assert.equal(dRight.alignment?.horizontal, 'right')
+    assert.equal(dLeft.border?.bottom?.color?.argb, 'FFDEE2E6')
+
+    // 总计行：加粗、顶边框 #CED4DA、底边框 #DEE2E6
+    const tLeft = ws.getCell('A3')
+    const tRight = ws.getCell('B3')
+    assert.equal(tLeft.font?.bold, true)
+    assert.equal(tLeft.border?.top?.color?.argb, 'FFCED4DA')
+    assert.equal(tLeft.border?.bottom?.color?.argb, 'FFDEE2E6')
+    assert.equal(tRight.numFmt, '#,##0')
+
+    // 分隔行与分隔列：窄尺寸且透明无底色
+    assert.equal(ws.getRow(1).height, 22)
+    assert.equal(ws.getRow(4).height, 10)
+    assert.equal(ws.getCell('C1').fill, undefined)
+    assert.equal(ws.getCell('A4').fill, undefined)
+    assert.equal(ws.getColumn(3).width, 2.5)
+    assert.ok((ws.getColumn(1).width ?? 0) >= 20)
   })
 }
 

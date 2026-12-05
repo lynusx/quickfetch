@@ -1,28 +1,70 @@
-import { dialog, shell } from 'electron'
+import { readFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { app, dialog, shell } from 'electron'
 
 import type {
   ExcelFilterSnapshot,
   ExcelHistoryItem,
+  PickedExcelFile,
   SaveExcelHistoryParams,
 } from '../../shared/ipc'
 import { DEFAULT_HISTORY_LIMIT } from '../../shared/historyLimit'
-import { getExcelHistoryStore } from '../services/excel'
+import {
+  buildStyledExcelBuffer,
+  getExcelHistoryStore,
+  readExcelBuffer,
+} from '../services/excel'
+import type { ExportCellValue } from '../services/excel'
 import { readSettings, saveExcelHistoryLimit } from '../services/settings'
 import { writeFileAtomic } from '../utils/atomicWrite'
 import { handle } from './handle'
 import { getParentWindow } from './window'
 
 export const registerExcelIpc = (): void => {
+  handle('pickExcel', async (event): Promise<PickedExcelFile | null> => {
+    const parent = getParentWindow(event.sender)
+    const openOptions: Electron.OpenDialogOptions = {
+      title: '选择 Excel 文件',
+      defaultPath: app.getPath('downloads'),
+      filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
+      properties: ['openFile'],
+    }
+
+    const result = parent
+      ? await dialog.showOpenDialog(parent, openOptions)
+      : await dialog.showOpenDialog(openOptions)
+
+    const filePath = result.filePaths[0]
+    if (result.canceled || !filePath) return null
+
+    const buffer = await readFile(filePath)
+    const sheets = await readExcelBuffer(buffer)
+
+    return {
+      name: basename(filePath),
+      size: buffer.byteLength,
+      sheets,
+    }
+  })
+
+  handle('readExcel', (_event, params: { data: Uint8Array }) =>
+    readExcelBuffer(params.data),
+  )
+
   handle(
     'saveExcel',
     async (
       event,
-      params: { defaultName: string; data: Uint8Array },
+      params: {
+        defaultName: string
+        rows: ExportCellValue[][]
+        sheetName?: string
+      },
     ): Promise<string | null> => {
       const parent = getParentWindow(event.sender)
       const saveOptions = {
         title: '导出 Excel',
-        defaultPath: params.defaultName,
+        defaultPath: join(app.getPath('downloads'), params.defaultName),
         filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
       }
 
@@ -33,7 +75,11 @@ export const registerExcelIpc = (): void => {
       if (result.canceled || !result.filePath) return null
 
       const target = result.filePath
-      await writeFileAtomic(target, Buffer.from(params.data))
+      const buffer = await buildStyledExcelBuffer(
+        params.rows,
+        params.sheetName ?? '解析结果',
+      )
+      await writeFileAtomic(target, buffer)
 
       return target
     },

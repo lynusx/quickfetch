@@ -926,6 +926,13 @@ export interface ExcelSheetData {
   colCount: number
 }
 
+/** 主进程文件选择器读取后的 `.xlsx` 工作簿载荷 */
+export interface PickedExcelFile {
+  name: string
+  size: number
+  sheets: ExcelSheetData[]
+}
+
 /** Excel 历史记录的筛选快照 */
 export interface ExcelFilterSnapshot {
   sheetIndex: number
@@ -1133,10 +1140,15 @@ export interface ElectronAPI {
     keys?: string[],
   ) => Promise<AppSettings>
 
-  /** 弹出另存为对话框并写入 xlsx；用户取消时返回 null */
+  /** 从默认下载目录弹出 `.xlsx` 文件选择框并直接解析；用户取消时返回 null */
+  pickExcel: () => Promise<PickedExcelFile | null>
+  /** 解析 `.xlsx` 二进制内容并返回所有工作表的二维矩阵 */
+  readExcel: (params: { data: Uint8Array }) => Promise<ExcelSheetData[]>
+  /** 弹出另存为对话框并写入带样式的 xlsx；用户取消时返回 null */
   saveExcel: (params: {
     defaultName: string
-    data: Uint8Array
+    rows: (string | number | null | undefined)[][]
+    sheetName?: string
   }) => Promise<string | null>
   /** 在系统文件管理器中打开文件所在目录并高亮定位该文件 */
   showItemInFolder: (filePath: string) => Promise<void>
@@ -1225,6 +1237,8 @@ export const IPC_INVOKE = {
 
   reprobeShares: 'share:reprobe',
 
+  pickExcel: 'fs:pick-excel',
+  readExcel: 'fs:read-excel',
   saveExcel: 'fs:save-excel',
   showItemInFolder: 'fs:show-item-in-folder',
   checkNetwork: 'net:check-network',

@@ -14,24 +14,28 @@ import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
 import classes from '../excel.module.css'
 import { useExcelUpload } from '../hooks/useExcelUpload'
 
-const EXCEL_MIME_TYPES = [MIME_TYPES.xlsx, MIME_TYPES.xls]
+const EXCEL_MIME_TYPES = [MIME_TYPES.xlsx]
 
 /**
  * 未加载工作簿时的全视口大画布上传引导态（Dropzone + EmptyState）。
  */
 const ExcelUploadZone = () => {
-  const { isProcess, uploadError, uploadFile } = useExcelUpload()
+  const { isProcess, uploadError, uploadFile, pickFile } = useExcelUpload()
 
   return (
     <Stack gap={0} style={{ flex: 1, minHeight: 0 }}>
       <Dropzone
         accept={EXCEL_MIME_TYPES}
         multiple={false}
+        activateOnClick={false}
         loading={isProcess}
         radius="md"
         classNames={{
           root: classes.uploadDropzone,
           inner: classes.uploadDropzoneInner,
+        }}
+        onClick={() => {
+          void pickFile()
         }}
         onDrop={(files) => {
           if (files.length > 0) {
@@ -53,7 +57,7 @@ const ExcelUploadZone = () => {
               variant="light"
               icon={<Upload strokeWidth={1.5} />}
               title="释放以上传 Excel 文件"
-              description="支持 .xlsx、.xls 文件"
+              description="仅支持 .xlsx 文件"
             />
           </Dropzone.Accept>
 
@@ -64,7 +68,7 @@ const ExcelUploadZone = () => {
               color="red"
               icon={<X strokeWidth={1.5} />}
               title="不支持该文件"
-              description="请选择 .xlsx 或 .xls 文件"
+              description="请选择 .xlsx 文件（不支持旧版 .xls）"
             />
           </Dropzone.Reject>
 
@@ -76,7 +80,7 @@ const ExcelUploadZone = () => {
               title={
                 isProcess ? '正在解析 Excel 文件…' : '拖拽或选择 Excel 文件'
               }
-              description="支持 .xlsx、.xls 文件"
+              description="仅支持 .xlsx 文件"
             >
               <EmptyState.Actions>
                 <Button

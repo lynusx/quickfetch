@@ -72,6 +72,7 @@ const buildArgs = [
   `--outfile=${out}`,
   `--alias:electron=${stub}`,
   '--external:node:*',
+  "--banner:js=import { createRequire as __qfCreateRequire } from 'node:module'; const require = __qfCreateRequire(import.meta.url);",
   '--log-level=error',
 ]
 const build = isJsScript(esbuildBin)
