@@ -2,7 +2,7 @@
   "name": "quickfetch",
   "productName": "QuickFetch",
   "private": true,
-  "version": "3.11.0",
+  "version": "3.12.0",
   "description": "面向内部全工序的缺陷图片批量抓取与 Excel 数据解析桌面工具",
   "author": "lynusx",
   "license": "MIT",

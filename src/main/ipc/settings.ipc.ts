@@ -32,6 +32,7 @@ export const registerSettingsIpc = (): void => {
       const parent = getParentWindow(event.sender)
       const windowOptions: Electron.OpenDialogOptions = {
         title: options.title ?? '请选择目录',
+        defaultPath: app.getPath('desktop'),
         properties: ['openDirectory', 'createDirectory'],
       }
 
