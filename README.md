@@ -8,9 +8,15 @@ RCA EL、力禧特EL、利珀PL、森标 AOI 图片拷贝与 Excel 解析工具�
 
 ```bash
 pnpm install
-pnpm dev            # electron-vite 起渲染层 dev server 并拉起 Electron
+pnpm dev            # electron-vite 起渲染层 dev server 并拉起 Electron（默认放行网络前置守卫）
+pnpm dev:pda        # 模拟连接 JA-PDA 质量专用内网（等价于 pnpm dev --wifi=JA-PDA）
+pnpm dev:pc         # 模拟连接 JA-PC 办公网络（等价于 pnpm dev --wifi=JA-PC）
+pnpm dev:wired      # 模拟有线办公网络（等价于 pnpm dev --wifi=wired）
+pnpm dev:offline    # 模拟断网环境（等价于 pnpm dev --wifi=offline）
 pnpm start          # 预览上一次 pnpm build 的产物（改完源码需重新 build）
 ```
+
+> 开发环境默认不拦截网络前置守卫；需要本地联调网络切换拦截弹窗时，可使用上述快捷命令或直接传入 `--wifi=<值>`（如 `pnpm dev --wifi=JA-PDA`、`pnpm dev --wifi=wired`）。生产包（Windows）忽略该参数，始终按本机真实联网状态与 WiFi 检测。
 
 常用校验命令：
 
@@ -136,6 +142,8 @@ git push origin v3.9.0
 
 ## 相关文档
 
+- [`GLOSSARY.md`](GLOSSARY.md)：领域术语表（品类、入口目录、网络环境、工序块）
+- [`docs/adr/`](docs/adr/)：架构决策记录（ADR）
 - [`docs/usage.md`](docs/usage.md)：设备目录规范、扫描与复制规则、性能档位与环境变量、历史记录、自动更新
 - [`docs/architecture.md`](docs/architecture.md)：目录结构、架构约定、并发硬约束、Mantine v9 UI 约定
 - [`CHANGELOG.md`](CHANGELOG.md)：版本更新日志与编写格式
