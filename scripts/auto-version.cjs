@@ -9,7 +9,7 @@
  * amend / rebase / cherry-pick 重放时跳过，否则补个漏掉的文件就会再升一个版本：
  * - rebase / cherry-pick 期间 Git 会留下 rebase-merge、CHERRY_PICK_HEAD 等标记，直接看这些
  * - amend 没有官方标记，用「提交信息与 HEAD 完全相同、且 HEAD 是刚提交的」来认
- *   （五分钟内），真想重算可以用 FORCE_VERSION=1
+ *   （十分钟内），真想重算可以用 FORCE_VERSION=1
  *
  * 用法：
  *   node scripts/auto-version.cjs --file .git/COMMIT_EDITMSG   # 钩子里用这个
@@ -43,8 +43,19 @@ const gitPath = (name) => {
  * 是否处于「重放/修补」而不是「一次全新的提交」。
  * 这类提交的版本号在原来的提交里已经算过，不能再加一次。
  */
+const isEnvTruthy = (name) => {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return false
+  if (raw === '1' || raw === 'true') return true
+  if (raw === '0' || raw === 'false') return false
+  console.warn(
+    `[auto-version] 警告：环境变量 ${name}="${raw}" 不是有效的开关值（请使用 1 或 0），已按关闭处理。`,
+  )
+  return false
+}
+
 const isRewrite = (message) => {
-  if (process.env.FORCE_VERSION === '1') return false
+  if (isEnvTruthy('FORCE_VERSION')) return false
 
   for (const marker of ['rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD']) {
     const target = gitPath(marker)
@@ -83,25 +94,60 @@ const hasUnstagedPackageChange = () => {
   }
 }
 
+const printHelp = () => {
+  console.log(
+    [
+      '用法: node scripts/auto-version.cjs [--file <提交消息文件> | <提交消息>]',
+      '',
+      '选项:',
+      '  --file <path> | --file=<path>  从文件读取提交消息（commit-msg 钩子使用）',
+      '  -h, --help                     显示此帮助信息',
+      '',
+      '环境变量:',
+      '  SKIP_VERSION=1                 跳过自动递增',
+      '  FORCE_VERSION=1                强制递增（忽略 amend 窗口检测）',
+      '  COMMIT_MSG                     未传参数时回退读取的提交消息',
+    ].join('\n'),
+  )
+}
+
 const readMessage = () => {
   const args = process.argv.slice(2)
-  const fileIndex = args.indexOf('--file')
+  let filePath = ''
+  const positional = []
 
-  if (fileIndex >= 0) {
-    const file = args[fileIndex + 1]
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]
+    if (arg === '-h' || arg === '--help') {
+      printHelp()
+      process.exit(0)
+    } else if (arg === '--file') {
+      filePath = args[i + 1] ?? ''
+      if (!filePath || filePath.startsWith('-')) {
+        fail('错误：--file 后面缺少提交消息文件路径')
+      }
+      i += 1
+    } else if (arg.startsWith('--file=')) {
+      filePath = arg.slice('--file='.length)
+      if (!filePath) fail('错误：--file 后面缺少提交消息文件路径')
+    } else if (arg.startsWith('-')) {
+      fail(`错误：未知参数 ${arg}（使用 --help 查看用法）`)
+    } else {
+      positional.push(arg)
+    }
+  }
 
-    if (!file) fail('错误：--file 后面缺少提交消息文件路径')
-
+  if (filePath) {
     try {
-      return fs.readFileSync(file, 'utf8')
+      return fs.readFileSync(filePath, 'utf8')
     } catch (error) {
       fail(`读取提交消息文件失败: ${error.message}`)
     }
   }
 
-  const inline = args[0] ?? process.env.COMMIT_MSG
+  const inline = positional[0] ?? process.env.COMMIT_MSG
 
-  if (!inline) fail('错误：无法获取提交消息')
+  if (!inline) fail('错误：无法获取提交消息（使用 --help 查看用法）')
 
   return inline
 }
@@ -142,7 +188,7 @@ if (isRewrite(message)) {
 
 // 手工指定过版本号（比如打包前先提到 1.13.0），提交时用它跳过递增，
 // 否则这批改动提交后又会被加一级，跟已发出的包对不上。
-if (process.env.SKIP_VERSION === '1') {
+if (isEnvTruthy('SKIP_VERSION')) {
   console.log(`版本号保持 ${current}（SKIP_VERSION=1）`)
   process.exit(0)
 }

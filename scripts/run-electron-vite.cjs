@@ -14,15 +14,56 @@ delete env['ELECTRON_RUN_AS_NODE']
 
 const forwardArgs = []
 const rawArgs = process.argv.slice(2)
+const KNOWN_WIFI_VALUES = new Set([
+  'offline',
+  'wired',
+  'ethernet',
+  'JA-PDA',
+  'JA-PC',
+])
+
+const printHelp = () => {
+  console.log(
+    [
+      '用法: node scripts/run-electron-vite.cjs <dev|preview|build> [选项]',
+      '',
+      '选项:',
+      '  --wifi=<值> | --wifi <值>  模拟开发环境网络（offline | wired | ethernet | JA-PDA | JA-PC | 自定义 SSID）',
+      '  -h, --help                 显示此帮助信息',
+      '',
+      '其余参数将透传给 electron-vite。',
+    ].join('\n'),
+  )
+}
+
+const applyWifi = (value) => {
+  const trimmed = String(value ?? '').trim()
+  if (!trimmed || trimmed.startsWith('-')) {
+    console.error(
+      '[run-electron-vite] 错误：--wifi 缺少有效值（可用：offline、wired、JA-PDA、JA-PC）。',
+    )
+    process.exit(1)
+  }
+  if (!KNOWN_WIFI_VALUES.has(trimmed)) {
+    console.warn(
+      `[run-electron-vite] 警告：--wifi="${trimmed}" 不是常见预设值（offline / wired / ethernet / JA-PDA / JA-PC），将按自定义 WiFi SSID 模拟。`,
+    )
+  }
+  env['WIFI'] = trimmed
+}
 
 for (let i = 0; i < rawArgs.length; i += 1) {
   const arg = rawArgs[i]
+  if (arg === '-h' || arg === '--help') {
+    printHelp()
+    process.exit(0)
+  }
   if (arg.startsWith('--wifi=')) {
-    env['WIFI'] = arg.slice('--wifi='.length)
+    applyWifi(arg.slice('--wifi='.length))
     continue
   }
-  if (arg === '--wifi' && i + 1 < rawArgs.length) {
-    env['WIFI'] = rawArgs[i + 1]
+  if (arg === '--wifi') {
+    applyWifi(rawArgs[i + 1])
     i += 1
     continue
   }

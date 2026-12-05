@@ -19,6 +19,42 @@ const root = path.resolve(__dirname, '..')
 const pkgPath = path.join(root, 'package.json')
 const PREFIX = '[check-release]'
 
+const printHelp = () => {
+  console.log(
+    [
+      '用法: node scripts/check-release.cjs',
+      '',
+      '校验 package.json 版本格式、HEAD 版本一致性与 Git 工作区干净度。',
+      '',
+      '选项:',
+      '  -h, --help               显示此帮助信息',
+      '',
+      '环境变量:',
+      '  SKIP_RELEASE_CHECK=1     跳过 Git 校验（仍校验版本号格式）',
+    ].join('\n'),
+  )
+}
+
+for (const arg of process.argv.slice(2)) {
+  if (arg === '-h' || arg === '--help') {
+    printHelp()
+    process.exit(0)
+  }
+  console.error(`${PREFIX} 未知参数：${arg}（使用 --help 查看用法）`)
+  process.exit(1)
+}
+
+const isEnvTruthy = (name) => {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return false
+  if (raw === '1' || raw === 'true') return true
+  if (raw === '0' || raw === 'false') return false
+  console.warn(
+    `${PREFIX} 警告：环境变量 ${name}="${raw}" 不是有效的开关值（请使用 1 或 0），已按关闭处理。`,
+  )
+  return false
+}
+
 const fail = (title, detail) => {
   console.error(`${PREFIX} 打包中止：${title}`)
   if (detail) console.error(detail)
@@ -55,7 +91,7 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) {
   )
 }
 
-if (process.env.SKIP_RELEASE_CHECK === '1') {
+if (isEnvTruthy('SKIP_RELEASE_CHECK')) {
   console.log(
     `${PREFIX} SKIP_RELEASE_CHECK=1，跳过 Git 校验（仅限明确要求未提交出包）`,
   )
