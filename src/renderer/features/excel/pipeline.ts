@@ -7,8 +7,8 @@ import type { ExcelFile, ExcelSheet } from './types'
 /**
  * Excel 预览的纯逻辑：表头识别、解析、纯函数筛选、工序计数与多向排列。
  *
- * 这里不 import React / zustand / Electron / 浏览器 API，回归脚本可以
- * 直接打包执行；hook 只保留 FileReader、XLSX、clipboard 与 store 写回。
+ * 这里不 import React / zustand / Electron / 浏览器 API，测试可以直接在 Node 中
+ * 运行；hook 只保留 IPC 读写、clipboard 与 store 写回。
  */
 
 export type HeaderMode = 'single' | 'double' | 'single-anonymous'
