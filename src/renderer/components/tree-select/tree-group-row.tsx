@@ -1,10 +1,16 @@
-import type { MouseEvent, ReactNode } from 'react'
+import type {
+  ComponentPropsWithoutRef,
+  MouseEvent,
+  ReactNode,
+  Ref,
+} from 'react'
 import { ChevronRight } from 'lucide-react'
 import { Box, CheckboxIndicator, Text, UnstyledButton } from '@mantine/core'
 
 import classes from './tree-select.module.css'
 
-interface TreeLeafRowProps {
+interface TreeLeafRowProps extends ComponentPropsWithoutRef<'div'> {
+  ref?: Ref<HTMLDivElement>
   label: ReactNode
   checked: boolean
   /** 机台/时段等编码类节点使用等宽小字号 */
@@ -14,14 +20,22 @@ interface TreeLeafRowProps {
 
 /**
  * TreeSelect 叶子节点行：统一复选框、截断文本与右侧附加徽章布局。
+ * 透传 ref 与 DOM 事件，确保外层 Tooltip 悬停触发正常生效。
  */
 export const TreeLeafRow = ({
+  ref,
   label,
   checked,
   mono = false,
   rightSection,
+  className,
+  ...rest
 }: TreeLeafRowProps) => (
-  <Box className={classes.treeRow}>
+  <Box
+    ref={ref}
+    className={className ? `${classes.treeRow} ${className}` : classes.treeRow}
+    {...rest}
+  >
     <CheckboxIndicator checked={checked} size="18px" />
     <Text
       span

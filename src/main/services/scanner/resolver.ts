@@ -133,6 +133,7 @@ export const createElResolver = (
     const failure = describePrefixFailure({
       statuses: [result.status],
       layer: 'EL',
+      category: 'el',
       network: { subject: machine, quote: true },
       auth: { subject: base, quote: true },
       denied: { subject: `${machine}/${entry}`, quote: true },
@@ -360,6 +361,7 @@ const lxtFailure = (
   const failure = describePrefixFailure({
     statuses: candidates.map((item) => item.rootStatus),
     layer: '共享名',
+    category: 'lxt',
     network: { subject: host },
     auth: { subject: host, style: 'share-unreadable' },
     denied: { subject: host, between: ' 共享' },
@@ -704,6 +706,7 @@ const plFailure = (
   const failure = describePrefixFailure({
     statuses: probe.candidates.map((item) => item.rootStatus),
     layer: '机台标识',
+    category: 'pl',
     network: { subject: host },
     auth: { subject: host, style: 'share-unreadable' },
     denied: { subject: host },

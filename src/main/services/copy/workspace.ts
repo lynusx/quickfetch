@@ -26,12 +26,15 @@ export interface PrepareCopyPreviewInput {
   images: ScannedImage[]
   params: CopyTaskParams
   targetDir?: string
+  /** 当前网络环境不满足时静默跳过远端 stat，避免后台预检卡住 */
+  skipRemoteStat?: boolean
 }
 
 export const prepareCopyPreview = async ({
   images,
   params,
   targetDir,
+  skipRemoteStat,
 }: PrepareCopyPreviewInput): Promise<CopyPlanPreview> => {
   if (!images.length) {
     throw new Error('该任务没有可复制的图片，请重新扫描')
@@ -39,7 +42,7 @@ export const prepareCopyPreview = async ({
 
   const target = targetDir?.trim() ? resolve(normalize(targetDir)) : undefined
 
-  return planPreview(images, params, target)
+  return planPreview(images, params, target, { skipRemoteStat })
 }
 
 export interface PrepareCopyTaskInput {

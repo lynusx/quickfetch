@@ -1,6 +1,7 @@
 import { readdir, stat } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 
+import { extractUncHost, probeUncHostCached } from '../../utils/networkEnv'
 import { toFsPath } from '../../utils/pathx'
 import { logger } from '../log'
 
@@ -225,9 +226,19 @@ export const readDirSafe = async (
 
     return { status: 'ok', dirs, files, elapsedMs }
   } catch (error) {
-    const status = toStatus(error)
+    let status = toStatus(error)
     const elapsedMs = Date.now() - startedAt
     const raw = rawErrorOf(error)
+
+    // Windows SMB 在断网/切网后常返回 UNKNOWN (-4094)，容易被误判为「未认证」；
+    // 对 UNC 主机做一次带短时缓存的 445 端口探测：不通即确认为网络不可达。
+    if (status === 'unreadable') {
+      const uncHost = extractUncHost(path)
+      if (uncHost) {
+        const reachable = await probeUncHostCached(uncHost)
+        if (!reachable) status = 'unreachable'
+      }
+    }
 
     if (status !== 'missing') {
       console.error(

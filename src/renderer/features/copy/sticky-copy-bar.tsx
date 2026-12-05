@@ -512,7 +512,11 @@ export const StickyCopyBar = ({
 
                     <Group justify="space-between" gap="sm" className="tabular">
                       <Text fz="sm" c="dimmed">
-                        已复制 {copyDone}/{preview?.total ?? pickedCount} 张
+                        已复制 {copyDone}/
+                        {copyTask?.progress.total ??
+                          preview?.total ??
+                          pickedCount}{' '}
+                        张
                         {copyTask && copyTask.progress.bytesPerSecond > 0
                           ? ` · ${formatFileSize(copyTask.progress.bytesPerSecond)}/s`
                           : ''}

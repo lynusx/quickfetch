@@ -218,6 +218,7 @@ export class ScanTaskRunner {
 
     this.lifecycle = createTaskLifecycle({
       emit: () => this.emit(this.snapshot()),
+      tickEveryMs: 1_000,
       cancelMessage: '任务已取消',
     })
 
@@ -400,7 +401,10 @@ export class ScanTaskRunner {
       finishedAt,
       totalImages: this.images.length,
       preview: this.images.slice(0, PREVIEW_LIMIT),
-      elapsedMs: now - (startedAt ?? this.createdAt),
+      elapsedMs: Math.max(
+        0,
+        now - (startedAt ?? this.createdAt) - this.lifecycle.pausedMs(now),
+      ),
     }
   }
 
@@ -1070,6 +1074,7 @@ export class ScanTaskRunner {
       result,
       where,
       brokenAt,
+      category: this.context.resolver.category,
       detail,
       baseName: this.shape.baseName,
     })
