@@ -64,7 +64,16 @@ import {
   normalizeTypeGroups,
 } from '../src/main/services/settings'
 import { createSettingsStore } from '../src/main/services/settings/store'
-import { createRendererSettingsStore } from '../src/renderer/features/settings/settingsStore'
+import {
+  createRendererSettingsStore,
+  selectCategoryError,
+} from '../src/renderer/features/settings/settingsStore'
+import {
+  evaluateCategoryNetwork,
+  extractUncHost,
+  parseNetshWifiSsid,
+  resolveMockNetworkEnv,
+} from '../src/main/utils/networkEnv'
 import {
   createHistoryStore,
   toTask,
@@ -5478,11 +5487,305 @@ const main = async () => {
   await discoveryTests()
   console.log('\n[28] resolver read seam')
   await resolverSeamTests()
+  console.log('\n[29] 网络前置守卫、错误隔离与 Excel 工序过滤')
+  await networkGuardAndProcessFilterTests()
 
   const failed = results.filter((r) => !r.ok)
   console.log(`\n共 ${results.length} 项，失败 ${failed.length} 项`)
 
   if (failed.length) process.exitCode = 1
+}
+
+async function networkGuardAndProcessFilterTests(): Promise<void> {
+  await test('网络前置守卫: 解析中英文 netsh 输出与 UNC 主机提取', () => {
+    const zhOutput = [
+      '系统上有 1 个接口:',
+      '    名称                   : WLAN 3',
+      '    状态                   : 已连接',
+      '    SSID                   : JA-PDA',
+      '    BSSID                  : aa:bb:cc:dd:ee:ff',
+    ].join('\r\n')
+    assert.equal(parseNetshWifiSsid(zhOutput), 'JA-PDA')
+
+    const enOutput = [
+      'There is 1 interface on the system:',
+      '    Name                   : Wi-Fi',
+      '    State                  : connected',
+      '    SSID                   : JA-PC',
+      '    BSSID                  : 11:22:33:44:55:66',
+    ].join('\n')
+    assert.equal(parseNetshWifiSsid(enOutput), 'JA-PC')
+
+    const disconnected = [
+      '    Name                   : Wi-Fi',
+      '    State                  : disconnected',
+      '    SSID                   : JA-PDA',
+    ].join('\n')
+    assert.equal(parseNetshWifiSsid(disconnected), null)
+
+    assert.equal(
+      extractUncHost('\\\\10.108.164.2\\qj-dc-el\\DC'),
+      '10.108.164.2',
+    )
+    assert.equal(extractUncHost('D:\\桌面\\森标'), null)
+
+    assert.equal(resolveMockNetworkEnv(undefined), null)
+    assert.deepEqual(resolveMockNetworkEnv('offline'), {
+      online: false,
+      wifiSsid: null,
+    })
+    assert.deepEqual(resolveMockNetworkEnv('wired'), {
+      online: true,
+      wifiSsid: null,
+    })
+    assert.deepEqual(resolveMockNetworkEnv('JA-PDA'), {
+      online: true,
+      wifiSsid: 'JA-PDA',
+    })
+  })
+
+  await test('网络前置守卫: EL 与三类机台按 ADR-0001 判定', () => {
+    // EL: 在 JA-PDA 或断网时拦截，在 JA-PC 或有线时放行
+    assert.equal(
+      evaluateCategoryNetwork('el', { online: true, wifiSsid: 'JA-PDA' }).ok,
+      false,
+    )
+    assert.equal(
+      evaluateCategoryNetwork('el', { online: false, wifiSsid: null }).ok,
+      false,
+    )
+    assert.equal(
+      evaluateCategoryNetwork('el', { online: true, wifiSsid: 'JA-PC' }).ok,
+      true,
+    )
+    assert.equal(
+      evaluateCategoryNetwork('el', { online: true, wifiSsid: null }).ok,
+      true,
+    )
+
+    // 三类机台: 仅在 JA-PDA 下放行，JA-PC / 有线 / 断网均拦截
+    for (const cat of ['lxt', 'pl', 'aoi'] as const) {
+      assert.equal(
+        evaluateCategoryNetwork(cat, { online: true, wifiSsid: 'JA-PDA' }).ok,
+        true,
+      )
+      assert.equal(
+        evaluateCategoryNetwork(cat, { online: true, wifiSsid: 'JA-PC' }).ok,
+        false,
+      )
+      assert.equal(
+        evaluateCategoryNetwork(cat, { online: true, wifiSsid: null }).ok,
+        false,
+      )
+      assert.equal(
+        evaluateCategoryNetwork(cat, { online: false, wifiSsid: null }).ok,
+        false,
+      )
+    }
+  })
+
+  await test('错误归因: EL 不可达文案提示办公网络而非 JA-PDA', () => {
+    const failure = describePrefixFailure({
+      statuses: ['unreachable'],
+      layer: 'EL',
+      category: 'el',
+      network: { subject: 'B01-A', quote: true },
+      auth: {
+        subject: '\\\\10.108.164.2\\qj-dc-el\\DC\\B01-A\\EL',
+        quote: true,
+      },
+      denied: { subject: 'B01-A/EL', quote: true },
+    })
+    assert.ok(failure)
+    assert.equal(failure.unreachable, 'network')
+    assert.ok(failure.reason.includes('JA-PC'))
+    assert.ok(!failure.reason.includes('JA-PDA'))
+  })
+
+  await test('设置 Store: 品类入口报错按 category 隔离且 clearEntry 生效', async () => {
+    const base = defaultSettings()
+    const store = createRendererSettingsStore({
+      readSettings: async () => base,
+      setupEntryRoot: async (category) => {
+        if (category === 'el') throw new Error('EL 目录不可达')
+        return { settings: base, added: 0, removed: 0, relocated: 0 }
+      },
+      refreshEntryMachines: async () => ({
+        settings: base,
+        added: 0,
+        removed: 0,
+        relocated: 0,
+      }),
+      clearEntryRoot: async () => base,
+      reprobeShares: async () => base,
+      setHistoryLimit: async () => base,
+      setExcelHistoryLimit: async () => base,
+      savePreferences: async () => base,
+      setTypeCatalog: async () => base,
+    })
+
+    await store.getState().setupEntry('el', '\\\\10.108.164.2\\qj-dc-el\\DC')
+    assert.ok(
+      selectCategoryError('el')(store.getState())?.includes('EL 目录不可达'),
+    )
+    assert.equal(selectCategoryError('aoi')(store.getState()), null)
+    assert.equal(selectCategoryError('lxt')(store.getState()), null)
+    assert.equal(selectCategoryError('pl')(store.getState()), null)
+    assert.equal(store.getState().error, null)
+
+    const cleared = await store.getState().clearEntry('el')
+    assert.equal(cleared, true)
+    assert.equal(selectCategoryError('el')(store.getState()), null)
+  })
+
+  await test('Excel 预览管线: 工序过滤支持剔除工序块、清空返回空表及旧历史缺省全选', () => {
+    const file: ExcelFile = {
+      id: 'proc-filter-test',
+      name: 'proc.xlsx',
+      size: '1 KB',
+      sheets: [
+        {
+          name: 'sheet1',
+          data: [
+            ['RunID', '线别', '不良项', '制绒', '', '扩散', ''],
+            ['', '', '', '进站时间', '设备ID', '进站时间', '设备ID'],
+            ['R1', 'L1', '划伤', 't1', 'ZR-01', 't2', 'KS-01'],
+            ['R2', 'L1', '脏污', 't1', 'ZR-02', 't2', 'KS-01'],
+          ],
+          rowCount: 4,
+          colCount: 7,
+        },
+      ],
+    }
+
+    // 首次加载（selectedProcesses: null）默认全选全部工序
+    const initial = buildPreview({
+      file,
+      lines: new Set(),
+      defects: new Set(),
+      selectedLines: [],
+      selectedDefects: [],
+      selectedProcesses: null,
+    })
+    assert.deepEqual(initial.allProcesses, ['制绒', '扩散'])
+    assert.deepEqual(initial.nextSelectedProcesses, ['制绒', '扩散'])
+    const initialFlat = initial.sheet.data.flat().map(String)
+    assert.ok(initialFlat.includes('制绒'))
+    assert.ok(initialFlat.includes('扩散'))
+
+    // 仅保留「扩散」，移除「制绒」工序块
+    const onlyKs = buildPreview({
+      file,
+      lines: initial.allLines,
+      defects: initial.allDefects,
+      selectedLines: ['L1'],
+      selectedDefects: ['划伤', '脏污'],
+      selectedProcesses: ['扩散'],
+    })
+    const onlyKsFlat = onlyKs.sheet.data.flat().map(String)
+    assert.ok(!onlyKsFlat.includes('制绒'))
+    assert.ok(onlyKsFlat.includes('扩散'))
+
+    // 清空工序返回空表
+    const emptyProc = buildPreview({
+      file,
+      lines: initial.allLines,
+      defects: initial.allDefects,
+      selectedLines: ['L1'],
+      selectedDefects: ['划伤', '脏污'],
+      selectedProcesses: [],
+    })
+    assert.equal(emptyProc.sheet.data.length, 0)
+  })
+
+  await test('复制: 远程源目录全部被清理时直接中止且不建空目录，部分缺失记可读中文', async () => {
+    let mkdirCalls = 0
+    let copyCalls = 0
+    const allMissingRunner = new CopyTaskRunner({
+      scanTaskId: 'scan-missing-all',
+      targetDir: '/tmp/target-all-missing',
+      params: { machines: ['M1'], layout: 'flat', conflict: 'skip' },
+      images: [
+        {
+          machine: 'M1',
+          path: 'M1/a.png',
+          absolutePath: '/remote/old/a.png',
+          name: 'a.png',
+          segments: ['M1', 'a.png'],
+          size: 100,
+        },
+      ],
+      emit: () => {},
+      fs: {
+        dirExists: async () => false,
+        mkdir: async () => {
+          mkdirCalls += 1
+        },
+        copyFile: async () => {
+          copyCalls += 1
+        },
+        writeFile: async () => {},
+        rename: async () => {},
+        rm: async () => {},
+      },
+    })
+
+    allMissingRunner.start()
+    await allMissingRunner.waitSettled()
+    const failedSnap = allMissingRunner.snapshot()
+    assert.equal(failedSnap.status, 'failed')
+    assert.ok(failedSnap.error?.includes('远程源目录已被清理'))
+    assert.equal(mkdirCalls, 0)
+    assert.equal(copyCalls, 0)
+
+    const copiedFiles: string[] = []
+    const partialRunner = new CopyTaskRunner({
+      scanTaskId: 'scan-missing-partial',
+      targetDir: '/tmp/target-partial-missing',
+      params: { machines: ['M1', 'M2'], layout: 'flat', conflict: 'skip' },
+      images: [
+        {
+          machine: 'M1',
+          path: 'M1/a.png',
+          absolutePath: '/remote/exists/a.png',
+          name: 'a.png',
+          segments: ['M1', 'a.png'],
+          size: 100,
+        },
+        {
+          machine: 'M2',
+          path: 'M2/b.png',
+          absolutePath: '/remote/gone/b.png',
+          name: 'b.png',
+          segments: ['M2', 'b.png'],
+          size: 100,
+        },
+      ],
+      emit: () => {},
+      fs: {
+        dirExists: async (dir) => dir.includes('exists'),
+        mkdir: async () => {},
+        copyFile: async (src) => {
+          copiedFiles.push(src)
+        },
+        writeFile: async () => {},
+        rename: async () => {},
+        rm: async () => {},
+      },
+    })
+
+    partialRunner.start()
+    await partialRunner.waitSettled()
+    const partialSnap = partialRunner.snapshot()
+    assert.equal(partialSnap.status, 'completed')
+    assert.deepEqual(copiedFiles, ['/remote/exists/a.png'])
+    assert.equal(partialSnap.progress.copied, 1)
+    assert.equal(partialSnap.progress.failed, 1)
+    assert.equal(
+      partialSnap.failures[0]?.reason,
+      '源文件不存在，可能已被远程清理',
+    )
+  })
 }
 
 await main()

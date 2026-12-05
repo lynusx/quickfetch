@@ -105,6 +105,10 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
       sheetIndex: filter.sheetIndex,
       lines: sample(filter.selectedLines),
       defects: sample(filter.selectedDefects),
+      processes:
+        filter.selectedProcesses !== undefined
+          ? sample(filter.selectedProcesses)
+          : undefined,
     }
   },
   renameExcelHistory: (args) => ({
@@ -128,12 +132,9 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
     category: args[0],
     entryRoot: truncatePath(args[1]),
   }),
-  probeHost: (args) => ({
-    host: args[0],
-    port: args[1],
-    timeoutMs: args[2],
-  }),
+  checkNetwork: (args) => ({ category: args[0] }),
   refreshEntryMachines: (args) => ({ category: args[0] }),
+  clearEntryRoot: (args) => ({ category: args[0] }),
   setTypeCatalog: (args) => ({
     category: args[0],
     types: sample(args[1]),

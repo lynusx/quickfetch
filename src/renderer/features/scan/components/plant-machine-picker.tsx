@@ -25,6 +25,7 @@ import { plantLabel } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
 import { formatMachineName } from '../machineDisplay'
+import { ensureCategoryNetwork } from '../networkGuardStore'
 import { scanScopeOf } from '../scanScope'
 import type { AoiSideGroup, PickableMachine } from './plant-machine-model'
 import {
@@ -229,6 +230,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
   }
 
   const handleRefresh = async () => {
+    if (category !== 'aoi' && !(await ensureCategoryNetwork(category))) return
     const result = await refreshEntry(category)
     if (!result) return
 

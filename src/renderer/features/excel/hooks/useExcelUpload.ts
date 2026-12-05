@@ -150,6 +150,9 @@ export const useExcelUpload = () => {
           sheetIndex: 0,
           selectedLines: parsed ? Array.from(parsed.lines) : [],
           selectedDefects: parsed ? Array.from(parsed.defects) : [],
+          selectedProcesses: parsed
+            ? Array.from(new Set(parsed.processes.map((item) => item.name)))
+            : [],
         },
       })
     } finally {

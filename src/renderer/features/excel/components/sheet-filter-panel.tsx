@@ -1,6 +1,13 @@
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
-import { ChevronDown, Filter, Layers, LayoutGrid, Table2 } from 'lucide-react'
+import {
+  ChevronDown,
+  Filter,
+  Layers,
+  LayoutGrid,
+  Table2,
+  Workflow,
+} from 'lucide-react'
 import {
   Box,
   Button,
@@ -205,11 +212,14 @@ const SheetFilterPanel = ({
     sheetIndex,
     lines,
     defects,
+    processes,
     selectedLines,
     selectedDefects,
+    selectedProcesses,
     selectSheet,
     setSelectedLines,
     setSelectedDefects,
+    setSelectedProcesses,
   } = useSheetFilterStore()
 
   if (sheets.length === 0) return null
@@ -218,13 +228,16 @@ const SheetFilterPanel = ({
     sheetIndex >= 0 && sheetIndex < sheets.length ? sheetIndex : 0
   const currentSheetName = sheets[safeIndex]?.name ?? ''
   const hasMultiSheets = sheets.length > 1
-  const hasFilters = lines.size > 0 || defects.size > 0
+  const hasFilters = lines.size > 0 || defects.size > 0 || processes.length > 0
 
   if (!hasFilters && !hasMultiSheets && !hasProcessStructure) return null
 
+  const activeProcesses = selectedProcesses ?? processes
   const allLinesSelected = lines.size > 0 && selectedLines.length === lines.size
   const allDefectsSelected =
     defects.size > 0 && selectedDefects.length === defects.size
+  const allProcessesSelected =
+    processes.length > 0 && activeProcesses.length === processes.length
 
   const lineList = Array.from(lines)
   const defectList = Array.from(defects)
@@ -257,6 +270,19 @@ const SheetFilterPanel = ({
     } else {
       summarySegments.push(`不良项 ${selectedDefects.length}/${defects.size}`)
       summaryItems.push({ label: '不良项', value: selectedDefects.join('、') })
+    }
+  }
+
+  if (processes.length > 0) {
+    if (activeProcesses.length === 0) {
+      summarySegments.push('未选工序')
+      summaryItems.push({ label: '工序', value: '未选' })
+    } else if (allProcessesSelected) {
+      summarySegments.push('全部工序')
+      summaryItems.push({ label: '工序', value: activeProcesses.join('、') })
+    } else {
+      summarySegments.push(`工序 ${activeProcesses.length}/${processes.length}`)
+      summaryItems.push({ label: '工序', value: activeProcesses.join('、') })
     }
   }
 
@@ -370,6 +396,23 @@ const SheetFilterPanel = ({
                     placeholder="选择不良项，支持搜索"
                     nothingFoundMessage="没有匹配的不良项"
                     ariaLabel="选择不良项"
+                  />
+                </Box>
+              ) : null}
+
+              {processes.length > 0 ? (
+                <Box className={treeSelectClasses.filterCell}>
+                  <FlatTreeSelectField
+                    label="工序"
+                    icon={<Workflow size={15} strokeWidth={1.75} />}
+                    allNodeValue="__all_processes__"
+                    allNodeLabel="全部工序"
+                    options={processes}
+                    value={activeProcesses}
+                    onChange={setSelectedProcesses}
+                    placeholder="选择工序，支持搜索"
+                    nothingFoundMessage="没有匹配的工序"
+                    ariaLabel="选择工序"
                   />
                 </Box>
               ) : null}

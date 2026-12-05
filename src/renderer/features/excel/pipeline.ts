@@ -501,8 +501,11 @@ export interface PreviewInput {
   /** 当前 store 里已有的可选项，用于判断首次加载或刚切换工作表 */
   lines: ReadonlySet<string>
   defects: ReadonlySet<string>
+  processes?: readonly string[]
   selectedLines: string[]
   selectedDefects: string[]
+  /** 选中的工序名；null 或 undefined 表示尚未初始化（默认全选） */
+  selectedProcesses?: string[] | null
   /** 工序块排列方式（默认垂直每列 3 个） */
   layout?: LayoutConfig
 }
@@ -513,9 +516,11 @@ export interface PreviewResult {
   hasProcessStructure: boolean
   allLines: Set<string>
   allDefects: Set<string>
+  allProcesses: string[]
   /** 首次加载或切换工作表时要写回的全选；undefined 表示不改动用户选择 */
   nextSelectedLines?: string[]
   nextSelectedDefects?: string[]
+  nextSelectedProcesses?: string[]
   /** 表格生成失败时带出原因；此时 sheet 为空，可选项仍然有效 */
   error?: unknown
 }
@@ -530,6 +535,7 @@ export const buildPreview = ({
   defects,
   selectedLines,
   selectedDefects,
+  selectedProcesses = null,
   layout = DEFAULT_LAYOUT,
 }: PreviewInput): PreviewResult => {
   const result: PreviewResult = {
@@ -537,6 +543,7 @@ export const buildPreview = ({
     hasProcessStructure: false,
     allLines: new Set<string>(),
     allDefects: new Set<string>(),
+    allProcesses: [],
   }
 
   if (!file || file.sheets.length === 0) return result
@@ -546,9 +553,14 @@ export const buildPreview = ({
   const targetSheetData = file.sheets[safeIndex]
   const parsed = parseSheet(targetSheetData)
 
+  const allProcesses = Array.from(
+    new Set(parsed.processes.map((item) => item.name)),
+  )
+
   result.hasProcessStructure = parsed.processes.length > 0
   result.allLines = parsed.lines
   result.allDefects = parsed.defects
+  result.allProcesses = allProcesses
 
   if (!result.hasProcessStructure) return result
 
@@ -565,14 +577,24 @@ export const buildPreview = ({
       result.nextSelectedDefects = Array.from(parsed.defects)
   }
 
+  const shouldInitProcesses =
+    (isFirstLoad || selectedProcesses === null) && allProcesses.length > 0
+  if (shouldInitProcesses) {
+    result.nextSelectedProcesses = allProcesses
+  }
+
   const effectiveLines = isFirstLoad ? Array.from(parsed.lines) : selectedLines
   const effectiveDefects = isFirstLoad
     ? Array.from(parsed.defects)
     : selectedDefects
+  const effectiveProcesses = shouldInitProcesses
+    ? allProcesses
+    : (selectedProcesses ?? allProcesses)
 
   const hasClearedDimension =
     (parsed.lines.size > 0 && effectiveLines.length === 0) ||
-    (parsed.defects.size > 0 && effectiveDefects.length === 0)
+    (parsed.defects.size > 0 && effectiveDefects.length === 0) ||
+    (allProcesses.length > 0 && effectiveProcesses.length === 0)
 
   if (hasClearedDimension) {
     result.sheet = { ...emptySheet(), name: targetSheetData.name }
@@ -588,7 +610,11 @@ export const buildPreview = ({
         ? undefined
         : effectiveDefects,
     })
-    const blocks = buildProcessStatBlocks(parsed.processes, filteredRows)
+    const selectedProcessSet = new Set(effectiveProcesses)
+    const targetProcesses = parsed.processes.filter((item) =>
+      selectedProcessSet.has(item.name),
+    )
+    const blocks = buildProcessStatBlocks(targetProcesses, filteredRows)
     result.sheet = generateSheetData(blocks, targetSheetData.name, layout)
   } catch (error) {
     result.error = error

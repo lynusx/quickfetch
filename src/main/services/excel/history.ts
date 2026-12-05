@@ -49,8 +49,15 @@ const normalizeFilter = (
         (item): item is string => typeof item === 'string',
       )
     : []
+  const selectedProcesses = Array.isArray(source.selectedProcesses)
+    ? source.selectedProcesses.filter(
+        (item): item is string => typeof item === 'string',
+      )
+    : undefined
 
-  return { sheetIndex, selectedLines, selectedDefects }
+  return selectedProcesses !== undefined
+    ? { sheetIndex, selectedLines, selectedDefects, selectedProcesses }
+    : { sheetIndex, selectedLines, selectedDefects }
 }
 
 const isStoredRecord = (value: unknown): value is StoredExcelRecord => {

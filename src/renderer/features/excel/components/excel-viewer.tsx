@@ -38,10 +38,13 @@ const ExcelViewer = () => {
   const {
     lines,
     defects,
+    processes,
     selectedLines,
     selectedDefects,
+    selectedProcesses,
     setSelectedLines,
     setSelectedDefects,
+    setSelectedProcesses,
   } = useSheetFilterStore()
   const { isProcess, uploadFile } = useExcelUpload()
   const fileResetRef = useRef<() => void>(null)
@@ -73,13 +76,17 @@ const ExcelViewer = () => {
   const hasResultData = Boolean(sheet && sheet.data.length > 0)
   const missingLines = lines.size > 0 && selectedLines.length === 0
   const missingDefects = defects.size > 0 && selectedDefects.length === 0
-  const missingFilterDimension = missingLines || missingDefects
-  const missingLabel =
-    missingLines && missingDefects
-      ? '线别与不良项'
-      : missingLines
-        ? '线别'
-        : '不良项'
+  const missingProcesses =
+    processes.length > 0 &&
+    selectedProcesses !== null &&
+    selectedProcesses.length === 0
+  const missingFilterDimension =
+    missingLines || missingDefects || missingProcesses
+  const missingDimensions: string[] = []
+  if (missingLines) missingDimensions.push('线别')
+  if (missingDefects) missingDimensions.push('不良项')
+  if (missingProcesses) missingDimensions.push('工序')
+  const missingLabel = missingDimensions.join('、')
 
   const handleReplaceFile = (nextFile: File | null) => {
     if (nextFile) {
@@ -91,10 +98,12 @@ const ExcelViewer = () => {
   const handleSelectAllFilters = () => {
     if (lines.size > 0) setSelectedLines(Array.from(lines))
     if (defects.size > 0) setSelectedDefects(Array.from(defects))
+    if (processes.length > 0) setSelectedProcesses([...processes])
   }
 
   const canSelectAllFilters =
-    hasProcessStructure && (lines.size > 0 || defects.size > 0)
+    hasProcessStructure &&
+    (lines.size > 0 || defects.size > 0 || processes.length > 0)
 
   return (
     <>

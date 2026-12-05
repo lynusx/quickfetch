@@ -4,7 +4,7 @@ import { notifications } from '@mantine/notifications'
 export type ToastType = 'success' | 'error' | 'info'
 
 const ERROR_TOAST_DURATION_MS = 6000
-const DEFAULT_TOAST_DURATION_MS = 4000
+export const DEFAULT_TOAST_DURATION_MS = 4000
 
 const COLOR_BY_TYPE: Record<ToastType, string> = {
   success: 'green',

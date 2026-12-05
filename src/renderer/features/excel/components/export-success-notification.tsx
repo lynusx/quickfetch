@@ -1,11 +1,14 @@
 import { FolderOpen } from 'lucide-react'
-import { Button, Group, Text } from '@mantine/core'
+import { Button, Group, Stack, Text } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
+
+import { DEFAULT_TOAST_DURATION_MS } from '@/hooks/useToast'
 
 const EXPORT_SUCCESS_NOTIFICATION_ID = 'excel-export-success'
 
 /**
- * 导出成功通知：不自动关闭，复用固定 ID 避免堆积，并在右侧提供定位导出文件的快捷按钮。
+ * 导出成功通知：与全局通知一致在 4000ms 后自动关闭，点击「打开目录」立即关闭并定位文件。
+ * 将标题与说明组合在左侧 Stack，使「打开目录」按钮与 Notification 右侧关闭按钮垂直居中对齐。
  */
 export const showExportSuccessNotification = (
   sheetName: string,
@@ -21,13 +24,17 @@ export const showExportSuccessNotification = (
   notifications.show({
     id: EXPORT_SUCCESS_NOTIFICATION_ID,
     color: 'green',
-    autoClose: false,
-    title: '导出成功',
+    autoClose: DEFAULT_TOAST_DURATION_MS,
     message: (
       <Group justify="space-between" align="center" gap="sm" wrap="nowrap">
-        <Text fz="sm" c="dimmed" style={{ minWidth: 0 }}>
-          已导出「{sheetName}」解析结果
-        </Text>
+        <Stack gap={2} style={{ minWidth: 0 }}>
+          <Text fz="sm" fw={500} lh={1.4}>
+            导出成功
+          </Text>
+          <Text fz="sm" c="dimmed" lh={1.4} truncate>
+            已导出「{sheetName}」解析结果
+          </Text>
+        </Stack>
         <Button
           type="button"
           size="compact-xs"

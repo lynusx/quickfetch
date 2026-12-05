@@ -931,6 +931,8 @@ export interface ExcelFilterSnapshot {
   sheetIndex: number
   selectedLines: string[]
   selectedDefects: string[]
+  /** 选中的工序名；旧历史记录缺省时为 undefined，恢复时默认全选 */
+  selectedProcesses?: string[]
 }
 
 /** Excel 解析历史列表项（只带摘要，由 .summary.json 提供） */
@@ -971,6 +973,16 @@ export interface SaveExcelHistoryParams {
   filter: ExcelFilterSnapshot
 }
 
+/** 品类前置网络检查结果（见 ADR-0001） */
+export interface NetworkCheckResult {
+  ok: boolean
+  online: boolean
+  wifiSsid: string | null
+  reason?: 'offline' | 'wrong-wifi'
+  title?: string
+  message?: string
+}
+
 export interface ElectronAPI {
   getVersion: () => Promise<string>
   /** 当前自动更新状态；主进程启动即维护，变化通过 onUpdateState 推送 */
@@ -1003,6 +1015,8 @@ export interface ElectronAPI {
   ) => Promise<EntrySetupResult>
   /** 按某类已配置的入口根目录重新识别机台并与已有配置增量合并 */
   refreshEntryMachines: (category: ScanCategory) => Promise<EntrySetupResult>
+  /** 清空某类入口目录及已识别机台，保留类型清单与面板偏好 */
+  clearEntryRoot: (category: ScanCategory) => Promise<AppSettings>
   /** 局部更新复制与性能偏好，返回落盘后的完整配置 */
   savePreferences: (patch: Partial<AppPreferences>) => Promise<AppSettings>
   /** 覆盖某类扫描的可选不良清单与分组映射，返回落盘后的完整配置 */
@@ -1126,12 +1140,8 @@ export interface ElectronAPI {
   }) => Promise<string | null>
   /** 在系统文件管理器中打开文件所在目录并高亮定位该文件 */
   showItemInFolder: (filePath: string) => Promise<void>
-  /** 快速 TCP 探测主机端口可达性（用于首次配置 EL 入口目录前的网络预检） */
-  probeHost: (
-    host: string,
-    port?: number,
-    timeoutMs?: number,
-  ) => Promise<boolean>
+  /** 检查当前设备的本地联网状态与 WiFi 是否满足指定品类的前置网络条件 */
+  checkNetwork: (category: ScanCategory) => Promise<NetworkCheckResult>
 
   /** 渲染进程内同步设置缩放倍率（webFrame.setZoomFactor），供缩放动画逐帧调用 */
   setZoomFactor: (factor: number) => void
@@ -1173,6 +1183,7 @@ export const IPC_INVOKE = {
   getSettingsPath: 'settings:path',
   setupEntryRoot: 'settings:setup-entry-root',
   refreshEntryMachines: 'settings:refresh-entry-machines',
+  clearEntryRoot: 'settings:clear-entry-root',
   savePreferences: 'settings:save-preferences',
   setTypeCatalog: 'settings:set-type-catalog',
 
@@ -1216,7 +1227,7 @@ export const IPC_INVOKE = {
 
   saveExcel: 'fs:save-excel',
   showItemInFolder: 'fs:show-item-in-folder',
-  probeHost: 'net:probe-host',
+  checkNetwork: 'net:check-network',
 } as const satisfies Record<InvokeMethod, string>
 
 export type IpcInvokeMethod = keyof typeof IPC_INVOKE

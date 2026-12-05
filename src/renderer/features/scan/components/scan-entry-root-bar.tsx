@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
   FolderOpen,
   Monitor,
   RefreshCw,
+  Trash2,
   TriangleAlert,
 } from 'lucide-react'
 import {
@@ -27,16 +28,18 @@ import {
 import { useDisclosure } from '@mantine/hooks'
 
 import { useToast } from '@/hooks/useToast'
-import { selectCategoryConfig, useSettingsStore } from '@/features/settings'
+import {
+  selectCategoryConfig,
+  selectCategoryError,
+  useSettingsStore,
+} from '@/features/settings'
 import type { EntrySetupResult, ScanCategory, SkippedLink } from '@shared/ipc'
-import { EL_NETWORK_NAME } from '@shared/networkHint'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
+import { ensureCategoryNetwork } from '../networkGuardStore'
+import { scanStoreOf } from '../stores/scanStore'
 import classes from '../scan.module.css'
 
 const ENTRY_ROOT_LABEL = '入口目录'
-const EL_SHARE_HOST = '10.108.164.2'
-const EL_SHARE_PORT = 445
-const EL_PROBE_TIMEOUT_MS = 1500
 
 interface CategoryBarConfig {
   placeholder: string
@@ -80,9 +83,10 @@ const useEntryRootActions = (
 
   const categoryConfig = useSettingsStore(selectCategoryConfig(category))
   const saving = useSettingsStore((state) => state.saving)
-  const error = useSettingsStore((state) => state.error)
+  const error = useSettingsStore(selectCategoryError(category))
   const setupEntry = useSettingsStore((state) => state.setupEntry)
   const refreshEntry = useSettingsStore((state) => state.refreshEntry)
+  const clearEntry = useSettingsStore((state) => state.clearEntry)
 
   const entryRoot = categoryConfig.entryRoot
   const skipped: SkippedLink[] = category === 'el' ? [] : categoryConfig.skipped
@@ -118,10 +122,12 @@ const useEntryRootActions = (
   }
 
   const runRefresh = async (): Promise<void> => {
+    if (category !== 'aoi' && !(await ensureCategoryNetwork(category))) return
     announce(await refreshEntry(category))
   }
 
   const pickRoot = async () => {
+    if (category === 'el' && !(await ensureCategoryNetwork('el'))) return
     const config = CATEGORY_CONFIG[category]
     const picked = await window.electronAPI.pickDirectory({
       title: config.pickTitle,
@@ -136,8 +142,24 @@ const useEntryRootActions = (
   const commitDraft = async () => {
     const trimmed = draft.trim()
     if (!trimmed || trimmed === (entryRoot ?? '')) return
+    if (category === 'el' && !(await ensureCategoryNetwork('el'))) return
     const result = await setupEntry(category, trimmed)
     announce(result, trimmed)
+  }
+
+  const runClear = async (): Promise<boolean> => {
+    const ok = await clearEntry(category)
+    if (!ok) return false
+
+    scanStoreOf(category).getState().setTask(null)
+    scanStoreOf(category).getState().setError(null)
+    showToast(
+      '已清空入口目录',
+      `${SCAN_CATEGORY_LABEL[category]} 已回到未配置状态`,
+      'info',
+    )
+    onChanged?.()
+    return true
   }
 
   return {
@@ -151,6 +173,7 @@ const useEntryRootActions = (
     pickRoot,
     commitDraft,
     runRefresh,
+    runClear,
   }
 }
 
@@ -180,6 +203,7 @@ export const ScanEntryRootBar = ({
     pickRoot,
     commitDraft,
     runRefresh,
+    runClear,
   } = useEntryRootActions(category, onChanged)
 
   const [
@@ -259,20 +283,39 @@ export const ScanEntryRootBar = ({
               {ENTRY_ROOT_LABEL}
             </Text>
             {configured ? (
-              <Tooltip label={refreshLabel}>
-                <ActionIcon
-                  type="button"
-                  variant="subtle"
-                  color="gray"
-                  size="sm"
-                  aria-label={refreshLabel}
-                  disabled={isDisabled}
-                  loading={saving}
-                  onClick={() => void runRefresh()}
-                >
-                  <RefreshCw size={13} strokeWidth={1.75} />
-                </ActionIcon>
-              </Tooltip>
+              <Group gap={4} wrap="nowrap">
+                <Tooltip label="清空入口目录">
+                  <ActionIcon
+                    type="button"
+                    variant="subtle"
+                    color="gray"
+                    size="sm"
+                    aria-label="清空入口目录"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      void runClear().then((ok) => {
+                        if (ok) closePopover()
+                      })
+                    }}
+                  >
+                    <Trash2 size={13} strokeWidth={1.75} />
+                  </ActionIcon>
+                </Tooltip>
+                <Tooltip label={refreshLabel}>
+                  <ActionIcon
+                    type="button"
+                    variant="subtle"
+                    color="gray"
+                    size="sm"
+                    aria-label={refreshLabel}
+                    disabled={isDisabled}
+                    loading={saving}
+                    onClick={() => void runRefresh()}
+                  >
+                    <RefreshCw size={13} strokeWidth={1.75} />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
             ) : null}
           </Group>
 
@@ -372,43 +415,6 @@ export const ScanEntrySetupCard = ({
   } = useEntryRootActions(category, onChanged)
 
   const [skippedOpen, { toggle: toggleSkipped }] = useDisclosure(true)
-  const [elReachable, setElReachable] = useState<boolean | null>(null)
-  const [probingEl, setProbingEl] = useState(false)
-
-  const checkElNetwork = useCallback(async () => {
-    if (category !== 'el' || entryRoot) return
-    setProbingEl(true)
-    try {
-      const ok = await window.electronAPI.probeHost(
-        EL_SHARE_HOST,
-        EL_SHARE_PORT,
-        EL_PROBE_TIMEOUT_MS,
-      )
-      setElReachable(ok)
-    } catch {
-      setElReachable(false)
-    } finally {
-      setProbingEl(false)
-    }
-  }, [category, entryRoot])
-
-  useEffect(() => {
-    if (category !== 'el' || entryRoot) return
-    let cancelled = false
-
-    window.electronAPI
-      .probeHost(EL_SHARE_HOST, EL_SHARE_PORT, EL_PROBE_TIMEOUT_MS)
-      .then((ok) => {
-        if (!cancelled) setElReachable(ok)
-      })
-      .catch(() => {
-        if (!cancelled) setElReachable(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [category, entryRoot])
 
   const hasDraftChange =
     draft.trim().length > 0 && draft.trim() !== (entryRoot ?? '')
@@ -493,49 +499,6 @@ export const ScanEntrySetupCard = ({
                 </Button>
               ) : null}
             </Group>
-
-            <Collapse
-              expanded={
-                category === 'el' && !entryRoot && elReachable === false
-              }
-              keepMounted={false}
-              transitionDuration={160}
-            >
-              {category === 'el' && !entryRoot && elReachable === false ? (
-                <Box pt="sm">
-                  <Alert
-                    color="yellow"
-                    variant="light"
-                    py="xs"
-                    icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-                  >
-                    <Group
-                      justify="space-between"
-                      align="center"
-                      gap="xs"
-                      wrap="nowrap"
-                    >
-                      <Text fz="xs">
-                        未检测到 EL 共享网络（{EL_SHARE_HOST}），请先确认已连接{' '}
-                        {EL_NETWORK_NAME}{' '}
-                        网络，否则在目录选择器中打开共享路径会长时间卡顿。
-                      </Text>
-                      <Button
-                        type="button"
-                        size="compact-xs"
-                        variant="light"
-                        color="yellow"
-                        loading={probingEl}
-                        onClick={() => void checkElNetwork()}
-                        style={{ flexShrink: 0 }}
-                      >
-                        重新检测
-                      </Button>
-                    </Group>
-                  </Alert>
-                </Box>
-              ) : null}
-            </Collapse>
 
             <Collapse
               expanded={Boolean(error)}

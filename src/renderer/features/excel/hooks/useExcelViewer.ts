@@ -34,12 +34,16 @@ export const useExcelViewer = () => {
     sheetIndex,
     lines,
     defects,
+    processes,
     selectedLines,
     selectedDefects,
+    selectedProcesses,
     setLines,
     setDefects,
+    setProcesses,
     setSelectedLines,
     setSelectedDefects,
+    setSelectedProcesses,
   } = useSheetFilterStore()
 
   const lastSyncedFileIdRef = useRef<string | null>(null)
@@ -53,6 +57,7 @@ export const useExcelViewer = () => {
         sheetIndex: number
         selectedLines: string[]
         selectedDefects: string[]
+        selectedProcesses?: string[]
       },
     ) => {
       lastSyncedFilterKeyRef.current = filterKey
@@ -69,11 +74,13 @@ export const useExcelViewer = () => {
       return
     }
 
-    const filterKey = JSON.stringify({
+    const filterPayload = {
       sheetIndex,
       selectedLines,
       selectedDefects,
-    })
+      ...(selectedProcesses !== null ? { selectedProcesses } : {}),
+    }
+    const filterKey = JSON.stringify(filterPayload)
 
     // 切换文件或从历史恢复时的首次状态不触发多余回写
     if (lastSyncedFileIdRef.current !== file.id) {
@@ -85,12 +92,15 @@ export const useExcelViewer = () => {
 
     if (filterKey === lastSyncedFilterKeyRef.current) return
 
-    syncFilterDebounced(file.id, filterKey, {
-      sheetIndex,
-      selectedLines,
-      selectedDefects,
-    })
-  }, [file, sheetIndex, selectedLines, selectedDefects, syncFilterDebounced])
+    syncFilterDebounced(file.id, filterKey, filterPayload)
+  }, [
+    file,
+    sheetIndex,
+    selectedLines,
+    selectedDefects,
+    selectedProcesses,
+    syncFilterDebounced,
+  ])
 
   // 处理复制操作
   const handleCopyToClipboard = async (sheet: ExcelSheet) => {
@@ -137,8 +147,10 @@ export const useExcelViewer = () => {
       sheetIndex,
       lines,
       defects,
+      processes,
       selectedLines,
       selectedDefects,
+      selectedProcesses,
       layout: {
         direction: layoutDirection,
         groupSize: layoutGroupSize,
@@ -147,10 +159,13 @@ export const useExcelViewer = () => {
 
     setLines(result.allLines)
     setDefects(result.allDefects)
+    setProcesses(result.allProcesses)
 
     if (result.nextSelectedLines) setSelectedLines(result.nextSelectedLines)
     if (result.nextSelectedDefects)
       setSelectedDefects(result.nextSelectedDefects)
+    if (result.nextSelectedProcesses)
+      setSelectedProcesses(result.nextSelectedProcesses)
 
     setSheet(result.sheet, result.hasProcessStructure)
 
@@ -162,14 +177,18 @@ export const useExcelViewer = () => {
     sheetIndex,
     lines,
     defects,
+    processes,
     selectedLines,
     selectedDefects,
+    selectedProcesses,
     layoutDirection,
     layoutGroupSize,
     setLines,
     setDefects,
+    setProcesses,
     setSelectedLines,
     setSelectedDefects,
+    setSelectedProcesses,
     setSheet,
   ])
 
