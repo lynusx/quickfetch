@@ -29,7 +29,8 @@
     "check:release": "node scripts/check-release.cjs",
     "dist:win": "pnpm check:release && pnpm build && electron-builder --win --x64 --publish never",
     "lint": "eslint . && stylelint \"src/**/*.css\"",
-    "verify": "node scripts/verify-run.mjs",
+    "test": "vitest",
+    "verify": "vitest run",
     "prestart": "node scripts/check-node.cjs && node scripts/ensure-electron.cjs",
     "start": "node scripts/run-electron-vite.cjs preview",
     "format": "prettier --check .",
@@ -75,6 +76,7 @@
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.74.0",
     "vite": "^7.3.8",
+    "vitest": "^5.1.2",
     "zustand": "^5.1.0"
   },
   "engines": {

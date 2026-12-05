@@ -3,7 +3,7 @@ import type { LogLevel } from '../../../shared/ipc'
 /**
  * 调试日志的纯逻辑：日期、文件名、保留判定、序列化与单行格式化。
  *
- * 这里刻意不 import electron / fs，方便 `scripts/verify-fixes.ts` 直接单测；
+ * 这里刻意不 import electron / fs，方便 Vitest 直接单测；
  * 真正写盘在 logger.ts。
  */
 
