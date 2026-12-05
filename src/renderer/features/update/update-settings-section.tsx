@@ -159,12 +159,9 @@ export const UpdateSettingsSection = () => {
         <SettingsRow
           label="当前版本"
           description={`v${state?.currentVersion ?? '…'} · ${
-            installed
-              ? '安装版，可自动更新'
-              : portable
-                ? '免安装版，需手动替换'
-                : '正在识别安装方式'
+            installed ? '安装版' : portable ? '免安装版' : '正在识别安装方式'
           }`}
+          help="安装版支持自动下载与重启安装；免安装版仅检查新版本，需手动下载压缩包覆盖原目录。"
         >
           <Badge color={PHASE_COLOR[phase]} variant="light" size="sm">
             {PHASE_LABEL[phase]}

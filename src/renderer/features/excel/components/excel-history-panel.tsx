@@ -188,10 +188,6 @@ const ExcelHistoryPanel = () => {
           body: historyClasses.drawerBody,
         }}
       >
-        <Text fz="xs" c="dimmed" mb="sm">
-          点击记录可恢复工作簿数据与上次筛选状态；保留条数在设置页调整。
-        </Text>
-
         <Collapse
           expanded={Boolean(error)}
           keepMounted={false}

@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ActionIcon,
   Alert,
-  Badge,
   Box,
   Button,
   Center,
@@ -254,10 +253,6 @@ const HistoryPanel = ({
           body: classes.drawerBody,
         }}
       >
-        <Text fz="xs" c="dimmed" mb="sm">
-          点击记录可回填参数并恢复完整图片清单；保留条数在设置页调整。
-        </Text>
-
         <Collapse
           expanded={Boolean(error)}
           keepMounted={false}
@@ -346,12 +341,6 @@ const HistoryPanel = ({
                             {formatTime(item.createdAt)}
                           </Text>
                           <ScanStatusBadge status={item.status} size="xs" />
-                          {item.status === 'completed' &&
-                          item.totalImages === 0 ? (
-                            <Badge color="yellow" variant="light" size="xs">
-                              未命中
-                            </Badge>
-                          ) : null}
                         </Group>
                         {item.name ? (
                           <>

@@ -49,6 +49,9 @@ const attachTreeSelectWheelThrottle = (
  * 定制字体栈并集中声明全应用高频组件的默认 props，减少各页面重复配置。
  */
 export const appTheme = createTheme({
+  fontSizes: {
+    xs: '0.8125rem',
+  },
   fontFamily:
     "'Public Sans Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei', sans-serif",
   fontFamilyMonospace:

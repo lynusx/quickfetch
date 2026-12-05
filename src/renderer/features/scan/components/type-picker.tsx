@@ -19,6 +19,7 @@ import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 
 import { Field } from '@/components/field'
+import { HelpTip } from '@/components/help-tip/help-tip'
 import {
   TreeGroupRow,
   TreeLeafRow,
@@ -401,14 +402,19 @@ const TypePicker = ({ category }: TypePickerProps) => {
       <Modal
         opened={editOpen}
         onClose={closeEditModal}
-        title="编辑类型"
+        title={
+          <Group gap="xs" wrap="nowrap">
+            <Text fw={600} fz="md">
+              编辑类型
+            </Text>
+            <HelpTip title="编辑类型">
+              类型名需与目录名完全一致；分组仅用于筛选归类，留空视为独立分组，点击已有类型可调整分组。
+            </HelpTip>
+          </Group>
+        }
         size="md"
         centered
       >
-        <Text fz="sm" c="dimmed" mb="sm">
-          类型名需与目录名完全一致；分组仅用于筛选归类，留空视为独立分组，点击已有类型可调整分组
-        </Text>
-
         <Box mb="sm">
           {catalog.length ? (
             <Stack gap="xs">
