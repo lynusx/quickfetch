@@ -40,6 +40,10 @@ const resolveBannerModel = (state: UpdateState | null): BannerModel | null => {
   switch (state.phase) {
     case 'available':
       if (!state.availableVersion) return null
+      // 安装版自动检查命中的新版本会立即进入静默下载，不先闪一下“新版本”横幅
+      if (!state.lastCheckManual && state.installMode === 'installed') {
+        return null
+      }
       return {
         phase: 'available',
         title: `新版本 ${versionTag}`,
@@ -47,6 +51,8 @@ const resolveBannerModel = (state: UpdateState | null): BannerModel | null => {
         showCollapsedDot: true,
       }
     case 'downloading':
+      // 启动静默下载期间侧边栏保持安静，直到下载就绪再提示
+      if (state.silentDownload) return null
       return {
         phase: 'downloading',
         title: '下载更新',

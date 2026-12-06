@@ -14,6 +14,9 @@ type ParseOutcome =
 const XLSX_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
+/** 防止原生文件选择框打开期间重复触发弹窗，不污染界面解析加载态 */
+let pickingDialog = false
+
 export const useExcelUpload = () => {
   const [uploadError, setUploadError] = useState<string | null>(null)
   const isProcess = useExcelStore((state) => state.isProcess)
@@ -130,15 +133,25 @@ export const useExcelUpload = () => {
   }
 
   const pickFile = async () => {
-    if (useExcelStore.getState().isProcess) return
+    if (pickingDialog || useExcelStore.getState().isProcess) return
 
     const hasActiveFile = Boolean(useExcelStore.getState().file)
+    pickingDialog = true
+
+    let filePath: string | null = null
+    try {
+      filePath = await window.electronAPI.pickExcel()
+    } finally {
+      pickingDialog = false
+    }
+
+    if (!filePath) return
+
     setIsProcess(true)
     setUploadError(null)
 
     try {
-      const picked = await window.electronAPI.pickExcel()
-      if (!picked) return
+      const picked = await window.electronAPI.readExcelFile(filePath)
 
       commitParsedFile({
         id: Date.now().toString() + Math.random().toString(36).slice(2, 11),

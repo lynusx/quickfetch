@@ -5,6 +5,7 @@ import { networkInterfaces } from 'node:os'
 
 import type { NetworkCheckResult, ScanCategory } from '../../shared/ipc'
 import { EL_NETWORK_NAME, NETWORK_NAME } from '../../shared/networkHint'
+import { logger } from '../services/log'
 
 const WIFI_QUERY_TIMEOUT_MS = 2_000
 const PROBE_CACHE_TTL_MS = 3_000
@@ -131,19 +132,62 @@ export const parseNetshWifiSsid = (output: string): string | null => {
   return null
 }
 
+/**
+ * 解码 Windows 控制台子进程原始字节输出。
+ * 优先按严格 UTF-8 解码；若包含非法 UTF-8 字节（如简体中文 Windows 默认 CP936/GBK），
+ * 自动回退到 `gb18030`（GBK 超集），避免中文关键字乱码。
+ */
+export const decodeWindowsConsoleOutput = (
+  buffer: Uint8Array,
+): { text: string; encoding: 'utf-8' | 'gb18030' } => {
+  try {
+    return {
+      text: new TextDecoder('utf-8', { fatal: true }).decode(buffer),
+      encoding: 'utf-8',
+    }
+  } catch {
+    return {
+      text: new TextDecoder('gb18030', { fatal: false }).decode(buffer),
+      encoding: 'gb18030',
+    }
+  }
+}
+
 /** 在 Windows 上读取当前已连接的 WiFi SSID；无无线网卡或未连 WiFi 时返回 null */
 const queryWindowsWifiSsid = (): Promise<string | null> =>
   new Promise((resolve) => {
     execFile(
       'netsh',
       ['wlan', 'show', 'interfaces'],
-      { timeout: WIFI_QUERY_TIMEOUT_MS, windowsHide: true },
-      (error, stdout) => {
-        if (error || !stdout) {
+      { timeout: WIFI_QUERY_TIMEOUT_MS, windowsHide: true, encoding: 'buffer' },
+      (error, stdout, stderr) => {
+        if (error) {
+          const decodedErr =
+            stderr && stderr.length > 0
+              ? decodeWindowsConsoleOutput(stderr)
+              : null
+          logger.warn('net', 'wifi.netsh.failed', {
+            error,
+            stderr: decodedErr?.text ?? '',
+            stderrEncoding: decodedErr?.encoding,
+          })
           resolve(null)
           return
         }
-        resolve(parseNetshWifiSsid(stdout))
+        if (!stdout || stdout.length === 0) {
+          logger.debug('net', 'wifi.netsh.empty')
+          resolve(null)
+          return
+        }
+        const { text, encoding } = decodeWindowsConsoleOutput(stdout)
+        const ssid = parseNetshWifiSsid(text)
+        logger.debug('net', 'wifi.netsh.parsed', {
+          encoding,
+          bytes: stdout.length,
+          ssid,
+          rawOutput: text,
+        })
+        resolve(ssid)
       },
     )
   })
@@ -245,16 +289,56 @@ export const checkCategoryNetwork = async (
 ): Promise<NetworkCheckResult> => {
   if (!app.isPackaged) {
     const mocked = resolveMockNetworkEnv(process.env.WIFI)
-    if (!mocked) return { ok: true, online: true, wifiSsid: null }
-    return evaluateCategoryNetwork(category, mocked)
+    if (!mocked) {
+      const result: NetworkCheckResult = {
+        ok: true,
+        online: true,
+        wifiSsid: null,
+      }
+      logger.debug('net', 'guard.checked', {
+        category,
+        mode: 'dev-passthrough',
+        ...result,
+      })
+      return result
+    }
+    const result = evaluateCategoryNetwork(category, mocked)
+    logger.debug('net', 'guard.checked', {
+      category,
+      mode: 'dev-mock',
+      mockWifi: process.env.WIFI,
+      ok: result.ok,
+      online: result.online,
+      wifiSsid: result.wifiSsid,
+      reason: result.reason,
+    })
+    return result
   }
 
   if (process.platform !== 'win32') {
-    return { ok: true, online: true, wifiSsid: null }
+    const result: NetworkCheckResult = {
+      ok: true,
+      online: true,
+      wifiSsid: null,
+    }
+    logger.debug('net', 'guard.checked', {
+      category,
+      mode: 'non-win32',
+      ...result,
+    })
+    return result
   }
 
   const online = hasActiveNetworkInterface()
   const wifiSsid = await queryWindowsWifiSsid()
-
-  return evaluateCategoryNetwork(category, { online, wifiSsid })
+  const result = evaluateCategoryNetwork(category, { online, wifiSsid })
+  logger.info('net', 'guard.checked', {
+    category,
+    mode: 'win32',
+    ok: result.ok,
+    online: result.online,
+    wifiSsid: result.wifiSsid,
+    reason: result.reason,
+  })
+  return result
 }

@@ -65,7 +65,11 @@ describe('自动更新', () => {
     assert.equal(state.phase, 'available')
     assert.equal(state.availableVersion, '3.5.0')
 
-    state = reduceUpdateState(state, { type: 'download-started' })
+    state = reduceUpdateState(state, {
+      type: 'download-started',
+      silent: true,
+    })
+    assert.equal(state.silentDownload, true)
     state = reduceUpdateState(state, {
       type: 'download-progress',
       percent: 42.4,
@@ -74,9 +78,11 @@ describe('自动更新', () => {
       bytesPerSecond: 5,
     })
     assert.equal(state.percent, 42)
+    assert.equal(state.silentDownload, true)
 
     state = reduceUpdateState(state, { type: 'downloaded' })
     assert.equal(state.phase, 'downloaded')
+    assert.equal(state.silentDownload, false)
     assert.equal(state.canInstall, true)
 
     state = reduceUpdateState(state, {

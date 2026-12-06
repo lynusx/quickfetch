@@ -23,9 +23,8 @@ const ExcelParsePage = () => {
       title="Excel 解析"
       help={
         <HelpTip title="Excel 解析说明">
-          拖拽或选择单个 .xlsx 文件（不支持旧版 .xls），选择目标工作表按设备 ID
-          分组统计；可按线别、不良项与工序筛选后复制到剪贴板或导出为带样式的
-          .xlsx 文件。
+          目标工作表按设备ID分组统计。可按线别、不良项与工序筛选后复制到剪贴板，或导出为带样式的
+          .xlsx
         </HelpTip>
       }
       actions={

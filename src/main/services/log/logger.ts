@@ -1,15 +1,17 @@
 import { app } from 'electron'
-import { appendFile, mkdir, readdir, unlink } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { LogInfo, LogLevel } from '../../../shared/ipc'
 import {
+  LOG_DEFAULT_MAX_FILE_BYTES,
   LOG_RETENTION_DAYS,
   formatLogLine,
   isLogDayExpired,
   localDayKey,
   logFileName,
   parseLogDay,
+  parseLogPart,
 } from './format'
 
 /**
@@ -37,6 +39,7 @@ export interface Logger {
   info(scope: string, event: string, fields?: LogFieldsInput): void
   warn(scope: string, event: string, fields?: LogFieldsInput): void
   error(scope: string, event: string, fields?: LogFieldsInput): void
+  fatal(scope: string, event: string, fields?: LogFieldsInput): void
   getInfo(): LogInfo
   flush(): Promise<void>
   close(timeoutMs?: number): Promise<void>
@@ -48,6 +51,7 @@ export interface LoggerOptions {
   now?: () => Date
   flushIntervalMs?: number
   maxQueueLines?: number
+  maxFileBytes?: number
 }
 
 interface PendingLine {
@@ -103,7 +107,9 @@ class FileLogger implements Logger {
   private readonly now: () => Date
   private readonly flushIntervalMs: number
   private readonly maxQueueLines: number
+  private readonly maxFileBytes: number
   private readonly queue: PendingLine[] = []
+  private readonly activePartByDay = new Map<string, number>()
 
   private enabled = false
   private closing = false
@@ -130,6 +136,10 @@ class FileLogger implements Logger {
       1,
       Math.trunc(options.maxQueueLines ?? DEFAULT_MAX_QUEUE_LINES),
     )
+    this.maxFileBytes = Math.max(
+      1024,
+      Math.trunc(options.maxFileBytes ?? LOG_DEFAULT_MAX_FILE_BYTES),
+    )
     this.lastPruneDay = localDayKey(this.now())
   }
 
@@ -154,20 +164,25 @@ class FileLogger implements Logger {
     void this.flush()
   }
 
+  private shouldWrite(level: LogLevel): boolean {
+    // fatal 与 error 始终落盘，确保真机崩溃与关键失败在关闭调试日志时依然可追查
+    return level === 'fatal' || level === 'error' || this.enabled
+  }
+
   log(
     level: LogLevel,
     scope: string,
     event: string,
     fields?: LogFieldsInput,
   ): void {
-    if (!this.enabled || this.closing) return
+    if (!this.shouldWrite(level) || this.closing) return
 
     try {
       const at = this.now()
       const day = localDayKey(at)
       this.maybePrune(day)
 
-      // 关闭时不会走到这里，函数型 fields 也就不会执行
+      // 无需落盘时不会走到这里，函数型 fields 也就不会执行
       const resolved = typeof fields === 'function' ? fields() : fields
       this.enqueue(day, formatLogLine(level, scope, event, resolved, at))
     } catch (error) {
@@ -191,12 +206,17 @@ class FileLogger implements Logger {
     this.log('error', scope, event, fields)
   }
 
+  fatal(scope: string, event: string, fields?: LogFieldsInput): void {
+    this.log('fatal', scope, event, fields)
+  }
+
   getInfo(): LogInfo {
     const day = localDayKey(this.now())
+    const part = this.activePartByDay.get(day) ?? 0
 
     return {
       dir: this.dir,
-      todayFile: join(this.dir, logFileName(day)),
+      todayFile: join(this.dir, logFileName(day, part)),
       enabled: this.enabled,
       retentionDays: this.retentionDays,
     }
@@ -259,6 +279,44 @@ class FileLogger implements Logger {
     this.timer.unref?.()
   }
 
+  private async resolveTargetFile(
+    day: string,
+    chunkBytes: number,
+  ): Promise<string> {
+    let part = this.activePartByDay.get(day)
+
+    if (part === undefined) {
+      part = 0
+      try {
+        const entries = await readdir(this.dir)
+        for (const name of entries) {
+          const parsed = parseLogPart(name, day)
+          if (parsed !== null && parsed > part) part = parsed
+        }
+      } catch {
+        // 目录尚不存在时从 0 开始
+      }
+    }
+
+    while (true) {
+      const candidate = join(this.dir, logFileName(day, part))
+      let currentSize = 0
+      try {
+        const info = await stat(candidate)
+        currentSize = info.size
+      } catch {
+        currentSize = 0
+      }
+
+      if (currentSize === 0 || currentSize + chunkBytes <= this.maxFileBytes) {
+        this.activePartByDay.set(day, part)
+        return candidate
+      }
+
+      part += 1
+    }
+  }
+
   private async drain(): Promise<void> {
     if (!this.queue.length) return
 
@@ -283,14 +341,16 @@ class FileLogger implements Logger {
     }
 
     for (const [day, lines] of byDay) {
-      const file = join(this.dir, logFileName(day))
       const chunk = `${lines.join('\n')}\n`
+      const chunkBytes = Buffer.byteLength(chunk, 'utf8')
 
       try {
         await mkdir(this.dir, { recursive: true })
+        const file = await this.resolveTargetFile(day, chunkBytes)
         await appendFile(file, chunk, 'utf8')
       } catch {
         try {
+          const file = await this.resolveTargetFile(day, chunkBytes)
           await appendFile(file, chunk, 'utf8')
         } catch (error) {
           if (!this.writeFailedNotified) {
@@ -363,6 +423,7 @@ export const logger: Logger = {
   info: (scope, event, fields) => active?.info(scope, event, fields),
   warn: (scope, event, fields) => active?.warn(scope, event, fields),
   error: (scope, event, fields) => active?.error(scope, event, fields),
+  fatal: (scope, event, fields) => active?.fatal(scope, event, fields),
   getInfo: () =>
     active?.getInfo() ?? {
       dir: '',

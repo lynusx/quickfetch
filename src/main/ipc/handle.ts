@@ -4,7 +4,7 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { IPC_INVOKE } from '../../shared/ipc'
 import type { ElectronAPI } from '../../shared/ipc'
 import { logger } from '../services/log'
-import { summarizeIpcArgs } from './log-summary'
+import { summarizeIpcArgs, summarizeIpcResult } from './log-summary'
 
 type InvokeMethod = keyof typeof IPC_INVOKE
 
@@ -44,23 +44,24 @@ export const handle = <K extends InvokeMethod>(
       const result = await listener(event, ...args)
 
       if (enabled) {
+        const resultSummary = summarizeIpcResult(method, result)
         logger.debug('ipc', channel, {
           ok: true,
           ms: Date.now() - startedAt,
           args: argsSummary,
+          ...(resultSummary !== undefined ? { result: resultSummary } : {}),
         })
       }
 
       return result
     } catch (error) {
-      if (enabled) {
-        logger.warn('ipc', channel, {
-          ok: false,
-          ms: Date.now() - startedAt,
-          args: argsSummary,
-          error,
-        })
-      }
+      // IPC 异常走 error 级别，即使关闭调试日志也始终落盘并保留原始堆栈
+      logger.error('ipc', channel, {
+        ok: false,
+        ms: Date.now() - startedAt,
+        args: argsSummary ?? summarizeIpcArgs(method, args),
+        error,
+      })
 
       throw error
     }

@@ -32,6 +32,11 @@ import {
   initUpdateService,
   isInstallingUpdate,
 } from './services/update'
+import {
+  applyPendingCleanupSync,
+  isRelaunchingForCleanup,
+  resolveStorageDirs,
+} from './services/storage'
 import { getArchive, persistUnfinished } from './services/scanner'
 import {
   cleanupLegacyChromiumFiles,
@@ -151,7 +156,7 @@ const createWindow = (): BrowserWindow => {
   )
 
   window.webContents.on('render-process-gone', (_event, details) => {
-    logger.error('window', 'window.render-gone', {
+    logger.fatal('window', 'window.render-gone', {
       reason: details.reason,
       exitCode: details.exitCode,
     })
@@ -184,19 +189,33 @@ const createWindow = (): BrowserWindow => {
 // 必须在 app ready 之前设置
 app.commandLine.appendSwitch('lang', 'zh-CN')
 
+// 自动化视觉验收等场景允许通过环境变量隔离 userData，避免触碰真实配置与单实例锁
+const customUserDataDir = process.env['QUICKFETCH_USER_DATA_DIR']?.trim()
+if (customUserDataDir) {
+  app.setPath('userData', customUserDataDir)
+}
+
+// 若上一次退出前触发了「清理缓存 / 清空数据」，在 Chromium 打开文件锁前无锁执行（见 ADR-0005）
+const appliedCleanupMode = applyPendingCleanupSync(resolveStorageDirs())
+
 // 将 Chromium 内核缓存与 Profile 迁出 userData，保持 userData 目录只含应用自身数据
 // 必须在 app ready 之前设置
-app.setPath('sessionData', resolveSessionDataDir())
+app.setPath(
+  'sessionData',
+  customUserDataDir
+    ? join(customUserDataDir, 'chromium')
+    : resolveSessionDataDir(),
+)
 
 // 只记录，不主动退出：现场工具宁可继续跑，也不要因为一次异常直接消失。
 // initLogger 之前 logger 是 no-op，这段时间的异常仍会出现在终端。
 process.on('uncaughtException', (error) => {
-  logger.error('process', 'uncaught-exception', { error })
+  logger.fatal('process', 'uncaught-exception', { error })
   console.error('主进程未捕获异常:', error)
 })
 
 process.on('unhandledRejection', (reason) => {
-  logger.error('process', 'unhandled-rejection', { reason })
+  logger.fatal('process', 'unhandled-rejection', { reason })
   console.error('主进程未处理的 Promise 拒绝:', reason)
 })
 
@@ -252,6 +271,7 @@ if (!hasSingleInstanceLock) {
       userData: app.getPath('userData'),
       logDir: logger.dir,
       enabled: logger.isEnabled(),
+      appliedCleanupMode,
     })
 
     // 上次进程被强杀时可能留下 settings.json.*.tmp，先清掉再开放读写
@@ -336,9 +356,11 @@ if (!hasSingleInstanceLock) {
    * 特别大时最多等 3 秒，剩下的交给操作系统收尾。
    */
   app.on('before-quit', (event) => {
-    // quitAndInstall 已经自己完成了落盘等待；这里再拦一次会把安装拖慢
-    if (isInstallingUpdate()) {
-      logger.info('app', 'app.before-quit.update-install', {})
+    // quitAndInstall 或存储空间清理重启时不再回写历史与日志
+    if (isInstallingUpdate() || isRelaunchingForCleanup()) {
+      if (isInstallingUpdate()) {
+        logger.info('app', 'app.before-quit.update-install', {})
+      }
       return
     }
 

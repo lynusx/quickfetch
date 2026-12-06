@@ -22,6 +22,8 @@ const TASK_RECOMPUTE_DELAY_MS = 250
 const INSTALL_FALLBACK_MS = 15_000
 /** 检查失败的瞬时错误重试间隔；覆盖发版后 CDN 短暂 5xx */
 const CHECK_RETRY_DELAYS_MS = [2_000, 5_000]
+/** 静默下载失败后的自动重试间隔（共重试 3 次，应对 GitHub 下载链路抖动） */
+const DOWNLOAD_RETRY_DELAYS_MS = [5_000, 15_000, 30_000]
 
 let state: UpdateState = initialState(app.getVersion(), 'portable')
 let preferences: AppPreferences | null = null
@@ -31,6 +33,10 @@ let installFallbackTimer: NodeJS.Timeout | null = null
 let unsubscribeActivity: (() => void) | null = null
 let listenersAttached = false
 let installing = false
+/** 每次应用启动严格最多自动检查一次 */
+let startupAutoCheckAttempted = false
+/** 下载重试循环进行中时，抑制 autoUpdater.on('error') 提前切 error 打断重试 */
+let downloadingInLoop = false
 
 const broadcast = (): void => {
   for (const window of BrowserWindow.getAllWindows()) {
@@ -98,10 +104,18 @@ const scheduleTaskRecompute = (): void => {
 const scheduleAutoCheck = (): void => {
   clearAutoCheck()
 
-  if (!app.isPackaged || preferences?.updateAutoCheckEnabled !== true) return
+  if (
+    startupAutoCheckAttempted ||
+    !app.isPackaged ||
+    preferences?.updateAutoCheckEnabled !== true
+  ) {
+    return
+  }
 
   autoCheckTimer = setTimeout(() => {
     autoCheckTimer = null
+    if (startupAutoCheckAttempted) return
+    startupAutoCheckAttempted = true
     void checkForUpdates({ manual: false })
   }, AUTO_CHECK_DELAY_MS)
 
@@ -135,14 +149,29 @@ const attachUpdaterListeners = (): void => {
   autoUpdater.on('update-available', (info) => {
     if (state.phase !== 'checking') return
 
+    const shouldSilentDownload =
+      !state.lastCheckManual && state.installMode === 'installed'
+
     state = reduceUpdateState(state, {
       type: 'update-available',
       version: info.version,
       releaseDate: info.releaseDate ?? null,
       at: Date.now(),
     })
-    logger.info('update', 'update.available', { version: info.version })
+    logger.info('update', 'update.available', {
+      version: info.version,
+      manual: state.lastCheckManual,
+      installMode: state.installMode,
+      silentDownload: shouldSilentDownload,
+    })
     broadcast()
+
+    if (shouldSilentDownload) {
+      void downloadUpdate({
+        silent: true,
+        maxRetries: DOWNLOAD_RETRY_DELAYS_MS.length,
+      })
+    }
   })
 
   autoUpdater.on('update-not-available', () => {
@@ -189,10 +218,13 @@ const attachUpdaterListeners = (): void => {
   autoUpdater.on('error', (error) => {
     if (isCancellationError(error)) return
 
-    // 检查阶段的失败由 checkForUpdates 的重试循环统一处理，
+    // 检查或下载重试循环期间的失败由外层循环统一处理，
     // 这里再改状态会打断重试（error 事件可能先于 promise reject 触发）。
-    if (state.phase === 'checking') {
-      logger.debug('update', 'update.check.error-event', { error })
+    if (state.phase === 'checking' || downloadingInLoop) {
+      logger.debug('update', 'update.loop.error-event', {
+        phase: state.phase,
+        error,
+      })
       return
     }
 
@@ -368,28 +400,72 @@ export const checkForUpdates = async (
   return state
 }
 
-export const downloadUpdate = async (): Promise<UpdateState> => {
+export const downloadUpdate = async (
+  options: { silent?: boolean; maxRetries?: number } = {},
+): Promise<UpdateState> => {
   if (state.installMode !== 'installed') return state
-  if (state.phase !== 'available') return state
+  const canStart =
+    state.phase === 'available' ||
+    (state.phase === 'error' && Boolean(state.availableVersion))
+  if (!canStart) return state
 
-  state = reduceUpdateState(state, { type: 'download-started' })
+  const silent = options.silent === true
+  const maxRetries = Math.max(0, Math.trunc(options.maxRetries ?? 0))
+
+  state = reduceUpdateState(state, { type: 'download-started', silent })
   broadcast()
   logger.info('update', 'update.download.start', {
     version: state.availableVersion,
+    silent,
+    maxRetries,
   })
 
+  downloadingInLoop = true
   try {
-    await autoUpdater.downloadUpdate()
-  } catch (error) {
-    if (isCancellationError(error)) return state
+    let lastError: unknown = null
 
-    logger.warn('update', 'update.download.failed', { error })
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      try {
+        await autoUpdater.downloadUpdate()
+        return state
+      } catch (error) {
+        if (isCancellationError(error)) return state
+
+        lastError = error
+        if (attempt >= maxRetries) break
+
+        const delayMs =
+          DOWNLOAD_RETRY_DELAYS_MS[attempt] ??
+          DOWNLOAD_RETRY_DELAYS_MS[DOWNLOAD_RETRY_DELAYS_MS.length - 1]
+
+        logger.warn('update', 'update.download.retry', {
+          attempt: attempt + 1,
+          maxRetries,
+          delayMs,
+          silent,
+          error,
+        })
+
+        await delay(delayMs)
+
+        if (state.phase !== 'downloading') return state
+      }
+    }
+
+    logger.error('update', 'update.download.failed', {
+      version: state.availableVersion,
+      silent,
+      attempts: maxRetries + 1,
+      error: lastError,
+    })
     state = reduceUpdateState(state, {
       type: 'failed',
       stage: 'download',
-      message: describeUpdateError(error),
+      message: describeUpdateError(lastError),
     })
     broadcast()
+  } finally {
+    downloadingInLoop = false
   }
 
   return state

@@ -15,18 +15,24 @@ import {
   loadFrom,
   normalizePreferences,
 } from '../../src/main/services/settings'
-import { summarizeIpcArgs } from '../../src/main/ipc/log-summary'
+import {
+  summarizeIpcArgs,
+  summarizeIpcResult,
+} from '../../src/main/ipc/log-summary'
 import { describe, it } from 'vitest'
 import { createTempDirFactory } from '../helpers/tempDir'
 
 const makeTempDir = createTempDirFactory()
 
 describe('日志格式与序列化', () => {
-  it('log: 文件名、日期解析与 7 天保留', async () => {
-    assert.equal(logFileName('2026-11-04'), 'quickfetch-2026-11-04.log')
+  it('log: 文件名、日期解析与 7 天保留（含旧前缀与分片兼容）', async () => {
+    assert.equal(logFileName('2026-11-04'), '2026-11-04.log')
+    assert.equal(logFileName('2026-11-04', 2), '2026-11-04.2.log')
+    assert.equal(parseLogDay('2026-11-04.log'), '2026-11-04')
+    assert.equal(parseLogDay('2026-11-04.1.log'), '2026-11-04')
     assert.equal(parseLogDay('quickfetch-2026-11-04.log'), '2026-11-04')
     assert.equal(parseLogDay('other.log'), null)
-    assert.equal(parseLogDay('quickfetch-2026-02-31.log'), null)
+    assert.equal(parseLogDay('2026-02-31.log'), null)
     assert.equal(retentionCutoffDay('2026-11-04', 7), '2026-10-29')
     assert.equal(retentionCutoffDay('2026-01-02', 7), '2025-12-27')
     assert.equal(retentionCutoffDay('2024-03-01', 7), '2024-02-24')
@@ -148,23 +154,86 @@ describe('日志运行时与清理', () => {
     assert.doesNotMatch(day2After, /after-close/)
   })
 
-  it('log: 清理只删过期且匹配命名的文件', async () => {
+  it('log: 清理只删过期且匹配命名的文件（含历史 quickfetch- 与分片）', async () => {
     const dir = await makeTempDir('qf-prune-')
     const old1 = logFileName('2026-10-27')
-    const old2 = logFileName('2026-10-28')
+    const old2 = 'quickfetch-2026-10-28.log'
+    const oldPart = logFileName('2026-10-28', 1)
     const keep = logFileName('2026-10-29')
     const today = logFileName('2026-11-04')
 
-    for (const name of [old1, old2, keep, today]) {
+    for (const name of [old1, old2, oldPart, keep, today]) {
       await writeFile(join(dir, name), 'x')
     }
     await writeFile(join(dir, 'notes.txt'), 'keep me')
 
     const removed = await pruneOldLogs(dir, '2026-11-04', 7)
-    assert.deepEqual(removed, [old1, old2])
+    assert.deepEqual(removed, [old1, oldPart, old2].sort())
 
     const left = (await readdir(dir)).sort()
     assert.deepEqual(left, [keep, today, 'notes.txt'].sort())
+  })
+
+  it('log: 五级日志中 fatal/error 关闭调试开关时仍落盘，且超限自动切分', async () => {
+    const dir = await makeTempDir('qf-level-rotate-')
+    const now = new Date(2026, 10, 4, 12, 0, 0)
+    const instance = createLogger({
+      dir,
+      now: () => now,
+      flushIntervalMs: 10,
+      maxFileBytes: 1024,
+    })
+
+    // 调试开关默认关闭：debug/info/warn 忽略，error/fatal 照常写入
+    instance.debug('test', 'skip.debug', {})
+    instance.info('test', 'skip.info', {})
+    instance.warn('test', 'skip.warn', {})
+    instance.error('test', 'keep.error', { code: 'EIO' })
+    instance.fatal('test', 'keep.fatal', { reason: 'crash' })
+    await instance.flush()
+
+    const first = await readFile(join(dir, logFileName('2026-11-04')), 'utf8')
+    assert.doesNotMatch(first, /skip\./)
+    assert.match(first, /\| ERROR \| test \| keep\.error/)
+    assert.match(first, /\| FATAL \| test \| keep\.fatal/)
+
+    // 写入多条超 1024 字节，触发分片切到 2026-11-04.1.log
+    instance.setEnabled(true)
+    for (let i = 0; i < 8; i += 1) {
+      instance.info('test', `bulk.${i}`, { payload: 'a'.repeat(200) })
+      await instance.flush()
+    }
+
+    const files = (await readdir(dir)).sort()
+    assert.ok(files.includes('2026-11-04.log'))
+    assert.ok(files.includes('2026-11-04.1.log'))
+
+    await instance.close(200)
+  })
+
+  it('log: IPC 返回值摘要提取网络判定与 Excel 解析结果', () => {
+    const netSummary = summarizeIpcResult('checkNetwork', {
+      ok: false,
+      online: true,
+      wifiSsid: 'JA-PDA',
+      reason: 'wrong-wifi',
+      title: '请切换网络',
+      message: '长文案不重复记',
+    })
+    assert.deepEqual(netSummary, {
+      ok: false,
+      online: true,
+      wifiSsid: 'JA-PDA',
+      reason: 'wrong-wifi',
+    })
+
+    assert.deepEqual(summarizeIpcResult('pickExcel', null), { cancelled: true })
+    assert.deepEqual(
+      summarizeIpcResult('readExcel', {
+        sheets: [{ name: 'S1' }, { name: 'S2' }],
+      }),
+      { sheetCount: 2 },
+    )
   })
 })
 

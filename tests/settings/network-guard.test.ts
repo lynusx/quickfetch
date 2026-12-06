@@ -6,6 +6,7 @@ import {
   selectCategoryError,
 } from '../../src/renderer/features/settings/settingsStore'
 import {
+  decodeWindowsConsoleOutput,
   evaluateCategoryNetwork,
   extractUncHost,
   parseNetshWifiSsid,
@@ -39,6 +40,28 @@ describe('网络前置守卫与品类错误隔离', () => {
       '    SSID                   : JA-PDA',
     ].join('\n')
     assert.equal(parseNetshWifiSsid(disconnected), null)
+
+    // 模拟简体中文 Windows CP936/GBK 编码字节流（“名称 : WLAN 5 / 状态 : 已连接 / SSID : JA-PDA”）
+    const gbkBytes = Buffer.from([
+      // "    名称 : WLAN 5\r\n"
+      0x20, 0x20, 0x20, 0x20, 0xc3, 0xfb, 0xb3, 0xc6, 0x20, 0x3a, 0x20, 0x57,
+      0x4c, 0x41, 0x4e, 0x20, 0x35, 0x0d, 0x0a,
+      // "    状态 : 已连接\r\n"
+      0x20, 0x20, 0x20, 0x20, 0xd7, 0xb4, 0xcc, 0xac, 0x20, 0x3a, 0x20, 0xd2,
+      0xd1, 0xc1, 0xac, 0xbd, 0xd3, 0x0d, 0x0a,
+      // "    SSID : JA-PDA\r\n"
+      0x20, 0x20, 0x20, 0x20, 0x53, 0x53, 0x49, 0x44, 0x20, 0x3a, 0x20, 0x4a,
+      0x41, 0x2d, 0x50, 0x44, 0x41, 0x0d, 0x0a,
+    ])
+    const decodedGbk = decodeWindowsConsoleOutput(gbkBytes)
+    assert.equal(decodedGbk.encoding, 'gb18030')
+    assert.equal(parseNetshWifiSsid(decodedGbk.text), 'JA-PDA')
+
+    // UTF-8 字节流应直接按 utf-8 解码
+    const utf8Bytes = Buffer.from(zhOutput, 'utf-8')
+    const decodedUtf8 = decodeWindowsConsoleOutput(utf8Bytes)
+    assert.equal(decodedUtf8.encoding, 'utf-8')
+    assert.equal(parseNetshWifiSsid(decodedUtf8.text), 'JA-PDA')
 
     assert.equal(
       extractUncHost('\\\\10.108.164.2\\qj-dc-el\\DC'),

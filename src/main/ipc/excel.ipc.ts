@@ -21,7 +21,7 @@ import { handle } from './handle'
 import { getParentWindow } from './window'
 
 export const registerExcelIpc = (): void => {
-  handle('pickExcel', async (event): Promise<PickedExcelFile | null> => {
+  handle('pickExcel', async (event): Promise<string | null> => {
     const parent = getParentWindow(event.sender)
     const openOptions: Electron.OpenDialogOptions = {
       title: '选择 Excel 文件',
@@ -37,15 +37,22 @@ export const registerExcelIpc = (): void => {
     const filePath = result.filePaths[0]
     if (result.canceled || !filePath) return null
 
-    const buffer = await readFile(filePath)
-    const sheets = await readExcelBuffer(buffer)
-
-    return {
-      name: basename(filePath),
-      size: buffer.byteLength,
-      sheets,
-    }
+    return filePath
   })
+
+  handle(
+    'readExcelFile',
+    async (_event, filePath: string): Promise<PickedExcelFile> => {
+      const buffer = await readFile(filePath)
+      const sheets = await readExcelBuffer(buffer)
+
+      return {
+        name: basename(filePath),
+        size: buffer.byteLength,
+        sheets,
+      }
+    },
+  )
 
   handle('readExcel', (_event, params: { data: Uint8Array }) =>
     readExcelBuffer(params.data),

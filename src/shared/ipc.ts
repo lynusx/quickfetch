@@ -747,6 +747,8 @@ export interface UpdateState {
   lastCheckedAt: number | null
   /** 上一次检查是否由用户手动触发；自动检查失败不弹 toast */
   lastCheckManual: boolean
+  /** 当前下载是否为启动自动触发的静默下载（静默期间侧边栏不展示进度条） */
+  silentDownload: boolean
   message: string | null
   error: string | null
   /** 运行中的扫描/复制任务会阻止安装 */
@@ -755,8 +757,8 @@ export interface UpdateState {
   canInstall: boolean
 }
 
-/** 调试日志级别；界面只负责展示，主进程按顺序写入同一文件 */
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+/** 日志级别（fatal 与 error 始终落盘，warn / info / debug 受调试日志开关控制） */
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'fatal'
 
 export interface LogInfo {
   /** 日志目录绝对路径，如 C:\Users\x\AppData\Roaming\QuickFetch\logs */
@@ -774,6 +776,20 @@ export interface RendererLogEntry {
   scope: string
   event: string
   meta?: Record<string, unknown>
+}
+
+export type StorageCleanupMode = 'cache' | 'all'
+
+export interface StorageUsage {
+  /** 可安全清理的缓存体积（字节）：Chromium 缓存、更新包缓存、残留临时文件 */
+  cacheBytes: number
+  /** 应用全部持久化数据体积（字节）：含设置、历史、日志与全部 Chromium 数据 */
+  allDataBytes: number
+}
+
+export interface StorageCleanupResult {
+  ok: boolean
+  blockedReason?: string
 }
 
 export interface CopyTaskParams {
@@ -1140,8 +1156,10 @@ export interface ElectronAPI {
     keys?: string[],
   ) => Promise<AppSettings>
 
-  /** 从默认下载目录弹出 `.xlsx` 文件选择框并直接解析；用户取消时返回 null */
-  pickExcel: () => Promise<PickedExcelFile | null>
+  /** 从默认下载目录弹出 `.xlsx` 文件选择框并返回所选路径；用户取消时返回 null */
+  pickExcel: () => Promise<string | null>
+  /** 从本地文件路径读取并解析 `.xlsx`，返回文件名、体积与所有工作表二维矩阵 */
+  readExcelFile: (filePath: string) => Promise<PickedExcelFile>
   /** 解析 `.xlsx` 二进制内容并返回所有工作表的二维矩阵 */
   readExcel: (params: { data: Uint8Array }) => Promise<ExcelSheetData[]>
   /** 弹出另存为对话框并写入带样式的 xlsx；用户取消时返回 null */
@@ -1154,6 +1172,12 @@ export interface ElectronAPI {
   showItemInFolder: (filePath: string) => Promise<void>
   /** 检查当前设备的本地联网状态与 WiFi 是否满足指定品类的前置网络条件 */
   checkNetwork: (category: ScanCategory) => Promise<NetworkCheckResult>
+  /** 统计当前缓存与应用全部数据的磁盘占用（字节） */
+  getStorageUsage: () => Promise<StorageUsage>
+  /** 标记清理缓存或清空全部数据并重启应用（新进程启动最早期无锁删除） */
+  cleanupStorageAndRelaunch: (
+    mode: StorageCleanupMode,
+  ) => Promise<StorageCleanupResult>
 
   /** 渲染进程内同步设置缩放倍率（webFrame.setZoomFactor），供缩放动画逐帧调用 */
   setZoomFactor: (factor: number) => void
@@ -1238,10 +1262,13 @@ export const IPC_INVOKE = {
   reprobeShares: 'share:reprobe',
 
   pickExcel: 'fs:pick-excel',
+  readExcelFile: 'fs:read-excel-file',
   readExcel: 'fs:read-excel',
   saveExcel: 'fs:save-excel',
   showItemInFolder: 'fs:show-item-in-folder',
   checkNetwork: 'net:check-network',
+  getStorageUsage: 'storage:usage',
+  cleanupStorageAndRelaunch: 'storage:cleanup-relaunch',
 } as const satisfies Record<InvokeMethod, string>
 
 export type IpcInvokeMethod = keyof typeof IPC_INVOKE
