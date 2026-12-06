@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppShell, Center, Loader, useAppShellResize } from '@mantine/core'
+import { AppShell, useAppShellResize } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 
 import { SIDEBAR_WIDTH_RANGE } from '@shared/ipc'
@@ -24,12 +24,6 @@ const clampExpandedWidth = (value: number): number => {
   )
 }
 
-const PageLoader = () => (
-  <Center style={{ flex: 1 }}>
-    <Loader size="md" />
-  </Center>
-)
-
 /**
  * 应用外壳（基于 Mantine AppShell + useAppShellResize）。
  *
@@ -38,7 +32,7 @@ const PageLoader = () => (
  * - 内容区左边框支持 hover 高亮与 64px ~ 360px 全程 1:1 连续跟手拖拽（不响应双击重置）：
  *   宽度 <= 100px 时文字平滑淡出为纯图标态，若在 < 100px 区间松手则带 180ms 过渡轻收拢到 64px，拖拽松手时记忆自定义宽度；
  * - 单击侧边栏左上角图标或按 Ctrl/Cmd + B 切换折叠态，展开时重置为默认 220px，宽度与折叠态均持久化到 localStorage；
- * - Main 占满剩余视口高度，内嵌 Suspense 边界，切页懒加载时侧边栏保持稳定不闪烁。
+ * - Main 占满剩余视口高度，切页时由 PageTransitionOutlet 控制淡出淡入，侧边栏保持稳定不闪烁。
  */
 const LayoutPage = () => {
   const hydrated = useSettingsStore((state) => state.settings !== null)
@@ -184,7 +178,7 @@ const LayoutPage = () => {
         />
       </AppShell.Navbar>
       <AppShell.Main className={classes.main}>
-        <PageTransitionOutlet fallback={<PageLoader />} />
+        <PageTransitionOutlet />
       </AppShell.Main>
     </AppShell>
   )

@@ -1,15 +1,10 @@
-import { lazy } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 
+import ExcelParsePage from '@/features/excel/excel-parse-page'
+import PlantScanPage from '@/features/scan/components/plant-scan-page'
+import SettingsPage from '@/features/settings/settings-page'
 import LayoutPage from '@/layouts/app-layout'
 import { DEFAULT_ROUTE, ROUTES } from './paths'
-
-// 页面按路由懒加载，Suspense 放在 AppLayout 内容区，切页时保持顶栏与侧边栏稳定不闪烁
-const PlantScanPage = lazy(
-  () => import('@/features/scan/components/plant-scan-page'),
-)
-const ExcelParsePage = lazy(() => import('@/features/excel/excel-parse-page'))
-const SettingsPage = lazy(() => import('@/features/settings/settings-page'))
 
 /** 未知路径回到默认扫描页 */
 const NotFoundRedirect = () => <Navigate to={DEFAULT_ROUTE} replace />

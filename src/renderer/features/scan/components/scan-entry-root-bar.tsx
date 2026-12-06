@@ -87,6 +87,7 @@ const useEntryRootActions = (
   const setupEntry = useSettingsStore((state) => state.setupEntry)
   const refreshEntry = useSettingsStore((state) => state.refreshEntry)
   const clearEntry = useSettingsStore((state) => state.clearEntry)
+  const clearError = useSettingsStore((state) => state.clearError)
 
   const entryRoot = categoryConfig.entryRoot
   const skipped: SkippedLink[] = category === 'el' ? [] : categoryConfig.skipped
@@ -97,6 +98,16 @@ const useEntryRootActions = (
   if (entryRoot !== prevEntryRoot) {
     setPrevEntryRoot(entryRoot)
     setDraft(entryRoot ?? '')
+  }
+
+  const updateDraft = (value: string) => {
+    setDraft(value)
+    if (error) clearError(category)
+  }
+
+  const resetDraft = () => {
+    setDraft(entryRoot ?? '')
+    if (error) clearError(category)
   }
 
   const announce = (result: EntrySetupResult | null, path?: string) => {
@@ -139,12 +150,18 @@ const useEntryRootActions = (
     announce(result, picked.path)
   }
 
-  const commitDraft = async () => {
+  const commitDraft = async (): Promise<'saved' | 'cleared' | 'noop'> => {
     const trimmed = draft.trim()
-    if (!trimmed || trimmed === (entryRoot ?? '')) return
-    if (category === 'el' && !(await ensureCategoryNetwork('el'))) return
+    if (!trimmed) {
+      if (error) clearError(category)
+      if (!entryRoot) return 'noop'
+      return (await runClear()) ? 'cleared' : 'noop'
+    }
+    if (trimmed === (entryRoot ?? '')) return 'noop'
+    if (category === 'el' && !(await ensureCategoryNetwork('el'))) return 'noop'
     const result = await setupEntry(category, trimmed)
     announce(result, trimmed)
+    return result ? 'saved' : 'noop'
   }
 
   const runClear = async (): Promise<boolean> => {
@@ -169,7 +186,8 @@ const useEntryRootActions = (
     saving,
     error,
     draft,
-    setDraft,
+    updateDraft,
+    resetDraft,
     pickRoot,
     commitDraft,
     runRefresh,
@@ -199,7 +217,8 @@ export const ScanEntryRootBar = ({
     saving,
     error,
     draft,
-    setDraft,
+    updateDraft,
+    resetDraft,
     pickRoot,
     commitDraft,
     runRefresh,
@@ -257,7 +276,7 @@ export const ScanEntryRootBar = ({
           openPopover()
         } else {
           closePopover()
-          setDraft(entryRoot ?? '')
+          resetDraft()
         }
       }}
       width={420}
@@ -326,10 +345,12 @@ export const ScanEntryRootBar = ({
               disabled={isDisabled}
               aria-label={ENTRY_ROOT_LABEL}
               title={draft || undefined}
-              onChange={(event) => setDraft(event.currentTarget.value)}
+              onChange={(event) => updateDraft(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
-                  void commitDraft()
+                  void commitDraft().then((outcome) => {
+                    if (outcome === 'cleared') closePopover()
+                  })
                 }
               }}
               size="xs"
@@ -408,7 +429,7 @@ export const ScanEntrySetupCard = ({
     saving,
     error,
     draft,
-    setDraft,
+    updateDraft,
     pickRoot,
     commitDraft,
     runRefresh,
@@ -430,12 +451,16 @@ export const ScanEntrySetupCard = ({
     : undefined
 
   return (
-    <Center style={{ flex: 1, minHeight: 0 }} py="md">
-      <Stack align="center" gap="lg" w="100%" maw={600}>
+    <Center className={classes.setupStage}>
+      <Stack align="center" gap="md" w="100%" maw={600}>
         <EmptyState
           size="md"
           variant="light"
           color={noMachines ? 'yellow' : undefined}
+          classNames={{ indicator: classes.setupIndicator }}
+          vars={() => ({
+            root: { '--empty-state-indicator-size': '2rem' },
+          })}
           icon={
             noMachines ? (
               <TriangleAlert strokeWidth={1.5} />
@@ -456,7 +481,7 @@ export const ScanEntrySetupCard = ({
                 disabled={saving}
                 aria-label={ENTRY_ROOT_LABEL}
                 title={draft || undefined}
-                onChange={(event) => setDraft(event.currentTarget.value)}
+                onChange={(event) => updateDraft(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') void commitDraft()
                 }}
