@@ -52,8 +52,6 @@ export const UpdateSettingsSection = () => {
   ] = useDisclosure(false)
 
   const phase: UpdatePhase = state?.phase ?? 'idle'
-  const busy =
-    phase === 'checking' || phase === 'downloading' || phase === 'installing'
   const installed = state?.installMode === 'installed'
   const portable = state?.installMode === 'portable'
 
@@ -141,6 +139,22 @@ export const UpdateSettingsSection = () => {
   const canRetryDownload =
     installed && phase === 'error' && Boolean(state?.availableVersion)
 
+  /** 仅在尚未确认新版本且允许检查时展示「检查更新」，进入更新链路或不可用时隐藏避免噪音 */
+  const showCheckButton =
+    phase === 'idle' ||
+    phase === 'checking' ||
+    phase === 'up-to-date' ||
+    (phase === 'error' && !state?.availableVersion)
+
+  const showDownloadButton = installed && phase === 'available'
+  const showInstallButton = installed && phase === 'downloaded'
+  const hasActionButtons =
+    showCheckButton ||
+    showDownloadButton ||
+    canRetryDownload ||
+    showInstallButton ||
+    showManualEntry
+
   return (
     <>
       <SettingsGroup id="update" title="更新">
@@ -170,59 +184,60 @@ export const UpdateSettingsSection = () => {
                 </Group>
               ) : null}
 
-              <Group gap="xs" wrap="wrap">
-                <Button
-                  type="button"
-                  variant="light"
-                  color="gray"
-                  size="xs"
-                  loading={phase === 'checking'}
-                  disabled={
-                    (busy && phase !== 'checking') ||
-                    phase === 'downloaded' ||
-                    phase === 'disabled'
-                  }
-                  onClick={runCheck}
-                >
-                  检查更新
-                </Button>
+              {hasActionButtons ? (
+                <Group gap="xs" wrap="wrap">
+                  {showCheckButton ? (
+                    <Button
+                      type="button"
+                      variant="light"
+                      color="gray"
+                      size="xs"
+                      loading={phase === 'checking'}
+                      onClick={runCheck}
+                    >
+                      检查更新
+                    </Button>
+                  ) : null}
 
-                {installed && phase === 'available' ? (
-                  <Button type="button" size="xs" onClick={runDownload}>
-                    下载更新
-                  </Button>
-                ) : null}
+                  {showDownloadButton ? (
+                    <Button type="button" size="xs" onClick={runDownload}>
+                      下载更新
+                    </Button>
+                  ) : null}
 
-                {canRetryDownload ? (
-                  <Button type="button" size="xs" onClick={runDownload}>
-                    重试下载
-                  </Button>
-                ) : null}
+                  {canRetryDownload ? (
+                    <Button type="button" size="xs" onClick={runDownload}>
+                      重试下载
+                    </Button>
+                  ) : null}
 
-                {installed && phase === 'downloaded' ? (
-                  <Button
-                    type="button"
-                    size="xs"
-                    disabled={!state?.canInstall}
-                    onClick={openConfirmInstall}
-                  >
-                    立即重启安装
-                  </Button>
-                ) : null}
+                  {showInstallButton ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      disabled={!state?.canInstall}
+                      onClick={openConfirmInstall}
+                    >
+                      立即重启安装
+                    </Button>
+                  ) : null}
 
-                {showManualEntry ? (
-                  <Button
-                    type="button"
-                    variant="light"
-                    color="gray"
-                    size="xs"
-                    rightSection={<ExternalLink size={13} strokeWidth={1.75} />}
-                    onClick={() => void runOpenPage()}
-                  >
-                    打开下载页面
-                  </Button>
-                ) : null}
-              </Group>
+                  {showManualEntry ? (
+                    <Button
+                      type="button"
+                      variant="light"
+                      color="gray"
+                      size="xs"
+                      rightSection={
+                        <ExternalLink size={13} strokeWidth={1.75} />
+                      }
+                      onClick={() => void runOpenPage()}
+                    >
+                      打开下载页面
+                    </Button>
+                  ) : null}
+                </Group>
+              ) : null}
             </Group>
           </SettingsRow>
 
