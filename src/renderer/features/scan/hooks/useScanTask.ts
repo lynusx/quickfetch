@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { isFinalScanStatus } from '@shared/ipc'
 import type {
   ScanCategory,
   ScanTask,
@@ -10,6 +11,7 @@ import {
   SCAN_CATEGORY_LABEL,
   normalizeScanCategory,
 } from '@shared/scanCategories'
+import { useSettingsStore } from '@/features/settings'
 import { ensureCategoryNetwork } from '../networkGuardStore'
 import {
   scanStoreOf,
@@ -93,6 +95,14 @@ export const useScanTask = ({
             'success',
           )
         }
+        // 力禧特 / 利珀扫描期间新探测到的共享名由主进程在终态前落盘，
+        // 终态到达后强刷一次 settingsStore，让机台下拉树 hover 立即展示 \\IP\共享名
+        if (
+          isFinalScanStatus(next.status) &&
+          (category === 'lxt' || category === 'pl')
+        ) {
+          void useSettingsStore.getState().load({ force: true })
+        }
       }
 
       previousStatus = next.status
@@ -116,6 +126,13 @@ export const useScanTask = ({
           normalizeScanCategory(latest.params.category) === category
         ) {
           store.getState().setTask(latest)
+          if (
+            latest.status !== current.status &&
+            isFinalScanStatus(latest.status) &&
+            (category === 'lxt' || category === 'pl')
+          ) {
+            void useSettingsStore.getState().load({ force: true })
+          }
         }
       })
       .catch(() => undefined)

@@ -24,6 +24,7 @@ import {
   TreeGroupRow,
   TreeLeafRow,
   treeSelectClasses,
+  useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
 import { useSettingsStore } from '@/features/settings'
@@ -83,6 +84,8 @@ const TypePicker = ({ category }: TypePickerProps) => {
     setSearchValue,
     treeClassNames,
   } = useTreeSelectState(hasValue)
+  const { containerRef, maxDisplayedValues, hasOverflow } =
+    useTreeSelectCapacity(selectedTypes)
   const [editOpen, { open: openEditModal, close: closeEdit }] =
     useDisclosure(false)
   const [newType, setNewType] = useState('')
@@ -354,11 +357,11 @@ const TypePicker = ({ category }: TypePickerProps) => {
       >
         <Tooltip
           label={selectedTypes.join('、')}
-          disabled={selectedTypes.length <= 2}
+          disabled={!hasOverflow}
           multiline
           maw={320}
         >
-          <Box>
+          <Box ref={containerRef}>
             <TreeSelect
               mode="checkbox"
               checkedStrategy="child"
@@ -374,7 +377,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
               clearable
               clearSearchOnChange={false}
               maxDropdownHeight={260}
-              maxDisplayedValues={2}
+              maxDisplayedValues={maxDisplayedValues}
               classNames={treeClassNames}
               renderPill={({ node }) => (
                 <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>

@@ -537,10 +537,8 @@ export class ScanTaskRunner {
         branches,
       })
 
-      // 补一次强制推送：finally 只做落盘通知，不推快照的话，最后一个
-      // 进度事件可能被节流丢掉，界面停在 70% 而任务其实已经结束了 ——
-      // 现场看到的「卡住，点继续立刻出结果」有一部分就是这么来的
-      this.touch('', true)
+      // 先完成扫描后置落盘（如回写新探测到的机台共享名），再推送终态快照，
+      // 确保渲染层收到终态后刷新配置时能立刻读到最新 share，不存在读写竞态
       if (this.context.onAfterScan) {
         try {
           await this.context.onAfterScan()
@@ -551,6 +549,10 @@ export class ScanTaskRunner {
           })
         }
       }
+      // 补一次强制推送：finally 只做落盘通知，不推快照的话，最后一个
+      // 进度事件可能被节流丢掉，界面停在 70% 而任务其实已经结束了 ——
+      // 现场看到的「卡住，点继续立刻出结果」有一部分就是这么来的
+      this.touch('', true)
       // 通知等待方：快照已定稿，可以落盘了
       this.lifecycle.settle()
     }

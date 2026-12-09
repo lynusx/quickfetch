@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { SunMoon } from 'lucide-react'
-import { Pill, TreeSelect } from '@mantine/core'
+import { Box, Pill, Tooltip, TreeSelect } from '@mantine/core'
 import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 
 import { Field } from '@/components/field'
@@ -8,6 +8,7 @@ import {
   TreeGroupRow,
   TreeLeafRow,
   treeSelectClasses,
+  useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
 import type { ScanCategory } from '@shared/ipc'
@@ -51,6 +52,8 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
     setSearchValue,
     treeClassNames,
   } = useTreeSelectState(hasValue)
+  const { containerRef, maxDisplayedValues, hasOverflow } =
+    useTreeSelectCapacity(slots)
 
   const selectedSet = useMemo(() => new Set(slots), [slots])
 
@@ -158,32 +161,41 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
       icon={<SunMoon size={15} strokeWidth={1.75} />}
       count={countText}
     >
-      <TreeSelect
-        mode="checkbox"
-        checkedStrategy="child"
-        data={treeData}
-        value={slots}
-        onChange={handleTreeChange}
-        expandedValues={expandedValues}
-        onExpandedChange={setExpandedValues}
-        onDropdownOpen={handleDropdownOpen}
-        searchable
-        searchValue={searchValue}
-        onSearchChange={setSearchValue}
-        clearable
-        clearSearchOnChange={false}
-        maxDropdownHeight={260}
-        maxDisplayedValues={4}
-        classNames={treeClassNames}
-        renderPill={({ node }) => (
-          <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
-        )}
-        renderNode={renderNode}
-        placeholder={!hasValue ? '选择班次与时段，支持搜索' : undefined}
-        nothingFoundMessage="没有匹配的班次或时段"
-        chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
-        aria-label="选择班次与时段"
-      />
+      <Tooltip
+        label={slots.join('、')}
+        disabled={!hasOverflow}
+        multiline
+        maw={320}
+      >
+        <Box ref={containerRef}>
+          <TreeSelect
+            mode="checkbox"
+            checkedStrategy="child"
+            data={treeData}
+            value={slots}
+            onChange={handleTreeChange}
+            expandedValues={expandedValues}
+            onExpandedChange={setExpandedValues}
+            onDropdownOpen={handleDropdownOpen}
+            searchable
+            searchValue={searchValue}
+            onSearchChange={setSearchValue}
+            clearable
+            clearSearchOnChange={false}
+            maxDropdownHeight={260}
+            maxDisplayedValues={maxDisplayedValues}
+            classNames={treeClassNames}
+            renderPill={({ node }) => (
+              <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
+            )}
+            renderNode={renderNode}
+            placeholder={!hasValue ? '选择班次与时段，支持搜索' : undefined}
+            nothingFoundMessage="没有匹配的班次或时段"
+            chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
+            aria-label="选择班次与时段"
+          />
+        </Box>
+      </Tooltip>
     </Field>
   )
 }

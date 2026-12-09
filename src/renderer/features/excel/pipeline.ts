@@ -726,11 +726,13 @@ export const buildPreview = ({
         ? undefined
         : effectiveDefects,
     })
+    // 数据处理阶段始终基于完整工序列表生成全部工序块，保证 ParsedRow.devices 下标严格对齐；
+    // 工序勾选仅决定哪些工序块合并进最终输出矩阵。
+    const allBlocks = buildProcessStatBlocks(parsed.processes, filteredRows)
     const selectedProcessSet = new Set(effectiveProcesses)
-    const targetProcesses = parsed.processes.filter((item) =>
-      selectedProcessSet.has(item.name),
+    const blocks = allBlocks.filter((block) =>
+      selectedProcessSet.has(block.processName),
     )
-    const blocks = buildProcessStatBlocks(targetProcesses, filteredRows)
     result.sheet = generateSheetData(blocks, targetSheetData.name, layout)
   } catch (error) {
     result.error = error

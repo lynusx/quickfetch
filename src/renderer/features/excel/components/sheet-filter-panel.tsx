@@ -31,6 +31,7 @@ import {
   TreeGroupRow,
   TreeLeafRow,
   treeSelectClasses,
+  useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
 import { selectPreferences, useSettingsStore } from '@/features/settings'
@@ -78,6 +79,8 @@ const FlatTreeSelectField = ({
     setSearchValue,
     treeClassNames,
   } = useTreeSelectState(hasValue, [allNodeValue])
+  const { containerRef, maxDisplayedValues, hasOverflow } =
+    useTreeSelectCapacity(value)
 
   const selectedSet = useMemo(() => new Set(value), [value])
 
@@ -150,11 +153,11 @@ const FlatTreeSelectField = ({
     >
       <Tooltip
         label={value.join('、')}
-        disabled={value.length <= 2}
+        disabled={!hasOverflow}
         multiline
         maw={320}
       >
-        <Box>
+        <Box ref={containerRef}>
           <TreeSelect
             mode="checkbox"
             checkedStrategy="child"
@@ -171,7 +174,7 @@ const FlatTreeSelectField = ({
             clearable
             clearSearchOnChange={false}
             maxDropdownHeight={260}
-            maxDisplayedValues={2}
+            maxDisplayedValues={maxDisplayedValues}
             classNames={treeClassNames}
             renderPill={({ node }) => (
               <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>

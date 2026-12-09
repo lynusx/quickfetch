@@ -431,7 +431,7 @@ describe('Excel 预览管线与导出', () => {
     assert.ok(initialFlat.includes('制绒'))
     assert.ok(initialFlat.includes('扩散'))
 
-    // 仅保留「扩散」，移除「制绒」工序块
+    // 仅保留「扩散」，移除「制绒」工序块，且设备统计仍严格对齐「扩散」而非错位到「制绒」
     const onlyKs = buildPreview({
       file,
       lines: initial.allLines,
@@ -440,9 +440,11 @@ describe('Excel 预览管线与导出', () => {
       selectedDefects: ['划伤', '脏污'],
       selectedProcesses: ['扩散'],
     })
-    const onlyKsFlat = onlyKs.sheet.data.flat().map(String)
-    assert.ok(!onlyKsFlat.includes('制绒'))
-    assert.ok(onlyKsFlat.includes('扩散'))
+    assert.deepEqual(onlyKs.sheet.data, [
+      ['扩散', '数量'],
+      ['KS-01', 2],
+      ['总计', 2],
+    ])
 
     // 清空工序返回空表
     const emptyProc = buildPreview({
@@ -561,9 +563,12 @@ describe('Excel 预览管线与导出', () => {
       selectedDefects: Array.from(initialPreview.allDefects),
       selectedProcesses: ['ZR (2)'],
     })
-    const flat = filteredPreview.sheet.data.flat().map(String)
-    assert.ok(flat.includes('ZR (2)'))
-    assert.ok(!flat.includes('PY'))
+    assert.deepEqual(filteredPreview.sheet.data, [
+      ['ZR (2)', '数量'],
+      ['101_03_02_ZR_SL_A03', 1],
+      ['101_04_02_ZR_SL_A04', 2],
+      ['总计', 3],
+    ])
   })
 
   it('Excel 样本夹具: docs/samples/excel 三类真实文件端到端解析校验', async () => {

@@ -87,6 +87,7 @@ export const appTheme = createTheme({
     }),
     TreeSelect: TreeSelect.extend({
       defaultProps: {
+        maxDisplayedValuesContent: (overflow: number) => `+${overflow}`,
         scrollAreaProps: {
           viewportRef: attachTreeSelectWheelThrottle,
         },
