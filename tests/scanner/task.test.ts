@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { writeFile, mkdir as mkdirP } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createElResolver } from '../../src/main/services/scanner/resolver'
+import {
+  createAoiResolver,
+  createElResolver,
+  createPlResolver,
+} from '../../src/main/services/scanner/resolver'
 import { createBreaker } from '../../src/main/services/scanner/breaker'
 import { createTaskArchive } from '../../src/main/services/scanner/archive'
 import { createScanLedger } from '../../src/main/services/scanner/ledger'
@@ -1085,5 +1089,165 @@ describe('扫描进度账本', () => {
     const final = runner.snapshot()
     assert.equal(final.status, 'completed')
     assert.ok(final.totalImages > 0, '恢复网络后剩余机台应正常产出图片')
+  })
+
+  it('ScanTaskRunner + ScanFs: 忽略大小写匹配不良类型与利珀PL 缺陷等级，且缺机台名时报错指向机台名目录', async () => {
+    const plHost = '\\\\10.0.0.8'
+    const plBase = join(plHost, 'pl-3c', 'Matting')
+    const plTree = new Map<string, { dirs: string[]; files: string[] }>([
+      [join(plHost, 'pl-3c'), { dirs: ['Matting'], files: [] }],
+      [plBase, { dirs: ['2026.12.09'], files: [] }],
+      [join(plBase, '2026.12.09', '3C'), { dirs: ['白班'], files: [] }],
+      [join(plBase, '2026.12.09', '3C', '白班'), { dirs: ['08'], files: [] }],
+      [
+        join(plBase, '2026.12.09', '3C', '白班', '08'),
+        { dirs: ['Fail'], files: [] },
+      ],
+      [
+        join(plBase, '2026.12.09', '3C', '白班', '08', 'Fail'),
+        { dirs: ['b'], files: [] },
+      ],
+      [
+        join(plBase, '2026.12.09', '3C', '白班', '08', 'Fail', 'b'),
+        { dirs: ['NG_脏污_B'], files: [] },
+      ],
+      [
+        join(
+          plBase,
+          '2026.12.09',
+          '3C',
+          '白班',
+          '08',
+          'Fail',
+          'b',
+          'NG_脏污_B',
+        ),
+        { dirs: [], files: ['sample.PNG'] },
+      ],
+    ])
+
+    const plMissingHost = '\\\\10.0.0.9'
+    const plMissingBase = join(plMissingHost, 'pl-1c', 'Matting')
+    plTree.set(join(plMissingHost, 'pl-1c'), { dirs: ['Matting'], files: [] })
+    plTree.set(plMissingBase, { dirs: ['2026.12.09'], files: [] })
+
+    const fakePlRead = async (path: string) => {
+      const entry = plTree.get(path)
+      return entry
+        ? {
+            status: 'ok' as const,
+            dirs: entry.dirs,
+            files: entry.files,
+            elapsedMs: 1,
+          }
+        : { status: 'missing' as const, dirs: [], files: [], elapsedMs: 1 }
+    }
+
+    const plRunner = new ScanTaskRunner(
+      {
+        category: 'pl',
+        machines: ['西区/3C', '西区/1C'],
+        date: '20261209',
+        shift: '白班',
+        slots: ['08'],
+        levels: ['B'],
+        types: ['ng_脏污_b'],
+      },
+      {
+        category: 'pl',
+        resolver: createPlResolver({
+          hosts: new Map([
+            ['西区/3C', plHost],
+            ['西区/1C', plMissingHost],
+          ]),
+          shares: new Map([
+            ['西区/3C', 'pl-3c'],
+            ['西区/1C', 'pl-1c'],
+          ]),
+          date: '20261209',
+          onShare: () => undefined,
+          read: fakePlRead,
+        }),
+        load: { readConcurrency: 2, machineBatchSize: 2 },
+        fs: {
+          readDir: fakePlRead,
+          statFile: async () => ({ size: 128, mtimeMs: 1 }),
+        },
+      },
+      () => undefined,
+    )
+
+    plRunner.start()
+    await plRunner.waitSettled()
+
+    const plSnap = plRunner.snapshot()
+    assert.equal(plSnap.status, 'completed')
+    assert.equal(
+      plSnap.totalImages,
+      1,
+      '小写等级 b 与大写目录 NG_脏污_B 均应命中',
+    )
+
+    const missingBranch = plSnap.branches.find((b) => b.machine === '西区/1C')
+    assert.equal(missingBranch?.brokenAt, '机台名')
+    assert.match(
+      missingBranch?.message ?? '',
+      /2026\.12\.09\/1C/,
+      '缺机台名目录时报错路径应包含机台名 1C 而非父日期目录',
+    )
+
+    // 无时段层（森标 AOI）同样忽略不良类型大小写
+    const aoiHost = '\\\\10.0.0.10'
+    const aoiBase = join(aoiHost, 'SaveImages')
+    const aoiTree = new Map<string, { dirs: string[]; files: string[] }>([
+      [aoiBase, { dirs: ['20261209'], files: [] }],
+      [join(aoiBase, '20261209'), { dirs: ['20.5'], files: [] }],
+      [join(aoiBase, '20261209', '20.5'), { dirs: ['脏污B-'], files: [] }],
+      [
+        join(aoiBase, '20261209', '20.5', '脏污B-'),
+        { dirs: [], files: ['a.bmp'] },
+      ],
+    ])
+    const fakeAoiRead = async (path: string) => {
+      const entry = aoiTree.get(path)
+      return entry
+        ? {
+            status: 'ok' as const,
+            dirs: entry.dirs,
+            files: entry.files,
+            elapsedMs: 1,
+          }
+        : { status: 'missing' as const, dirs: [], files: [], elapsedMs: 1 }
+    }
+
+    const aoiRunner = new ScanTaskRunner(
+      {
+        category: 'aoi',
+        machines: ['西区/3A正检'],
+        date: '20261209',
+        shift: '夜班',
+        slots: [],
+        types: ['脏污b-'],
+      },
+      {
+        category: 'aoi',
+        resolver: createAoiResolver({
+          hosts: new Map([['西区/3A正检', aoiHost]]),
+        }),
+        load: { readConcurrency: 2, machineBatchSize: 2 },
+        fs: {
+          readDir: fakeAoiRead,
+          statFile: async () => ({ size: 256, mtimeMs: 1 }),
+        },
+      },
+      () => undefined,
+    )
+
+    aoiRunner.start()
+    await aoiRunner.waitSettled()
+
+    const aoiSnap = aoiRunner.snapshot()
+    assert.equal(aoiSnap.status, 'completed')
+    assert.equal(aoiSnap.totalImages, 1)
   })
 })

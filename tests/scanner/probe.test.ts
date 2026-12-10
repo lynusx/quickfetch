@@ -631,4 +631,62 @@ describe('resolver read seam', () => {
       '只有带厂区前缀的候选包含本次日期',
     )
   })
+
+  it('resolver: LXT 已有候选共享根可读（缺 A-01-B）时，不因另一不存在候选的 unreadable 误判为 auth', async () => {
+    const host = '\\\\10.0.0.6'
+    const persisted: Array<string | null> = []
+
+    const reader = async (path: string) => {
+      const p = asPosix(path)
+      if (p.endsWith('/el')) return result('ok', ['other'])
+      if (p.endsWith('/el/A-01-B')) return result('missing')
+      return result('unreadable')
+    }
+
+    const resolver = createLxtResolver({
+      hosts: new Map([['东区/3A', host]]),
+      shares: new Map<string, ShareState<LxtShare>>([['东区/3A', null]]),
+      date: '20261209',
+      onShare: (_machine, share) => persisted.push(share),
+      read: reader,
+    })
+
+    const resolved = await resolver.resolve('东区/3A')
+
+    assert.equal(resolved.ok, false)
+    assert.equal(resolved.unreachable, 'share')
+    assert.deepEqual(persisted, [''])
+
+    const probed = await probeLxtShare(host, '20261209', reader)
+    assert.equal(probed, '')
+  })
+
+  it('resolver: PL 已有候选共享根可读（Matting 超时）时，不因其他不存在候选的 unreadable 误判为 auth', async () => {
+    const host = '\\\\10.0.0.7'
+    const persisted: Array<string | null> = []
+
+    const reader = async (path: string) => {
+      const p = asPosix(path)
+      if (p.endsWith('/pl-3a')) return result('ok', ['Matting'])
+      if (p.endsWith('/pl-3a/Matting')) return result('unreachable')
+      return result('unreadable')
+    }
+
+    const resolver = createPlResolver({
+      hosts: new Map([['东区/3A', host]]),
+      shares: new Map<string, ShareState>([['东区/3A', null]]),
+      date: '20261209',
+      onShare: (_machine, share) => persisted.push(share),
+      read: reader,
+    })
+
+    const resolved = await resolver.resolve('东区/3A')
+
+    assert.equal(resolved.ok, false)
+    assert.equal(resolved.unreachable, 'network')
+    assert.deepEqual(persisted, [], '子目录网络超时不应落盘空串')
+
+    const probed = await probePlShare(host, '3A', '东区', '20261209', reader)
+    assert.equal(probed, null)
+  })
 })

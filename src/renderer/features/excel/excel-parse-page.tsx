@@ -31,7 +31,7 @@ const ExcelParsePage = () => {
         <>
           <Transition mounted={Boolean(file)} transition="fade" duration={150}>
             {(styles) => (
-              <Box style={styles}>
+              <Box style={{ ...styles, minWidth: 0 }}>
                 <WorkbookHeaderBar />
               </Box>
             )}

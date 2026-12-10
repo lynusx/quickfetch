@@ -36,7 +36,7 @@ const ExcelViewer = () => {
     setSelectedDefects,
     setSelectedProcesses,
   } = useSheetFilterStore()
-  const { isProcess, uploadFile, pickFile } = useExcelUpload()
+  const { isProcess, uploadFile } = useExcelUpload()
   const {
     generateSheetDate,
     handleCopyToClipboard,
@@ -183,30 +183,13 @@ const ExcelViewer = () => {
                     !hasProcessStructure
                       ? file.sheets.length > 1
                         ? '未识别到 WaferID、线别、不良项与工序设备列结构，请在上方切换其他工作表。'
-                        : '未识别到 WaferID、线别、不良项与工序设备列结构，请更换其他 Excel 文件。'
+                        : '未识别到 WaferID、线别、不良项与工序设备列结构，请清空后重新选择，或直接拖入新的 Excel 文件。'
                       : missingFilterDimension
                         ? `请至少勾选一个${missingLabel}以查看统计结果。`
                         : '请调整上方的筛选条件后再试。'
                   }
                 >
-                  {!hasProcessStructure && file.sheets.length <= 1 ? (
-                    <EmptyState.Actions>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="light"
-                        loading={isProcess}
-                        onClick={() => {
-                          void pickFile()
-                        }}
-                        leftSection={
-                          <FileSpreadsheet size={14} strokeWidth={1.75} />
-                        }
-                      >
-                        更换 Excel 文件
-                      </Button>
-                    </EmptyState.Actions>
-                  ) : canSelectAllFilters ? (
+                  {canSelectAllFilters ? (
                     <EmptyState.Actions>
                       <Button
                         type="button"

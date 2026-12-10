@@ -101,7 +101,6 @@ const HistoryPanel = ({
     items,
     loaded,
     loading,
-    refreshing,
     error,
     loadingTaskId,
     load,
@@ -219,7 +218,6 @@ const HistoryPanel = ({
         variant="light"
         color="gray"
         size="xs"
-        loading={refreshing}
         onClick={openDrawer}
         leftSection={<History size={14} strokeWidth={1.75} />}
         rightSection={

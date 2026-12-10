@@ -95,12 +95,12 @@ export const authFailureMessage = (
   const suffix = options.suffix ?? ''
 
   if (options.style === 'share-unreadable') {
-    return `${head} 的共享读不通，多半是未认证：${AUTH_HINT}${suffix}`
+    return `${head} 的共享读不通（可能未认证或未开放该共享）：${AUTH_HINT}${suffix}`
   }
 
   const connector = options.quote ? '' : ' '
 
-  return `${head}${connector}读取失败，多半是未认证：${AUTH_HINT}${suffix}`
+  return `${head}${connector}读取失败（可能未认证或未开放该共享）：${AUTH_HINT}${suffix}`
 }
 
 interface DeniedMessageOptions {

@@ -53,7 +53,6 @@ const ExcelHistoryPanel = () => {
     items,
     loaded,
     loading,
-    refreshing,
     error,
     loadingRecordId,
     load,
@@ -154,7 +153,6 @@ const ExcelHistoryPanel = () => {
         variant="light"
         color="gray"
         size="xs"
-        loading={refreshing}
         onClick={openDrawer}
         leftSection={<History size={14} strokeWidth={1.75} />}
         rightSection={
