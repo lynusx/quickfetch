@@ -1,6 +1,6 @@
 # 0005 通过重启前标记与启动最早期无锁删除实现存储空间清理
 
-QuickFetch 在 Windows 上同时持久化 `%APPDATA%\QuickFetch`（配置、历史、日志）、`%LOCALAPPDATA%\QuickFetch\chromium`（Chromium 缓存及保存扫描页已选不良类型的 `Local Storage`）与 `%LOCALAPPDATA%\quickfetch-updater`（更新下载缓存）。由于应用运行期间 Chromium 子进程对缓存目录持有独占文件锁（直接 `fs.rm` 会触发 `EBUSY`），且 `before-quit` 钩子会回写未完成扫描历史与日志，我们决定将「清理缓存」与「清空数据」统一设计为：校验无运行中任务 → 写入待清理标记 → 跳过退出回写并调用 `app.relaunch()` + `app.exit(0)` → 在新进程 `app.whenReady()`、日志初始化与配置加载之前完成无锁删除。
+QuickFetch 在 Windows 上同时持久化 `%APPDATA%\QuickFetch`（配置、历史、日志）、`%LOCALAPPDATA%\QuickFetch\chromium`（Chromium 缓存与 `Local Storage` 等运行态目录）与 `%LOCALAPPDATA%\quickfetch-updater`（更新下载缓存）。由于应用运行期间 Chromium 子进程对缓存目录持有独占文件锁（直接 `fs.rm` 会触发 `EBUSY`），且 `before-quit` 钩子会回写未完成扫描历史与日志，我们决定将「清理缓存」与「清空数据」统一设计为：校验无运行中任务 → 写入待清理标记 → 跳过退出回写并调用 `app.relaunch()` + `app.exit(0)` → 在新进程 `app.whenReady()`、日志初始化与配置加载之前完成无锁删除。
 
 ## Considered Options
 
@@ -9,5 +9,5 @@ QuickFetch 在 Windows 上同时持久化 `%APPDATA%\QuickFetch`（配置、历�
 
 ## Consequences
 
-- 「清理缓存」必须保留 `sessionData/Local Storage`（以及 `settings.json`、`history/`、`logs/`），确保扫描页已选不良类型与正常使用不受影响；「清空数据」则连同 `userData` 与整个 `sessionData` 一并清除，恢复首次安装初始态。
+- 「清理缓存」保留 `sessionData/Local Storage`（以及 `settings.json`、`history/`、`logs/`），确保用户配置、历史记录与渲染层本地状态不受影响；「清空数据」则连同 `userData` 与整个 `sessionData` 一并清除，恢复首次安装初始态。
 - 重启路径必须设置清理退出标志以绕过 `before-quit` 的历史/日志回写，并直接 `app.exit(0)` 避免与新进程竞争单实例锁。

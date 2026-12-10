@@ -10,4 +10,4 @@
 ## Consequences
 
 - `exceljs` 仅支持 `.xlsx`（OOXML），不再直接支持旧版 `.xls`（Excel 97–2003 二进制格式）；上传区明确限制为 `.xlsx`，遇到 `.xls` 时提示用户先另存为 `.xlsx`。
-- 渲染层零 Excel 依赖，无需 Vite Node polyfill；回归脚本（`scripts/verify-fixes.ts`）可直接在 Node 环境验证真实读写链路。
+- 渲染层零 Excel 依赖，无需 Vite Node polyfill；Vitest 回归测试（`tests/excel/excel.test.ts`）可直接在 Node 环境验证真实读写链路。

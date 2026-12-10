@@ -17,6 +17,7 @@ src/
 │   │   ├── log/          # 按天滚动的调试日志服务
 │   │   ├── scanner/      # 扫描任务引擎（任务表、各类 resolver、探测、收图、历史落盘）
 │   │   ├── settings/     # 配置管理与环境变量覆盖持久化（userData/settings.json）
+│   │   ├── storage/      # 存储空间占用统计与重启启动期无锁清理（见 ADR-0005）
 │   │   └── update/       # 自动更新（electron-updater 接线、状态机、安装前任务闸门）
 │   └── utils/            # 通用工具（自适应并发采样、并发闸门、原子写、UNC 路径规范化）
 ├── preload/index.ts      # contextBridge 暴露 window.electronAPI
@@ -57,12 +58,12 @@ tests/                    # Vitest 逻辑级回归测试（按功能域组织，
 ├── scanner/              # fsx/诊断、共享探测与 resolver、扫描任务/熔断/账本、范围与展示模型
 ├── copy/                 # 复制规划/重试、复制展示模型
 ├── excel/                # 表头识别、样本夹具、工序过滤与 ExcelJS 导出
-├── settings/             # 配置契约/持久化内核、网络前置守卫与错误隔离
+├── settings/             # 配置契约/持久化内核、存储清理、网络前置守卫与错误隔离
 ├── discovery/            # 入口类别装配与图片扩展名
 ├── history/              # 历史记录 store
 ├── log/                  # 日志格式、运行时清理与 IPC 摘要
 ├── update/               # 自动更新状态机与错误文案
-└── shared/               # 任务表、生命周期与 IPC 通道契约
+└── shared/               # 任务表、生命周期、树选择容量与 IPC 通道契约
 ```
 
 构建产物输出到 `out/main`、`out/preload`、`out/renderer`；安装包、免安装 zip 与更新清单输出到 `release/`。

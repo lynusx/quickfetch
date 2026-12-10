@@ -104,8 +104,7 @@ chmod +x node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
 
 ### 现场运行排错（调试日志）
 
-在应用「设置页」开启**调试日志**（默认关闭，开启即生效），日志写入：
-`%APPDATA%\QuickFetch\logs\quickfetch-YYYY-MM-DD.log`（按天滚动，保留最近 7 天）。复现问题后可直接点设置页的「打开日志目录」取文件。
+`error` / `fatal` 级异常默认持续落盘；在应用「设置页」开启**调试日志**（默认关闭，开启即生效）后会额外记录 `warn` / `info` / `debug` 过程日志。日志写入 `%APPDATA%\QuickFetch\logs\YYYY-MM-DD.log`（按天滚动、单文件超过 20 MB 自动切分为 `YYYY-MM-DD.N.log`，保留最近 7 天）。复现问题后可直接点设置页的「打开日志目录」取文件。
 
 ## 构建与发版
 
@@ -144,7 +143,8 @@ git push origin v3.9.0
 
 - [`GLOSSARY.md`](GLOSSARY.md)：领域术语表（品类、入口目录、网络环境、Excel 表头与统计块）
 - [`docs/adr/`](docs/adr/)：架构决策记录（ADR）
-- [`docs/usage.md`](docs/usage.md)：设备目录规范、扫描与复制规则、性能档位与环境变量、历史记录、自动更新
+- [`docs/scan-paths.md`](docs/scan-paths.md)：四大品类的扫描路径模板、共享探测与匹配规则
+- [`docs/usage.md`](docs/usage.md)：数据持久化、扫描与复制规则、性能档位与环境变量、历史记录、Excel 解析、自动更新
 - [`docs/architecture.md`](docs/architecture.md)：目录结构、架构约定、并发硬约束、Mantine v9 UI 约定
 - [`CHANGELOG.md`](CHANGELOG.md)：版本更新日志与编写格式
 - [`brand/brand-guidelines.md`](brand/brand-guidelines.md)：品牌标志源文件与视觉规范

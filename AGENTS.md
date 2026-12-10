@@ -9,4 +9,4 @@
 - **TS 与路径约束**：`tsconfig.node.json` 启用 `erasableSyntaxOnly`（主进程与 `shared` 禁用 `enum`、`namespace` 与参数属性）；`@shared/*` 别名仅渲染层可用。
 - **并发与探测契约**：`src/main/utils/limiter.ts` 不可嵌套调用（并发降为 1 时死锁）；`ShareState` 严格区分 `null`（未探测）与 `''`（已探测无共享）。
 - **测试与校验**：回归测试统一走 `pnpm verify`（Vitest + Electron stub），改动后常规跑 `pnpm typecheck && pnpm lint && pnpm verify`。
-- **参考文档**：术语见 [GLOSSARY.md](./GLOSSARY.md)，架构与目录见 [docs/architecture.md](./docs/architecture.md)，关键权衡见 [docs/adr/](./docs/adr/)。
+- **参考文档**：术语见 [GLOSSARY.md](./GLOSSARY.md)，架构与目录见 [docs/architecture.md](./docs/architecture.md)，扫描路径规范见 [docs/scan-paths.md](./docs/scan-paths.md)，关键权衡见 [docs/adr/](./docs/adr/)。
