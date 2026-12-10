@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Check,
   ClipboardCopy,
@@ -9,15 +9,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import {
-  Button,
-  Center,
-  EmptyState,
-  FileButton,
-  Group,
-  Stack,
-  Text,
-} from '@mantine/core'
+import { Button, Center, EmptyState, Group, Stack, Text } from '@mantine/core'
 import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
 import { useDisclosure } from '@mantine/hooks'
 
@@ -29,22 +21,22 @@ import { useExcelViewer } from '../hooks/useExcelViewer'
 import { useExcelStore } from '../stores/excelStore'
 import { useSheetFilterStore } from '../stores/sheetFilterStore'
 
-const EXCEL_MIME_TYPES = [MIME_TYPES.xlsx, MIME_TYPES.xls]
-const EXCEL_ACCEPT =
-  '.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel'
+const EXCEL_MIME_TYPES = [MIME_TYPES.xlsx]
 
 const ExcelViewer = () => {
   const { file, sheet, hasProcessStructure } = useExcelStore()
   const {
     lines,
     defects,
+    processes,
     selectedLines,
     selectedDefects,
+    selectedProcesses,
     setSelectedLines,
     setSelectedDefects,
+    setSelectedProcesses,
   } = useSheetFilterStore()
   const { isProcess, uploadFile } = useExcelUpload()
-  const fileResetRef = useRef<() => void>(null)
   const {
     generateSheetDate,
     handleCopyToClipboard,
@@ -73,28 +65,27 @@ const ExcelViewer = () => {
   const hasResultData = Boolean(sheet && sheet.data.length > 0)
   const missingLines = lines.size > 0 && selectedLines.length === 0
   const missingDefects = defects.size > 0 && selectedDefects.length === 0
-  const missingFilterDimension = missingLines || missingDefects
-  const missingLabel =
-    missingLines && missingDefects
-      ? '线别与不良项'
-      : missingLines
-        ? '线别'
-        : '不良项'
-
-  const handleReplaceFile = (nextFile: File | null) => {
-    if (nextFile) {
-      void uploadFile(nextFile)
-    }
-    fileResetRef.current?.()
-  }
+  const missingProcesses =
+    processes.length > 0 &&
+    selectedProcesses !== null &&
+    selectedProcesses.length === 0
+  const missingFilterDimension =
+    missingLines || missingDefects || missingProcesses
+  const missingDimensions: string[] = []
+  if (missingLines) missingDimensions.push('线别')
+  if (missingDefects) missingDimensions.push('不良项')
+  if (missingProcesses) missingDimensions.push('工序')
+  const missingLabel = missingDimensions.join('、')
 
   const handleSelectAllFilters = () => {
     if (lines.size > 0) setSelectedLines(Array.from(lines))
     if (defects.size > 0) setSelectedDefects(Array.from(defects))
+    if (processes.length > 0) setSelectedProcesses([...processes])
   }
 
   const canSelectAllFilters =
-    hasProcessStructure && (lines.size > 0 || defects.size > 0)
+    hasProcessStructure &&
+    (lines.size > 0 || defects.size > 0 || processes.length > 0)
 
   return (
     <>
@@ -192,37 +183,13 @@ const ExcelViewer = () => {
                     !hasProcessStructure
                       ? file.sheets.length > 1
                         ? '未识别到 WaferID、线别、不良项与工序设备列结构，请在上方切换其他工作表。'
-                        : '未识别到 WaferID、线别、不良项与工序设备列结构，请更换其他 Excel 文件。'
+                        : '未识别到 WaferID、线别、不良项与工序设备列结构，请清空后重新选择，或直接拖入新的 Excel 文件。'
                       : missingFilterDimension
                         ? `请至少勾选一个${missingLabel}以查看统计结果。`
                         : '请调整上方的筛选条件后再试。'
                   }
                 >
-                  {!hasProcessStructure && file.sheets.length <= 1 ? (
-                    <EmptyState.Actions>
-                      <FileButton
-                        resetRef={fileResetRef}
-                        onChange={handleReplaceFile}
-                        accept={EXCEL_ACCEPT}
-                        disabled={isProcess}
-                      >
-                        {(fileProps) => (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="light"
-                            loading={isProcess}
-                            onClick={fileProps.onClick}
-                            leftSection={
-                              <FileSpreadsheet size={14} strokeWidth={1.75} />
-                            }
-                          >
-                            更换 Excel 文件
-                          </Button>
-                        )}
-                      </FileButton>
-                    </EmptyState.Actions>
-                  ) : canSelectAllFilters ? (
+                  {canSelectAllFilters ? (
                     <EmptyState.Actions>
                       <Button
                         type="button"
@@ -265,7 +232,7 @@ const ExcelViewer = () => {
               variant="light"
               icon={<Upload strokeWidth={1.5} />}
               title="释放以替换当前工作簿"
-              description="支持 .xlsx、.xls 文件"
+              description="仅支持 .xlsx 文件"
             />
           </Dropzone.Accept>
           <Dropzone.Reject>
@@ -275,7 +242,7 @@ const ExcelViewer = () => {
               color="red"
               icon={<X strokeWidth={1.5} />}
               title="不支持该文件"
-              description="请选择 .xlsx 或 .xls 文件"
+              description="请选择 .xlsx 文件（不支持旧版 .xls）"
             />
           </Dropzone.Reject>
           <Dropzone.Idle>
@@ -284,7 +251,7 @@ const ExcelViewer = () => {
               variant="light"
               icon={<FileSpreadsheet strokeWidth={1.5} />}
               title="释放以替换当前工作簿"
-              description="支持 .xlsx、.xls 文件"
+              description="仅支持 .xlsx 文件"
             />
           </Dropzone.Idle>
         </Center>

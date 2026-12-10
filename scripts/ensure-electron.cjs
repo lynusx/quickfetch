@@ -6,6 +6,43 @@ const { existsSync, readFileSync } = require('node:fs')
 const { execFileSync } = require('node:child_process')
 const { dirname, join } = require('node:path')
 
+const printHelp = () => {
+  console.log(
+    [
+      '用法: node scripts/ensure-electron.cjs',
+      '',
+      '确保 Electron 二进制已安装且可正常启动（dev / start 前置检查）。',
+      '',
+      '选项:',
+      '  -h, --help                         显示此帮助信息',
+      '',
+      '环境变量:',
+      '  ELECTRON_MIRROR                    覆盖默认下载镜像',
+      '  QUICKFETCH_SKIP_ELECTRON_CHECK=1   跳过启动探活检查',
+    ].join('\n'),
+  )
+}
+
+for (const arg of process.argv.slice(2)) {
+  if (arg === '-h' || arg === '--help') {
+    printHelp()
+    process.exit(0)
+  }
+  console.error(`[ensure-electron] 未知参数：${arg}（使用 --help 查看用法）`)
+  process.exit(1)
+}
+
+const isEnvTruthy = (name) => {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return false
+  if (raw === '1' || raw === 'true') return true
+  if (raw === '0' || raw === 'false') return false
+  console.warn(
+    `[ensure-electron] 警告：环境变量 ${name}="${raw}" 不是有效的开关值（请使用 1 或 0），已按关闭处理。`,
+  )
+  return false
+}
+
 const electronDir = dirname(require.resolve('electron/package.json'))
 const pathFile = join(electronDir, 'path.txt')
 
@@ -30,7 +67,7 @@ if (!existsSync(pathFile)) {
 // 沙箱初始化会在主进程脚本执行前直接崩掉，pnpm dev 只剩一个退出码
 // 0x80000003（终端里显示 2147483651），没有任何日志可查。
 // 这里真跑一次 --version，失败时把排查方向直接打出来。
-if (process.env['QUICKFETCH_SKIP_ELECTRON_CHECK'] === '1') {
+if (isEnvTruthy('QUICKFETCH_SKIP_ELECTRON_CHECK')) {
   process.exit(0)
 }
 

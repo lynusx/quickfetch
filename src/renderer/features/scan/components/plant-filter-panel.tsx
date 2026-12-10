@@ -12,7 +12,7 @@ import { DatePickerInput } from '@mantine/dates'
 
 import { Field } from '@/components/field'
 import { treeSelectClasses } from '@/components/tree-select'
-import { useSettingsStore } from '@/features/settings'
+import { selectCategoryError, useSettingsStore } from '@/features/settings'
 import type { AoiImageKind, ScanCategory } from '@shared/ipc'
 import { AOI_IMAGE_DIRS, PL_LEVELS } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
@@ -42,7 +42,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
   const scope = scanScopeOf(category)
   const meta = SCAN_CATEGORY_META[category]
   const settings = useSettingsStore((state) => state.settings)
-  const settingsError = useSettingsStore((state) => state.error)
+  const settingsError = useSettingsStore(selectCategoryError(category))
 
   const { date, shift, levels, imageKind } = scope.useSlice((state) => ({
     date: state.date,

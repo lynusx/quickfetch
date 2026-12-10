@@ -105,6 +105,24 @@ const noImageMessage = (checked: number, available: string[]): string => {
     : `所选类型目录存在，但里面没有图片文件${actual}`
 }
 
+/** 忽略大小写匹配实际目录名：优先精确命中，其次按小写匹配，避免拼出磁盘上不存在的大小写路径 */
+const matchDirName = (
+  dirs: readonly string[],
+  target: string,
+): string | undefined => {
+  if (dirs.includes(target)) return target
+  const lower = target.toLowerCase()
+  return dirs.find((dir) => dir.toLowerCase() === lower)
+}
+
+const hasDirName = (dirs: Iterable<string>, target: string): boolean => {
+  const lower = target.toLowerCase()
+  for (const dir of dirs) {
+    if (dir === target || dir.toLowerCase() === lower) return true
+  }
+  return false
+}
+
 const abortError = (): Error => {
   const error = new Error('任务已取消')
   error.name = 'AbortError'
@@ -218,6 +236,7 @@ export class ScanTaskRunner {
 
     this.lifecycle = createTaskLifecycle({
       emit: () => this.emit(this.snapshot()),
+      tickEveryMs: 1_000,
       cancelMessage: '任务已取消',
     })
 
@@ -400,7 +419,10 @@ export class ScanTaskRunner {
       finishedAt,
       totalImages: this.images.length,
       preview: this.images.slice(0, PREVIEW_LIMIT),
-      elapsedMs: now - (startedAt ?? this.createdAt),
+      elapsedMs: Math.max(
+        0,
+        now - (startedAt ?? this.createdAt) - this.lifecycle.pausedMs(now),
+      ),
     }
   }
 
@@ -533,10 +555,8 @@ export class ScanTaskRunner {
         branches,
       })
 
-      // 补一次强制推送：finally 只做落盘通知，不推快照的话，最后一个
-      // 进度事件可能被节流丢掉，界面停在 70% 而任务其实已经结束了 ——
-      // 现场看到的「卡住，点继续立刻出结果」有一部分就是这么来的
-      this.touch('', true)
+      // 先完成扫描后置落盘（如回写新探测到的机台共享名），再推送终态快照，
+      // 确保渲染层收到终态后刷新配置时能立刻读到最新 share，不存在读写竞态
       if (this.context.onAfterScan) {
         try {
           await this.context.onAfterScan()
@@ -547,6 +567,10 @@ export class ScanTaskRunner {
           })
         }
       }
+      // 补一次强制推送：finally 只做落盘通知，不推快照的话，最后一个
+      // 进度事件可能被节流丢掉，界面停在 70% 而任务其实已经结束了 ——
+      // 现场看到的「卡住，点继续立刻出结果」有一部分就是这么来的
+      this.touch('', true)
       // 通知等待方：快照已定稿，可以落盘了
       this.lifecycle.settle()
     }
@@ -660,7 +684,12 @@ export class ScanTaskRunner {
       const midRead = await this.read(shiftBase)
 
       if (midRead.status !== 'ok') {
-        this.markBroken(branch, midRead, '机台名', `${base}/${dateName}`)
+        this.markBroken(
+          branch,
+          midRead,
+          '机台名',
+          `${base}/${dateName}/${afterDate.join('/')}`,
+        )
         return
       }
 
@@ -805,12 +834,14 @@ export class ScanTaskRunner {
 
       if (this.shape.hasLevel) {
         for (const level of this.levels) {
-          if (!typeRootDirs.includes(level)) {
+          const actualLevel = matchDirName(typeRootDirs, level)
+
+          if (!actualLevel) {
             this.ledger.leavesConcluded(machine, 0, this.params.types.length)
             continue
           }
 
-          const levelDir = join(typeRoot, level)
+          const levelDir = join(typeRoot, actualLevel)
           const levelRead = await limiter(async () => {
             await this.checkpoint()
             return this.read(levelDir)
@@ -831,13 +862,15 @@ export class ScanTaskRunner {
         for (const type of level.dirs) typeSeen.add(type)
 
         for (const type of this.params.types) {
-          if (!level.dirs.includes(type)) {
+          const actualType = matchDirName(level.dirs, type)
+
+          if (!actualType) {
             this.ledger.leavesConcluded(machine, 0, 1)
             continue
           }
 
           this.ledger.leavesConcluded(machine, 1, 0)
-          detailDirs.push(join(level.dir, type))
+          detailDirs.push(join(level.dir, actualType))
           this.ledger.detailQueued(machine, 1)
         }
       }
@@ -847,7 +880,9 @@ export class ScanTaskRunner {
 
     branch.availableTypes = [...typeSeen]
 
-    const matchedTypes = this.params.types.filter((type) => typeSeen.has(type))
+    const matchedTypes = this.params.types.filter((type) =>
+      hasDirName(typeSeen, type),
+    )
 
     if (!matchedTypes.length) {
       branch.status = 'empty'
@@ -881,13 +916,15 @@ export class ScanTaskRunner {
     const detailDirs: string[] = []
 
     for (const type of this.params.types) {
-      if (!seen.has(type)) {
+      const actualType = matchDirName(typeDirs, type)
+
+      if (!actualType) {
         this.ledger.leavesConcluded(machine, 0, 1)
         continue
       }
 
       this.ledger.leavesConcluded(machine, 1, 0)
-      detailDirs.push(join(shiftDir, type))
+      detailDirs.push(join(shiftDir, actualType))
       this.ledger.detailQueued(machine, 1)
     }
 
@@ -929,10 +966,10 @@ export class ScanTaskRunner {
     // 走到这里说明类型目录存在，但逐目录读下来一张图都没有
     branch.status = 'empty'
     branch.emptyReason = 'no-images'
+    const available = branch.availableTypes ?? []
     branch.message = noImageMessage(
-      this.params.types.filter((type) => branch.availableTypes?.includes(type))
-        .length,
-      branch.availableTypes ?? [],
+      this.params.types.filter((type) => hasDirName(available, type)).length,
+      available,
     )
   }
 
@@ -1070,6 +1107,7 @@ export class ScanTaskRunner {
       result,
       where,
       brokenAt,
+      category: this.context.resolver.category,
       detail,
       baseName: this.shape.baseName,
     })

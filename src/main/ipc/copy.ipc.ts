@@ -5,6 +5,7 @@ import type {
   CopyTask,
   CopyTaskParams,
 } from '../../shared/ipc'
+import { normalizeScanCategory } from '../../shared/scanCategories'
 import {
   getActiveCopyForScan,
   getCopyRunner,
@@ -14,6 +15,7 @@ import {
 } from '../services/copy'
 import { getArchive } from '../services/scanner'
 import { readSettings } from '../services/settings'
+import { checkCategoryNetwork } from '../utils/networkEnv'
 import { toFsPath } from '../utils/pathx'
 import { handle } from './handle'
 
@@ -36,8 +38,19 @@ export const registerCopyIpc = (): void => {
       params: CopyTaskParams,
       targetDir?: string,
     ): Promise<CopyPlanPreview> => {
-      const images = await getArchive().images(taskId)
-      return prepareCopyPreview({ images, params, targetDir })
+      const [scanTask, images] = await Promise.all([
+        getArchive().load(taskId),
+        getArchive().images(taskId),
+      ])
+      const skipRemoteStat = scanTask
+        ? !(
+            await checkCategoryNetwork(
+              normalizeScanCategory(scanTask.params.category),
+            )
+          ).ok
+        : false
+
+      return prepareCopyPreview({ images, params, targetDir, skipRemoteStat })
     },
   )
 

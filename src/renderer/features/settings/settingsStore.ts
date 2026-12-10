@@ -20,6 +20,7 @@ export interface SettingsClientApi {
     entryRoot: string,
   ) => Promise<EntrySetupResult>
   refreshEntryMachines: (category: ScanCategory) => Promise<EntrySetupResult>
+  clearEntryRoot: (category: ScanCategory) => Promise<AppSettings>
   reprobeShares: (
     category: 'lxt' | 'pl',
     keys?: string[],
@@ -38,7 +39,10 @@ interface SettingsState {
   settings: AppSettings | null
   loading: boolean
   saving: boolean
+  /** 全局设置页自身的操作错误 */
   error: string | null
+  /** 按品类隔离的入口目录/机台操作错误，避免 EL 报错串到其他品类页面 */
+  categoryErrors: Partial<Record<ScanCategory, string | null>>
 }
 
 export interface LoadSettingsOptions {
@@ -59,6 +63,8 @@ interface SettingsAction {
   ) => Promise<EntrySetupResult | null>
   /** 按某类当前入口重新识别机台（力禧特/利珀自动串联共享重探） */
   refreshEntry: (category: ScanCategory) => Promise<EntrySetupResult | null>
+  /** 清空某类入口目录配置与机台列表，回到未配置空状态 */
+  clearEntry: (category: ScanCategory) => Promise<boolean>
   /** 调整历史保留条数；界面先改再落盘，写失败会按字段回滚；返回是否保存成功 */
   saveHistoryLimit: (limit: number) => Promise<boolean>
   /** 调整 Excel 解析历史保留条数；界面先改再落盘，写失败会按字段回滚 */
@@ -81,7 +87,7 @@ interface SettingsAction {
     type: string,
     group: string | null,
   ) => Promise<void>
-  clearError: () => void
+  clearError: (category?: ScanCategory) => void
 }
 
 /** 界面上直接用的偏好，配置还没读回来时给默认值 */
@@ -108,6 +114,13 @@ export const selectCategoryConfig =
   (state: { settings: AppSettings | null }): AppSettings['categories'][K] =>
     (state.settings?.categories[category] ??
       EMPTY_CATEGORY) as AppSettings['categories'][K]
+
+export const selectCategoryError =
+  (category: ScanCategory) =>
+  (state: {
+    categoryErrors: Partial<Record<ScanCategory, string | null>>
+  }): string | null =>
+    state.categoryErrors[category] ?? null
 
 /** 被环境变量接管、设置页里改了也不生效的项 */
 export const selectEnvOverrides = (state: {
@@ -147,6 +160,7 @@ const withTypeCatalog = (
 
 interface OptimisticSpec {
   errorLabel: string
+  category?: ScanCategory
   applyOptimistic: (current: AppSettings) => AppSettings
   request: () => Promise<AppSettings>
   commitSaved: (current: AppSettings, saved: AppSettings) => AppSettings
@@ -165,14 +179,22 @@ export const createRendererSettingsStore = (
 
   const store = create<SettingsState & SettingsAction>()(
     devtools((set, get) => {
+      const errorPatch = (
+        state: SettingsState,
+        message: string | null,
+        category?: ScanCategory,
+      ): Partial<SettingsState> =>
+        category
+          ? { categoryErrors: { ...state.categoryErrors, [category]: message } }
+          : { error: message }
+
       const runOptimistic = async (spec: OptimisticSpec): Promise<boolean> => {
         const before = get().settings
 
-        if (before) {
-          set({ settings: spec.applyOptimistic(before), error: null })
-        } else {
-          set({ error: null })
-        }
+        set((state) => ({
+          ...(before ? { settings: spec.applyOptimistic(before) } : {}),
+          ...errorPatch(state, null, spec.category),
+        }))
 
         try {
           const saved = await spec.request()
@@ -180,19 +202,17 @@ export const createRendererSettingsStore = (
             settings: state.settings
               ? spec.commitSaved(state.settings, saved)
               : saved,
-            error: null,
+            ...errorPatch(state, null, spec.category),
           }))
           return true
         } catch (error) {
           const message = toErrorMessage(error, spec.errorLabel)
-          set((state) =>
-            state.settings && before
-              ? {
-                  settings: spec.rollback(state.settings, before),
-                  error: message,
-                }
-              : { error: message },
-          )
+          set((state) => ({
+            ...(state.settings && before
+              ? { settings: spec.rollback(state.settings, before) }
+              : {}),
+            ...errorPatch(state, message, spec.category),
+          }))
           return false
         }
       }
@@ -226,6 +246,7 @@ export const createRendererSettingsStore = (
 
         await runOptimistic({
           errorLabel: '保存类型清单失败',
+          category,
           applyOptimistic: (base) =>
             withTypeCatalog(base, category, next.types, next.groups),
           request: () =>
@@ -256,6 +277,7 @@ export const createRendererSettingsStore = (
         loading: false,
         saving: false,
         error: null,
+        categoryErrors: {},
 
         load: (options) => {
           const force = options?.force === true
@@ -292,7 +314,10 @@ export const createRendererSettingsStore = (
         },
 
         setupEntry: async (category, entryRoot) => {
-          set({ saving: true, error: null })
+          set((state) => ({
+            saving: true,
+            ...errorPatch(state, null, category),
+          }))
           const label =
             category === 'el'
               ? '保存入口目录失败'
@@ -303,7 +328,9 @@ export const createRendererSettingsStore = (
             set({ settings: result.settings })
             return result
           } catch (error) {
-            set({ error: toErrorMessage(error, label) })
+            set((state) =>
+              errorPatch(state, toErrorMessage(error, label), category),
+            )
             return null
           } finally {
             set({ saving: false })
@@ -311,7 +338,10 @@ export const createRendererSettingsStore = (
         },
 
         refreshEntry: async (category) => {
-          set({ saving: true, error: null })
+          set((state) => ({
+            saving: true,
+            ...errorPatch(state, null, category),
+          }))
           const hasShares = category === 'lxt' || category === 'pl'
           const label = hasShares
             ? '重新识别入口并探测共享失败'
@@ -327,8 +357,34 @@ export const createRendererSettingsStore = (
             set({ settings: reprobed })
             return { ...result, settings: reprobed }
           } catch (error) {
-            set({ error: toErrorMessage(error, label) })
+            set((state) =>
+              errorPatch(state, toErrorMessage(error, label), category),
+            )
             return null
+          } finally {
+            set({ saving: false })
+          }
+        },
+
+        clearEntry: async (category) => {
+          set((state) => ({
+            saving: true,
+            ...errorPatch(state, null, category),
+          }))
+
+          try {
+            const settings = await api().clearEntryRoot(category)
+            set({ settings })
+            return true
+          } catch (error) {
+            set((state) =>
+              errorPatch(
+                state,
+                toErrorMessage(error, '清空入口目录失败'),
+                category,
+              ),
+            )
+            return false
           } finally {
             set({ saving: false })
           }
@@ -400,13 +456,22 @@ export const createRendererSettingsStore = (
         },
 
         reprobeShares: async (category) => {
-          set({ saving: true, error: null })
+          set((state) => ({
+            saving: true,
+            ...errorPatch(state, null, category),
+          }))
           try {
             const settings = await api().reprobeShares(category)
             set({ settings })
             return true
           } catch (error) {
-            set({ error: toErrorMessage(error, '重新探测共享失败') })
+            set((state) =>
+              errorPatch(
+                state,
+                toErrorMessage(error, '重新探测共享失败'),
+                category,
+              ),
+            )
             return false
           } finally {
             set({ saving: false })
@@ -454,7 +519,12 @@ export const createRendererSettingsStore = (
             }
           }),
 
-        clearError: () => set({ error: null }),
+        clearError: (category) =>
+          set((state) =>
+            category
+              ? errorPatch(state, null, category)
+              : { error: null, categoryErrors: {} },
+          ),
       }
     }),
   )

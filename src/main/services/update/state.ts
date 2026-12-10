@@ -15,7 +15,7 @@ export type UpdateEvent =
       at: number
     }
   | { type: 'update-not-available'; at: number }
-  | { type: 'download-started' }
+  | { type: 'download-started'; silent?: boolean }
   | {
       type: 'download-progress'
       percent: number
@@ -51,6 +51,7 @@ export const initialState = (
   bytesPerSecond: 0,
   lastCheckedAt: null,
   lastCheckManual: false,
+  silentDownload: false,
   message,
   error: null,
   blockedByTasks: false,
@@ -103,6 +104,7 @@ export const reduceUpdateState = (
         phase: 'checking',
         lastCheckManual: event.manual,
         lastCheckedAt: event.at,
+        silentDownload: false,
         availableVersion: null,
         releaseDate: null,
         percent: 0,
@@ -118,6 +120,7 @@ export const reduceUpdateState = (
       return {
         ...state,
         phase: 'available',
+        silentDownload: false,
         availableVersion: event.version,
         releaseDate: event.releaseDate,
         lastCheckedAt: event.at,
@@ -130,6 +133,7 @@ export const reduceUpdateState = (
       return {
         ...state,
         phase: 'up-to-date',
+        silentDownload: false,
         availableVersion: null,
         releaseDate: null,
         lastCheckedAt: event.at,
@@ -142,6 +146,7 @@ export const reduceUpdateState = (
       return {
         ...state,
         phase: 'downloading',
+        silentDownload: event.silent === true,
         percent: 0,
         transferred: 0,
         total: 0,
@@ -165,6 +170,7 @@ export const reduceUpdateState = (
       return {
         ...state,
         phase: 'downloaded',
+        silentDownload: false,
         percent: 100,
         canInstall: canInstallNow(
           { ...state, phase: 'downloaded' },
@@ -180,6 +186,7 @@ export const reduceUpdateState = (
       return {
         ...state,
         phase: 'installing',
+        silentDownload: false,
         canInstall: false,
         message: '正在退出并安装更新…',
       }
@@ -196,6 +203,7 @@ export const reduceUpdateState = (
       return {
         ...state,
         phase: 'error',
+        silentDownload: false,
         error: event.message,
         message: null,
         canInstall: false,
@@ -208,6 +216,7 @@ export const reduceUpdateState = (
       return {
         ...state,
         phase: 'disabled',
+        silentDownload: false,
         message: event.message,
         canInstall: false,
       }

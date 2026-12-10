@@ -688,6 +688,21 @@ export const refreshEntryMachines = (
   category: ScanCategory,
 ): Promise<EntrySetupResult> => defaultEntryActions().refreshEntry(category)
 
+export const clearEntryRoot = (category: ScanCategory): Promise<AppSettings> =>
+  updateSettings((current) => ({
+    ...current,
+    categories: {
+      ...current.categories,
+      [category]: {
+        ...current.categories[category],
+        entryRoot: null,
+        machines: [],
+        skipped: [],
+        updatedAt: null,
+      },
+    } as AppSettings['categories'],
+  }))
+
 export const rememberCategoryShares = (
   category: 'lxt' | 'pl',
   patches: readonly SharePatch[],

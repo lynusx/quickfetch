@@ -1,11 +1,4 @@
-import {
-  createContext,
-  Suspense,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Box } from '@mantine/core'
 import { useReducedMotion } from '@mantine/hooks'
@@ -21,10 +14,6 @@ const PAGE_ENTER_DURATION_MS = 140
 
 const PageTransitionContext = createContext<PageTransitionPhase>('idle')
 
-interface PageTransitionOutletProps {
-  fallback: ReactNode
-}
-
 /**
  * 路由切页淡出淡入控制器：
  * - 仅在 pathname 变化（不含首屏挂载与根路径重定向）时触发；
@@ -32,9 +21,7 @@ interface PageTransitionOutletProps {
  * - 淡出中途连续切页时直接展示最终目标页；点回原路径时取消退场并平滑淡回；
  * - 遵循 prefers-reduced-motion，开启时跳过延迟直接切换。
  */
-export const PageTransitionOutlet = ({
-  fallback,
-}: PageTransitionOutletProps) => {
+export const PageTransitionOutlet = () => {
   const { pathname } = useLocation()
   const outlet = useOutlet()
   const reducedMotion = useReducedMotion()
@@ -108,7 +95,7 @@ export const PageTransitionOutlet = ({
 
   return (
     <PageTransitionContext.Provider value={state.phase}>
-      <Suspense fallback={fallback}>{activeOutlet}</Suspense>
+      {activeOutlet}
     </PageTransitionContext.Provider>
   )
 }

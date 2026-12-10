@@ -747,6 +747,8 @@ export interface UpdateState {
   lastCheckedAt: number | null
   /** 上一次检查是否由用户手动触发；自动检查失败不弹 toast */
   lastCheckManual: boolean
+  /** 当前下载是否为启动自动触发的静默下载（静默期间侧边栏不展示进度条） */
+  silentDownload: boolean
   message: string | null
   error: string | null
   /** 运行中的扫描/复制任务会阻止安装 */
@@ -755,8 +757,8 @@ export interface UpdateState {
   canInstall: boolean
 }
 
-/** 调试日志级别；界面只负责展示，主进程按顺序写入同一文件 */
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+/** 日志级别（fatal 与 error 始终落盘，warn / info / debug 受调试日志开关控制） */
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'fatal'
 
 export interface LogInfo {
   /** 日志目录绝对路径，如 C:\Users\x\AppData\Roaming\QuickFetch\logs */
@@ -774,6 +776,20 @@ export interface RendererLogEntry {
   scope: string
   event: string
   meta?: Record<string, unknown>
+}
+
+export type StorageCleanupMode = 'cache' | 'all'
+
+export interface StorageUsage {
+  /** 可安全清理的缓存体积（字节）：Chromium 缓存、更新包缓存、残留临时文件 */
+  cacheBytes: number
+  /** 应用全部持久化数据体积（字节）：含设置、历史、日志与全部 Chromium 数据 */
+  allDataBytes: number
+}
+
+export interface StorageCleanupResult {
+  ok: boolean
+  blockedReason?: string
 }
 
 export interface CopyTaskParams {
@@ -926,11 +942,20 @@ export interface ExcelSheetData {
   colCount: number
 }
 
+/** 主进程文件选择器读取后的 `.xlsx` 工作簿载荷 */
+export interface PickedExcelFile {
+  name: string
+  size: number
+  sheets: ExcelSheetData[]
+}
+
 /** Excel 历史记录的筛选快照 */
 export interface ExcelFilterSnapshot {
   sheetIndex: number
   selectedLines: string[]
   selectedDefects: string[]
+  /** 选中的工序名；旧历史记录缺省时为 undefined，恢复时默认全选 */
+  selectedProcesses?: string[]
 }
 
 /** Excel 解析历史列表项（只带摘要，由 .summary.json 提供） */
@@ -971,6 +996,16 @@ export interface SaveExcelHistoryParams {
   filter: ExcelFilterSnapshot
 }
 
+/** 品类前置网络检查结果（见 ADR-0001） */
+export interface NetworkCheckResult {
+  ok: boolean
+  online: boolean
+  wifiSsid: string | null
+  reason?: 'offline' | 'wrong-wifi'
+  title?: string
+  message?: string
+}
+
 export interface ElectronAPI {
   getVersion: () => Promise<string>
   /** 当前自动更新状态；主进程启动即维护，变化通过 onUpdateState 推送 */
@@ -1003,6 +1038,8 @@ export interface ElectronAPI {
   ) => Promise<EntrySetupResult>
   /** 按某类已配置的入口根目录重新识别机台并与已有配置增量合并 */
   refreshEntryMachines: (category: ScanCategory) => Promise<EntrySetupResult>
+  /** 清空某类入口目录及已识别机台，保留类型清单与面板偏好 */
+  clearEntryRoot: (category: ScanCategory) => Promise<AppSettings>
   /** 局部更新复制与性能偏好，返回落盘后的完整配置 */
   savePreferences: (patch: Partial<AppPreferences>) => Promise<AppSettings>
   /** 覆盖某类扫描的可选不良清单与分组映射，返回落盘后的完整配置 */
@@ -1119,19 +1156,28 @@ export interface ElectronAPI {
     keys?: string[],
   ) => Promise<AppSettings>
 
-  /** 弹出另存为对话框并写入 xlsx；用户取消时返回 null */
+  /** 从默认下载目录弹出 `.xlsx` 文件选择框并返回所选路径；用户取消时返回 null */
+  pickExcel: () => Promise<string | null>
+  /** 从本地文件路径读取并解析 `.xlsx`，返回文件名、体积与所有工作表二维矩阵 */
+  readExcelFile: (filePath: string) => Promise<PickedExcelFile>
+  /** 解析 `.xlsx` 二进制内容并返回所有工作表的二维矩阵 */
+  readExcel: (params: { data: Uint8Array }) => Promise<ExcelSheetData[]>
+  /** 弹出另存为对话框并写入带样式的 xlsx；用户取消时返回 null */
   saveExcel: (params: {
     defaultName: string
-    data: Uint8Array
+    rows: (string | number | null | undefined)[][]
+    sheetName?: string
   }) => Promise<string | null>
   /** 在系统文件管理器中打开文件所在目录并高亮定位该文件 */
   showItemInFolder: (filePath: string) => Promise<void>
-  /** 快速 TCP 探测主机端口可达性（用于首次配置 EL 入口目录前的网络预检） */
-  probeHost: (
-    host: string,
-    port?: number,
-    timeoutMs?: number,
-  ) => Promise<boolean>
+  /** 检查当前设备的本地联网状态与 WiFi 是否满足指定品类的前置网络条件 */
+  checkNetwork: (category: ScanCategory) => Promise<NetworkCheckResult>
+  /** 统计当前缓存与应用全部数据的磁盘占用（字节） */
+  getStorageUsage: () => Promise<StorageUsage>
+  /** 标记清理缓存或清空全部数据并重启应用（新进程启动最早期无锁删除） */
+  cleanupStorageAndRelaunch: (
+    mode: StorageCleanupMode,
+  ) => Promise<StorageCleanupResult>
 
   /** 渲染进程内同步设置缩放倍率（webFrame.setZoomFactor），供缩放动画逐帧调用 */
   setZoomFactor: (factor: number) => void
@@ -1173,6 +1219,7 @@ export const IPC_INVOKE = {
   getSettingsPath: 'settings:path',
   setupEntryRoot: 'settings:setup-entry-root',
   refreshEntryMachines: 'settings:refresh-entry-machines',
+  clearEntryRoot: 'settings:clear-entry-root',
   savePreferences: 'settings:save-preferences',
   setTypeCatalog: 'settings:set-type-catalog',
 
@@ -1214,9 +1261,14 @@ export const IPC_INVOKE = {
 
   reprobeShares: 'share:reprobe',
 
+  pickExcel: 'fs:pick-excel',
+  readExcelFile: 'fs:read-excel-file',
+  readExcel: 'fs:read-excel',
   saveExcel: 'fs:save-excel',
   showItemInFolder: 'fs:show-item-in-folder',
-  probeHost: 'net:probe-host',
+  checkNetwork: 'net:check-network',
+  getStorageUsage: 'storage:usage',
+  cleanupStorageAndRelaunch: 'storage:cleanup-relaunch',
 } as const satisfies Record<InvokeMethod, string>
 
 export type IpcInvokeMethod = keyof typeof IPC_INVOKE

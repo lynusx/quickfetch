@@ -1,5 +1,4 @@
 import { app, dialog } from 'electron'
-import { createConnection } from 'node:net'
 import { basename } from 'node:path'
 
 import type {
@@ -8,6 +7,7 @@ import type {
   ScanCategory,
 } from '../../shared/ipc'
 import {
+  clearEntryRoot,
   readSettings,
   refreshEntryMachines,
   reprobeCategoryShares,
@@ -16,35 +16,9 @@ import {
   settingsFilePath,
   setupEntryRoot,
 } from '../services/settings'
+import { checkCategoryNetwork } from '../utils/networkEnv'
 import { handle } from './handle'
 import { getParentWindow } from './window'
-
-const probeTcpHost = (
-  host: string,
-  port = 445,
-  timeoutMs = 1500,
-): Promise<boolean> => {
-  const trimmedHost = host.trim()
-  if (!trimmedHost) return Promise.resolve(false)
-
-  const clampedTimeout = Math.min(Math.max(timeoutMs, 300), 5000)
-
-  return new Promise((resolve) => {
-    let settled = false
-    const finish = (reachable: boolean) => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      resolve(reachable)
-    }
-
-    const socket = createConnection({ host: trimmedHost, port })
-    socket.setTimeout(clampedTimeout)
-    socket.once('connect', () => finish(true))
-    socket.once('timeout', () => finish(false))
-    socket.once('error', () => finish(false))
-  })
-}
 
 export const registerSettingsIpc = (): void => {
   handle('getVersion', () => app.getVersion())
@@ -58,6 +32,7 @@ export const registerSettingsIpc = (): void => {
       const parent = getParentWindow(event.sender)
       const windowOptions: Electron.OpenDialogOptions = {
         title: options.title ?? '请选择目录',
+        defaultPath: app.getPath('desktop'),
         properties: ['openDirectory', 'createDirectory'],
       }
 
@@ -87,6 +62,10 @@ export const registerSettingsIpc = (): void => {
     refreshEntryMachines(category),
   )
 
+  handle('clearEntryRoot', (_event, category: ScanCategory) =>
+    clearEntryRoot(category),
+  )
+
   // 外观变更统一由 main/index.ts 的 onSettingsChange 在写盘成功后应用，
   // 避免这里写盘前抢先改系统主题导致失败时状态不一致
   handle('savePreferences', (_event, patch: Partial<AppPreferences>) =>
@@ -107,9 +86,7 @@ export const registerSettingsIpc = (): void => {
     reprobeCategoryShares(category, keys),
   )
 
-  handle(
-    'probeHost',
-    (_event, host: string, port?: number, timeoutMs?: number) =>
-      probeTcpHost(host, port, timeoutMs),
+  handle('checkNetwork', (_event, category: ScanCategory) =>
+    checkCategoryNetwork(category),
   )
 }

@@ -17,11 +17,12 @@ src/
 │   │   ├── log/          # 按天滚动的调试日志服务
 │   │   ├── scanner/      # 扫描任务引擎（任务表、各类 resolver、探测、收图、历史落盘）
 │   │   ├── settings/     # 配置管理与环境变量覆盖持久化（userData/settings.json）
+│   │   ├── storage/      # 存储空间占用统计与重启启动期无锁清理（见 ADR-0005）
 │   │   └── update/       # 自动更新（electron-updater 接线、状态机、安装前任务闸门）
 │   └── utils/            # 通用工具（自适应并发采样、并发闸门、原子写、UNC 路径规范化）
 ├── preload/index.ts      # contextBridge 暴露 window.electronAPI
 ├── shared/               # 主进程 ↔ preload ↔ 渲染层共用的类型契约与常量
-│                         # （ipc.ts、imageExtensions.ts、historyLimit.ts、networkHint.ts、scanCategories.ts）
+│                         # （ipc.ts、excelExport.ts、imageExtensions.ts、historyLimit.ts、networkHint.ts、scanCategories.ts）
 └── renderer/             # 渲染层（Feature-First 特性优先架构）
     ├── index.html
     ├── main.tsx          # 挂载入口（HashRouter）
@@ -50,6 +51,19 @@ src/
     ├── lib/              # 外观/缩放/密度 Hook（appearance.ts）与 cn()（utils.ts）
     ├── utils/            # 全局通用工具函数（common.ts、error.ts、log.ts）
     └── public/img/       # 静态资源
+
+tests/                    # Vitest 逻辑级回归测试（按功能域组织，见 ADR-0003）
+├── stubs/electron.ts     # Node 环境轻量 Electron stub（vitest.config.ts alias）
+├── helpers/              # 跨套件辅助函数（asPosix、自动清理临时目录 createTempDirFactory）
+├── scanner/              # fsx/诊断、共享探测与 resolver、扫描任务/熔断/账本、范围与展示模型
+├── copy/                 # 复制规划/重试、复制展示模型
+├── excel/                # 表头识别、样本夹具、工序过滤与 ExcelJS 导出
+├── settings/             # 配置契约/持久化内核、存储清理、网络前置守卫与错误隔离
+├── discovery/            # 入口类别装配与图片扩展名
+├── history/              # 历史记录 store
+├── log/                  # 日志格式、运行时清理与 IPC 摘要
+├── update/               # 自动更新状态机与错误文案
+└── shared/               # 任务表、生命周期、树选择容量与 IPC 通道契约
 ```
 
 构建产物输出到 `out/main`、`out/preload`、`out/renderer`；安装包、免安装 zip 与更新清单输出到 `release/`。
@@ -57,11 +71,13 @@ src/
 ## 架构约定
 
 - **文件系统隔离**：渲染层不做任何文件系统操作，全部经 `window.electronAPI` 走 IPC，由主进程使用 `node:fs` 执行。
-- **配置单一真相**：配置（根目录、机台列表、偏好）只有主进程一份，落盘在 `userData/settings.json`；渲染层只持有镜像。
+- **配置单一真相**：配置（入口目录、机台列表、偏好）只有主进程一份，落盘在 `userData/settings.json`；渲染层只持有镜像。
 - **全量结果留主进程**：扫描结果全量留在主进程，按 `taskId` 引用；渲染层只接收统计与前 200 条预览，复制时传 `taskId` 让主进程取全量，避免上万条路径在 IPC 上来回搬运。
 - **模块格式**：主进程与 preload 打包为 CommonJS（`.cjs`），渲染层为 ESM；仓库本身是 `"type": "module"`。
 - **路由模式**：使用 `HashRouter`（生产环境通过 `file://` 加载，history 路由会 404）。
-- **路径别名**：`@/*` → `src/renderer/*`（`tsconfig*.json` 与 `electron.vite.config.ts` 同步配置）。
+- **路径别名**：渲染层配置 `@/*` → `src/renderer/*` 与 `@shared/*` → `src/shared/*`（`tsconfig.app.json` 与 `electron.vite.config.ts` 同步配置）；主进程与 preload 使用相对路径导入。
+- **Excel 解析纯逻辑与样本夹具**：Excel 表头识别、筛选与工序块排布全部收拢在纯函数模块 `src/renderer/features/excel/pipeline.ts`，按「双行表头 → 标准单行表头 → 无名工序单行表头」顺序识别；`docs/samples/excel/` 存放三类真实样本文件，同时作为 Vitest 回归测试夹具。`.xlsx` 读取与带样式导出均由主进程 `src/main/services/excel/` 使用 `exceljs` 完成，渲染层不引入 Excel 依赖（详见 [ADR-0002](./adr/0002-exceljs-in-main-for-excel-io.md)）。
+- **回归测试**：统一使用 Vitest + Electron alias stub 运行逻辑级回归测试（`pnpm verify`），详见 [ADR-0003](./adr/0003-vitest-with-electron-stub.md)。
 
 ## 并发与资源硬约束
 

@@ -1,2 +1,5 @@
 export { createExcelHistoryStore, getExcelHistoryStore } from './history'
 export type { ExcelHistoryStore } from './history'
+export { buildStyledExcelBuffer, measureDisplayWidth } from './export'
+export type { ExportCellValue } from './export'
+export { readExcelBuffer } from './read'

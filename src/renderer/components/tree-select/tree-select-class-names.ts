@@ -12,6 +12,7 @@ export const getTreeSelectClassNames = (
     classes.treePillsList,
     isSearching && classes.treePillsListSearching,
   ),
+  pill: classes.treeOverflowPill,
   inputField: cn(
     classes.treeInputField,
     hasValue && !isSearching && classes.treeInputFieldCompact,

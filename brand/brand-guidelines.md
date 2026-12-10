@@ -12,10 +12,10 @@
 
 ## 两个颜色版本（任选，随时可换）
 
-| 版本 | 底色                        | 适用                       |
-| ---- | --------------------------- | -------------------------- |
-| 靛蓝 | `#3E63DD`（Radix indigo-9） | 与界面主题色一致，默认使用 |
-| 墨黑 | `#111111`                   | 更中性，任务栏里不抢眼     |
+| 版本 | 底色      | 适用                   |
+| ---- | --------- | ---------------------- |
+| 靛蓝 | `#3E63DD` | 默认品牌色，辨识度高   |
+| 墨黑 | `#111111` | 更中性，任务栏里不抢眼 |
 
 两者只有底色不同，Q 一律是白色 `#FFFFFF`。
 
@@ -31,8 +31,8 @@ python3 .claude/skills/logo-design/scripts/render_png.py brand/icon-ink.svg \
   --out-dir /tmp --size 48 --ico src/renderer/public/img/favicon.ico --ico-sizes 16 32 48
 ```
 
-切到墨黑后，侧边栏的 `.brand-mark` 底色仍取 `var(--accent-9)`（靛蓝）。要让两者一致，
-把 `src/renderer/components/brand-mark/brand-mark.css` 的 `background` 改成 `#111111`。
+切到墨黑后，侧边栏的 `BrandMark` 仍默认使用 Mantine 主题主色。要让两者一致，
+修改 `src/renderer/components/brand-mark/brand-mark.tsx` 中 `<ThemeIcon>` 的颜色属性即可。
 
 ## 文件
 

@@ -22,7 +22,7 @@ import {
   readShareCandidate,
 } from './shareProbe'
 import type { DirectoryReader } from './shareProbe'
-import type { DirReadResult, ScanFs } from './fsx'
+import type { DirReadResult, DirReadStatus, ScanFs } from './fsx'
 import { logger } from '../log'
 
 /**
@@ -104,6 +104,21 @@ export interface MachineResolver {
   segments: (machine: string, dir: string) => string[]
 }
 
+/**
+ * 提取多候选共享探测的诊断状态：
+ * 同主机只要有任一候选的共享根可读（rootStatus === 'ok'），即说明认证已通过，
+ * 其他不存在的候选在 Windows 上返回的 UNKNOWN（unreadable）不应再触发「未认证」误判；
+ * 此时按已通候选的子目录状态归因（超时 → network、无权限 → denied、缺子目录 → share）。
+ */
+const candidateFailureStatuses = (
+  candidates: readonly { rootStatus: DirReadStatus; status: DirReadStatus }[],
+): DirReadStatus[] => {
+  const opened = candidates.filter((item) => item.rootStatus === 'ok')
+  return opened.length
+    ? opened.map((item) => item.status)
+    : candidates.map((item) => item.rootStatus)
+}
+
 /** 取绝对路径相对某个前缀的层级，分隔符统一成 / */
 const tailOf = (base: string, full: string): string[] => {
   const rest = full
@@ -133,6 +148,7 @@ export const createElResolver = (
     const failure = describePrefixFailure({
       statuses: [result.status],
       layer: 'EL',
+      category: 'el',
       network: { subject: machine, quote: true },
       auth: { subject: base, quote: true },
       denied: { subject: `${machine}/${entry}`, quote: true },
@@ -286,9 +302,7 @@ export const probeLxtShare = async (
 
   if (picked) return picked
 
-  const failure = classifyFailureStatuses(
-    candidates.map((item) => item.rootStatus),
-  )
+  const failure = classifyFailureStatuses(candidateFailureStatuses(candidates))
 
   return failure.reason ? null : ''
 }
@@ -339,7 +353,7 @@ export const probePlShare = async (
 
   if (picked) return picked
 
-  const failure = classifyFailureStatuses(probed.map((item) => item.rootStatus))
+  const failure = classifyFailureStatuses(candidateFailureStatuses(probed))
 
   return failure.reason ? null : ''
 }
@@ -358,8 +372,9 @@ const lxtFailure = (
   cached?: LxtShare | null,
 ): ResolveResult => {
   const failure = describePrefixFailure({
-    statuses: candidates.map((item) => item.rootStatus),
+    statuses: candidateFailureStatuses(candidates),
     layer: '共享名',
+    category: 'lxt',
     network: { subject: host },
     auth: { subject: host, style: 'share-unreadable' },
     denied: { subject: host, between: ' 共享' },
@@ -702,8 +717,9 @@ const plFailure = (
   cached: string | null,
 ): ResolveResult => {
   const failure = describePrefixFailure({
-    statuses: probe.candidates.map((item) => item.rootStatus),
+    statuses: candidateFailureStatuses(probe.candidates),
     layer: '机台标识',
+    category: 'pl',
     network: { subject: host },
     auth: { subject: host, style: 'share-unreadable' },
     denied: { subject: host },

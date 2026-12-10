@@ -105,6 +105,10 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
       sheetIndex: filter.sheetIndex,
       lines: sample(filter.selectedLines),
       defects: sample(filter.selectedDefects),
+      processes:
+        filter.selectedProcesses !== undefined
+          ? sample(filter.selectedProcesses)
+          : undefined,
     }
   },
   renameExcelHistory: (args) => ({
@@ -128,12 +132,9 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
     category: args[0],
     entryRoot: truncatePath(args[1]),
   }),
-  probeHost: (args) => ({
-    host: args[0],
-    port: args[1],
-    timeoutMs: args[2],
-  }),
+  checkNetwork: (args) => ({ category: args[0] }),
   refreshEntryMachines: (args) => ({ category: args[0] }),
+  clearEntryRoot: (args) => ({ category: args[0] }),
   setTypeCatalog: (args) => ({
     category: args[0],
     types: sample(args[1]),
@@ -161,16 +162,30 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
   retryCopyFailures: copyIdSummary,
   getCopyTask: copyIdSummary,
   pickDirectory: (args) => ({ title: asRecord(args[0]).title }),
-  saveExcel: (args) => {
+  pickExcel: () => ({}),
+  readExcelFile: (args) => ({ filePath: truncatePath(args[0]) }),
+  readExcel: (args) => {
     const params = asRecord(args[0])
     const data = params.data
 
     return {
+      dataBytes: ArrayBuffer.isView(data) ? data.byteLength : undefined,
+    }
+  },
+  saveExcel: (args) => {
+    const params = asRecord(args[0])
+    const rows = params.rows
+    const data = params.data
+
+    return {
       defaultName: params.defaultName,
+      rowCount: Array.isArray(rows) ? rows.length : undefined,
       dataBytes: ArrayBuffer.isView(data) ? data.byteLength : undefined,
     }
   },
   showItemInFolder: (args) => ({ filePath: truncatePath(args[0]) }),
+  getStorageUsage: emptySummary,
+  cleanupStorageAndRelaunch: (args) => ({ mode: args[0] }),
 }
 
 export const summarizeIpcArgs = (
@@ -181,6 +196,132 @@ export const summarizeIpcArgs = (
     const summary = SUMMARIZERS[method](args)
     const json = JSON.stringify(summary)
 
+    return json && json.length > MAX_SUMMARY_CHARS
+      ? { __truncated: true }
+      : summary
+  } catch {
+    return { __unserializable: true }
+  }
+}
+
+type ResultSummarizer = (result: unknown) => Record<string, unknown> | undefined
+
+const RESULT_SUMMARIZERS: Partial<Record<IpcInvokeMethod, ResultSummarizer>> = {
+  checkNetwork: (value) => {
+    const res = asRecord(value)
+    return {
+      ok: res.ok,
+      online: res.online,
+      wifiSsid: res.wifiSsid,
+      reason: res.reason,
+    }
+  },
+  setupEntryRoot: (value) => {
+    const res = asRecord(value)
+    return {
+      added: res.added,
+      removed: res.removed,
+      relocated: res.relocated,
+    }
+  },
+  refreshEntryMachines: (value) => {
+    const res = asRecord(value)
+    return {
+      added: res.added,
+      removed: res.removed,
+      relocated: res.relocated,
+    }
+  },
+  getUpdateState: (value) => {
+    const res = asRecord(value)
+    return {
+      phase: res.phase,
+      installMode: res.installMode,
+      availableVersion: res.availableVersion,
+      canInstall: res.canInstall,
+      blockedByTasks: res.blockedByTasks,
+    }
+  },
+  checkForUpdates: (value) => {
+    const res = asRecord(value)
+    return {
+      phase: res.phase,
+      availableVersion: res.availableVersion,
+      error: res.error,
+    }
+  },
+  downloadUpdate: (value) => {
+    const res = asRecord(value)
+    return {
+      phase: res.phase,
+      availableVersion: res.availableVersion,
+      error: res.error,
+    }
+  },
+  pickExcel: (value) => {
+    if (!value) return { cancelled: true }
+    return { filePath: truncatePath(value) }
+  },
+  readExcelFile: (value) => {
+    const res = asRecord(value)
+    return {
+      name: res.name,
+      size: res.size,
+      sheetCount: Array.isArray(res.sheets) ? res.sheets.length : 0,
+    }
+  },
+  readExcel: (value) => {
+    if (Array.isArray(value)) return { sheetCount: value.length }
+    const res = asRecord(value)
+    return {
+      sheetCount: Array.isArray(res.sheets) ? res.sheets.length : 0,
+    }
+  },
+  saveExcel: (value) => {
+    const res = asRecord(value)
+    return { saved: res.saved, filePath: truncatePath(res.filePath) }
+  },
+  createScanTask: (value) => {
+    const res = asRecord(value)
+    return { taskId: res.id, status: res.status }
+  },
+  previewCopyPlan: (value) => {
+    const res = asRecord(value)
+    return {
+      totalFiles: res.totalFiles,
+      totalBytes: res.totalBytes,
+      missingBytesCount: res.missingBytesCount,
+    }
+  },
+  startCopyTask: (value) => {
+    const res = asRecord(value)
+    return { copyId: res.id, status: res.status }
+  },
+  getStorageUsage: (value) => {
+    const res = asRecord(value)
+    return {
+      cacheBytes: res.cacheBytes,
+      allDataBytes: res.allDataBytes,
+    }
+  },
+  cleanupStorageAndRelaunch: (value) => {
+    const res = asRecord(value)
+    return { ok: res.ok, blockedReason: res.blockedReason }
+  },
+}
+
+/** 对高价值 IPC 通道提取轻量返回值摘要，辅助真机无开发环境排障 */
+export const summarizeIpcResult = (
+  method: IpcInvokeMethod,
+  result: unknown,
+): Record<string, unknown> | undefined => {
+  const summarizer = RESULT_SUMMARIZERS[method]
+  if (!summarizer) return undefined
+
+  try {
+    const summary = summarizer(result)
+    if (!summary) return undefined
+    const json = JSON.stringify(summary)
     return json && json.length > MAX_SUMMARY_CHARS
       ? { __truncated: true }
       : summary

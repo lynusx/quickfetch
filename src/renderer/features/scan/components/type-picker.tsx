@@ -19,10 +19,12 @@ import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 
 import { Field } from '@/components/field'
+import { HelpTip } from '@/components/help-tip/help-tip'
 import {
   TreeGroupRow,
   TreeLeafRow,
   treeSelectClasses,
+  useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
 import { useSettingsStore } from '@/features/settings'
@@ -82,6 +84,8 @@ const TypePicker = ({ category }: TypePickerProps) => {
     setSearchValue,
     treeClassNames,
   } = useTreeSelectState(hasValue)
+  const { containerRef, maxDisplayedValues, hasOverflow } =
+    useTreeSelectCapacity(selectedTypes)
   const [editOpen, { open: openEditModal, close: closeEdit }] =
     useDisclosure(false)
   const [newType, setNewType] = useState('')
@@ -353,11 +357,11 @@ const TypePicker = ({ category }: TypePickerProps) => {
       >
         <Tooltip
           label={selectedTypes.join('、')}
-          disabled={selectedTypes.length <= 2}
+          disabled={!hasOverflow}
           multiline
           maw={320}
         >
-          <Box>
+          <Box ref={containerRef}>
             <TreeSelect
               mode="checkbox"
               checkedStrategy="child"
@@ -373,7 +377,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
               clearable
               clearSearchOnChange={false}
               maxDropdownHeight={260}
-              maxDisplayedValues={2}
+              maxDisplayedValues={maxDisplayedValues}
               classNames={treeClassNames}
               renderPill={({ node }) => (
                 <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
@@ -401,14 +405,19 @@ const TypePicker = ({ category }: TypePickerProps) => {
       <Modal
         opened={editOpen}
         onClose={closeEditModal}
-        title="编辑类型"
+        title={
+          <Group gap="xs" wrap="nowrap">
+            <Text fw={600} fz="md">
+              编辑类型
+            </Text>
+            <HelpTip title="编辑类型">
+              类型名需与目录名完全一致；分组仅用于筛选归类，留空视为独立分组，点击已有类型可调整分组。
+            </HelpTip>
+          </Group>
+        }
         size="md"
         centered
       >
-        <Text fz="sm" c="dimmed" mb="sm">
-          类型名需与目录名完全一致；分组仅用于筛选归类，留空视为独立分组，点击已有类型可调整分组
-        </Text>
-
         <Box mb="sm">
           {catalog.length ? (
             <Stack gap="xs">

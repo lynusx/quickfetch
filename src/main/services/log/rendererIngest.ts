@@ -7,7 +7,7 @@ import type { LogLevel, RendererLogEntry } from '../../../shared/ipc'
  * 通过纯输入输出与注入时钟直接验证。
  */
 
-const LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error']
+const LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error', 'fatal']
 export const DEFAULT_RENDERER_LOG_LIMIT = 100
 
 export const normalizeRendererLogEntry = (

@@ -31,6 +31,7 @@ import { ConfirmModal } from '@/components/confirm-modal'
 import { PageShell } from '@/components/page-shell/page-shell'
 import { SettingsGroup } from './components/settings-group'
 import { SettingsRow } from './components/settings-row'
+import { StorageSettingsSection } from './components/storage-settings-section'
 import { useToast } from '@/hooks/useToast'
 import { UpdateSettingsSection } from '@/features/update'
 import { toErrorMessage } from '@/utils/error'
@@ -561,6 +562,8 @@ const SettingsPage = () => {
         </SettingsGroup>
 
         <UpdateSettingsSection />
+
+        <StorageSettingsSection />
 
         <SettingsGroup id="logging" title="调试日志">
           <SettingsRow label="启用调试日志">

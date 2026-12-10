@@ -3,15 +3,17 @@ import type { LogLevel } from '../../../shared/ipc'
 /**
  * 调试日志的纯逻辑：日期、文件名、保留判定、序列化与单行格式化。
  *
- * 这里刻意不 import electron / fs，方便 `scripts/verify-fixes.ts` 直接单测；
+ * 这里刻意不 import electron / fs，方便 Vitest 直接单测；
  * 真正写盘在 logger.ts。
  */
 
 export const LOG_RETENTION_DAYS = 7
-export const LOG_FILE_PREFIX = 'quickfetch-'
-export const LOG_MAX_META_CHARS = 8192
+export const LOG_MAX_META_CHARS = 16384
+export const LOG_DEFAULT_MAX_FILE_BYTES = 20 * 1024 * 1024
 
-const LOG_FILE_PATTERN = /^quickfetch-(\d{4})-(\d{2})-(\d{2})\.log$/
+/** 兼容新版 `YYYY-MM-DD(.N)?.log` 与历史 `quickfetch-YYYY-MM-DD(.N)?.log` */
+const LOG_FILE_PATTERN =
+  /^(?:quickfetch-)?(\d{4})-(\d{2})-(\d{2})(?:\.(\d+))?\.log$/
 const TOKEN_PATTERN = /[^A-Za-z0-9_.:-]/g
 
 const pad2 = (value: number): string => String(value).padStart(2, '0')
@@ -23,8 +25,19 @@ export const localDayKey = (date: Date): string =>
 const localTime = (date: Date): string =>
   `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, '0')}`
 
-export const logFileName = (day: string): string =>
-  `${LOG_FILE_PREFIX}${day}.log`
+export const logFileName = (day: string, part = 0): string =>
+  part > 0 ? `${day}.${part}.log` : `${day}.log`
+
+/** 解析单日分片序号；匹配 `day.log` 返回 0，匹配 `day.N.log` 返回 N，否则返回 null */
+export const parseLogPart = (fileName: string, day: string): number | null => {
+  if (fileName === `${day}.log`) return 0
+  const prefix = `${day}.`
+  if (!fileName.startsWith(prefix) || !fileName.endsWith('.log')) return null
+  const numText = fileName.slice(prefix.length, -4)
+  if (!/^\d+$/.test(numText)) return null
+  const part = Number(numText)
+  return Number.isSafeInteger(part) && part > 0 ? part : null
+}
 
 /** 从文件名反解日期；命名不符或日期不存在（如 2026-02-31）返回 null */
 export const parseLogDay = (fileName: string): string | null => {
@@ -82,7 +95,7 @@ const DEFAULT_SERIALIZE_OPTIONS = {
   maxArray: 20,
   maxString: 1000,
   maxKeys: 40,
-  maxStack: 1500,
+  maxStack: 4000,
 } as const
 
 interface ResolvedOptions {

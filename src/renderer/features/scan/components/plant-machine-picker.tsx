@@ -16,6 +16,7 @@ import {
   TreeGroupRow,
   TreeLeafRow,
   treeSelectClasses,
+  useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
 import { useSettingsStore } from '@/features/settings'
@@ -25,6 +26,7 @@ import { plantLabel } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
 import { formatMachineName } from '../machineDisplay'
+import { ensureCategoryNetwork } from '../networkGuardStore'
 import { scanScopeOf } from '../scanScope'
 import type { AoiSideGroup, PickableMachine } from './plant-machine-model'
 import {
@@ -93,6 +95,15 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
     () => new Set(selectedMachines),
     [selectedMachines],
   )
+  const selectedLabels = useMemo(
+    () =>
+      selectedMachines.map((m) =>
+        formatMachineName(category, m.split('/').pop() ?? m),
+      ),
+    [category, selectedMachines],
+  )
+  const { containerRef, maxDisplayedValues, hasOverflow } =
+    useTreeSelectCapacity(selectedLabels)
 
   const { treeData, groupMetaMap, machineMap } = useMemo(() => {
     const groups = new Map<string, GroupMeta>()
@@ -229,6 +240,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
   }
 
   const handleRefresh = async () => {
+    if (category !== 'aoi' && !(await ensureCategoryNetwork(category))) return
     const result = await refreshEntry(category)
     if (!result) return
 
@@ -350,14 +362,12 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
       }
     >
       <Tooltip
-        label={selectedMachines
-          .map((m) => formatMachineName(category, m.split('/').pop() ?? m))
-          .join('、')}
-        disabled={selectedMachines.length <= 2}
+        label={selectedLabels.join('、')}
+        disabled={!hasOverflow}
         multiline
         maw={320}
       >
-        <Box>
+        <Box ref={containerRef}>
           <TreeSelect
             mode="checkbox"
             checkedStrategy="child"
@@ -373,7 +383,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
             clearable
             clearSearchOnChange={false}
             maxDropdownHeight={260}
-            maxDisplayedValues={2}
+            maxDisplayedValues={maxDisplayedValues}
             classNames={treeClassNames}
             renderPill={({ node }) => (
               <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>

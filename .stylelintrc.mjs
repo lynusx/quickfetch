@@ -42,10 +42,9 @@ export default {
     'value-keyword-case': null,
     'media-feature-range-notation': null,
 
-    // 字号与字距优先走 Mantine 组件 props / fz，不随意在 CSS 中手写
+    // 字号优先走 Mantine 组件 props / fz，CSS 中仅放行 --mantine-font-size-* 令牌
     'declaration-property-value-disallowed-list': {
-      'font-size': ['/.*/'],
-      'letter-spacing': ['/.*/'],
+      'font-size': ['/^(?!(?:var\\(--mantine-font-size-|inherit$))/'],
     },
   },
 }

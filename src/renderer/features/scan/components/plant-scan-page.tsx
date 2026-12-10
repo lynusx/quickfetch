@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, Info, Play, Search, TriangleAlert } from 'lucide-react'
 import {
   Alert,
-  Badge,
   Box,
   Button,
   Collapse,
@@ -202,11 +201,6 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
               pb={!isScopeExpanded ? 'md' : undefined}
               actions={
                 <>
-                  {isScopeExpanded && locked ? (
-                    <Badge color="blue" variant="light">
-                      {busy ? '扫描中 · 仅查看' : '复制中 · 仅查看'}
-                    </Badge>
-                  ) : null}
                   {task ? (
                     <Button
                       type="button"

@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 
 import type { CopyTask, ScanCategory, ScanTask } from '@shared/ipc'
 import { isFinalCopyStatus } from '@shared/ipc'
+import { ensureCategoryNetwork } from '@/features/scan/networkGuardStore'
 import { scanStoreOf } from '@/features/scan/stores/scanStore'
 import { selectPreferences, useSettingsStore } from '@/features/settings'
 import { formatFileSize } from '@/utils/common'
@@ -261,6 +262,8 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
     const dir = readModel.revealDir
     if (!dir) return
 
+    if (!(await ensureCategoryNetwork(category))) return
+
     setBusy(true)
     setError(null)
 
@@ -279,6 +282,7 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
       setBusy(false)
     }
   }, [
+    category,
     task,
     readModel.pickedCount,
     readModel.revealDir,
@@ -321,20 +325,20 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
     [run],
   )
 
-  const handleResume = useCallback(
-    () => run((id) => window.electronAPI.resumeCopyTask(id), '继续'),
-    [run],
-  )
+  const handleResume = useCallback(async () => {
+    if (!(await ensureCategoryNetwork(category))) return
+    await run((id) => window.electronAPI.resumeCopyTask(id), '继续')
+  }, [category, run])
 
   const handleCancel = useCallback(
     () => run((id) => window.electronAPI.cancelCopyTask(id), '取消'),
     [run],
   )
 
-  const handleRetry = useCallback(
-    () => run((id) => window.electronAPI.retryCopyFailures(id), '重试'),
-    [run],
-  )
+  const handleRetry = useCallback(async () => {
+    if (!(await ensureCategoryNetwork(category))) return
+    await run((id) => window.electronAPI.retryCopyFailures(id), '重试')
+  }, [category, run])
 
   const handleReveal = useCallback(async () => {
     const dir = readModel.revealDir

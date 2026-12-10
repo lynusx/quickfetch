@@ -3,6 +3,7 @@ import { MantineProvider } from '@mantine/core'
 import { DatesProvider } from '@mantine/dates'
 import { Notifications } from '@mantine/notifications'
 
+import { NetworkGuardModal } from '@/features/scan/networkGuard'
 import {
   selectPreferences,
   useSettingsStore,
@@ -37,6 +38,7 @@ function App() {
     <MantineProvider theme={appTheme} forceColorScheme={resolvedAppearance}>
       <DatesProvider settings={{ locale: 'zh-cn', firstDayOfWeek: 1 }}>
         <Notifications position="bottom-right" zIndex={1000} />
+        <NetworkGuardModal />
         <AppRoutes />
       </DatesProvider>
     </MantineProvider>

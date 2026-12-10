@@ -62,13 +62,19 @@
   gap: 4px;
 }
 
-.treePillsListSearching .treePill {
+.treePillsListSearching .treePill,
+.treePillsListSearching .treeOverflowPill {
   display: none;
 }
 
 .treePill {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 140px;
+}
+
+.treeOverflowPill {
+  flex: 0 0 auto;
 }
 
 .treeInputField {

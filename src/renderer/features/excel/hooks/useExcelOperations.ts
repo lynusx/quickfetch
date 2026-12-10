@@ -1,7 +1,18 @@
 import { useCallback } from 'react'
-import * as XLSX from 'xlsx'
 
+import { buildExcelExportFileName } from '../../../../shared/excelExport'
 import type { ExcelSheet } from '../types'
+
+const toExportRows = (
+  data: ExcelSheet['data'],
+): (string | number | null | undefined)[][] =>
+  data.map((row) =>
+    row.map((cell) => {
+      if (cell === null || cell === undefined) return ''
+      if (typeof cell === 'number' || typeof cell === 'string') return cell
+      return String(cell)
+    }),
+  )
 
 export const useExcelOperations = () => {
   const copyToClipboard = useCallback(async (sheet: ExcelSheet) => {
@@ -24,46 +35,19 @@ export const useExcelOperations = () => {
     }
   }, [])
 
-  // 导出为 Excel 文件
+  // 导出为带样式的 Excel 文件（由主进程 ExcelJS 生成并原子落盘）
   const exportToExcel = useCallback(async (sheet: ExcelSheet) => {
     try {
       if (sheet.data.length === 0) {
         throw new Error(`${sheet.name}没有可导出的数据`)
       }
 
-      // 创建工作簿
-      const workbook = XLSX.utils.book_new()
-
-      // 创建工作表
-      const worksheet = XLSX.utils.aoa_to_sheet(sheet.data)
-
-      // 设置列宽
-      const columnWidths = sheet.data[0].map((_, index) => {
-        const maxLength = Math.max(
-          ...sheet.data.map((row) => String(row[index] ?? '').length),
-        )
-
-        // 6 < 内容宽度 < 50
-        return { wch: Math.min(Math.max(maxLength + 5, 6), 50) }
-      })
-      worksheet['!cols'] = columnWidths
-
-      // 添加工作表到工作簿
-      XLSX.utils.book_append_sheet(workbook, worksheet, '解析结果')
-
-      // 生成文件名
-      const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-')
-      const fullFilename = `${sheet.name}_解析结果_${timestamp}.xlsx`
-
-      // 生成二进制内容，交给主进程弹窗另存为
-      const workbookData = XLSX.write(workbook, {
-        bookType: 'xlsx',
-        type: 'array',
-      }) as ArrayBuffer
+      const fullFilename = buildExcelExportFileName(sheet.name)
 
       const savedPath = await window.electronAPI.saveExcel({
         defaultName: fullFilename,
-        data: new Uint8Array(workbookData),
+        rows: toExportRows(sheet.data),
+        sheetName: '解析结果',
       })
 
       // 用户取消保存

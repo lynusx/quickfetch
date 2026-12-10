@@ -21,7 +21,7 @@ export const AUTH_DOMAIN = 'JASOLAR'
 /** 按扫描类别返回断网/不可达时的提示 */
 export const networkHintFor = (category: ScanCategory): string =>
   category === 'el'
-    ? `EL 共享盘在 ${EL_NETWORK_NAME} 网络内，请先连接该网络再重试`
+    ? `EL 共享盘需在办公网络（如 ${EL_NETWORK_NAME} 或有线网络）下访问，请先切换网络再重试`
     : `机台都在 ${NETWORK_NAME} 无线网内，请先连接该网络再重试`
 
 /** 断网/不可达时的默认提示（JA-PDA）；主进程未传类别时的兜底文案 */

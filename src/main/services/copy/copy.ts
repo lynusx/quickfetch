@@ -1,5 +1,5 @@
-import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 
 import type {
   CopyFailure,
@@ -135,11 +135,14 @@ export class SpeedMeter {
   }
 }
 
+const noopStatFile = async (): Promise<FileStatMeta> => ({})
+
 /** 预检查：让界面在选目录前就能告诉用户会复制多少、建几个文件夹 */
 export const planPreview = async (
   images: ScannedImage[],
   params: CopyTaskParams,
   targetDir?: string,
+  options?: { skipRemoteStat?: boolean },
 ): Promise<CopyPlanPreview> => {
   // 计划与执行共用 buildCopyPlan：张数、机台、冲突数都来自同一遍判定
   const plan = await buildCopyPlan({ images, params, targetDir })
@@ -147,7 +150,10 @@ export const planPreview = async (
   // 体积用于「要复制的机台」标题行，让用户在点开始前就知道这批图多大；
   // 命中缓存的项不再打网络 IO，第一次勾选的代价才是一次 stat。
   // 刻意留在计划之外：执行时要量的只是 action === 'copy' 的项。
-  const sizes = await measureImageSizes(plan.picked)
+  const sizes = await measureImageSizes(
+    plan.picked,
+    options?.skipRemoteStat ? { statFile: noopStatFile } : undefined,
+  )
 
   return {
     machines: plan.perMachine.map((item) => item.machine),
@@ -167,6 +173,29 @@ export interface CopyFs {
   rename: (from: string, to: string) => Promise<void>
   rm: (path: string) => Promise<void>
   statFile?: (path: string, timeoutMs?: number) => Promise<FileStatMeta>
+  /**
+   * 轻量检查源目录是否存在：
+   * - true：目录存在
+   * - false：明确不存在（ENOENT / ENOTDIR）
+   * - null：权限/网络抖动等不确定状态（放行给后续 copyFile 判定）
+   */
+  dirExists?: (dir: string) => Promise<boolean | null>
+}
+
+const isMissingFsError = (error: unknown): boolean => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
+const MISSING_SOURCE_REASON = '源文件不存在，可能已被远程清理'
+
+const defaultDirExists = async (dir: string): Promise<boolean | null> => {
+  try {
+    const info = await stat(toFsPath(dir))
+    return info.isDirectory()
+  } catch (error) {
+    return isMissingFsError(error) ? false : null
+  }
 }
 
 const defaultCopyFs: CopyFs = {
@@ -177,6 +206,7 @@ const defaultCopyFs: CopyFs = {
   writeFile: (path, data) => writeFile(toFsPath(path), data, 'utf-8'),
   rename: (from, to) => rename(toFsPath(from), toFsPath(to)),
   rm: (path) => rm(toFsPath(path), { force: true }),
+  dirExists: defaultDirExists,
 }
 
 export interface CopyRunnerOptions {
@@ -242,6 +272,7 @@ export class CopyTaskRunner {
   private failedBytes = 0
   private sizeUnknown = 0
   private failures: CopyFailure[] = []
+  private missingSourceDirs = new Set<string>()
   private currentPath = ''
   /** 最近几秒的字节采样，用于实时网速 */
   private readonly speed = new SpeedMeter()
@@ -273,6 +304,8 @@ export class CopyTaskRunner {
       ...defaultCopyFs,
       ...options.fs,
       statFile: options.fs?.statFile ?? options.statFile,
+      // 测试注入内存 fs 且未显式提供 dirExists 时不做真实磁盘探测
+      dirExists: options.fs ? options.fs.dirExists : defaultCopyFs.dirExists,
     }
     this.concurrency = Math.max(
       1,
@@ -575,6 +608,10 @@ export class CopyTaskRunner {
         return
       }
 
+      // 历史记录恢复复制时，先按唯一源目录轻量抽检存在性：
+      // 若整批源目录均已被远程清理，直接中止并不建空目录；部分缺失则跳过对应目录的无谓 copyFile。
+      await this.verifySourceDirs()
+
       // 先量一遍源文件大小：后面的总大小、吞吐与字节 ETA 都靠它。
       // stat 失败不影响复制，只是该文件按大小未知处理。
       await this.measurePlan()
@@ -660,6 +697,35 @@ export class CopyTaskRunner {
       skipped: this.plan.filter((item) => item.action === 'skip').length,
       renamed: this.plan.filter((item) => item.renamed).length,
     })
+  }
+
+  /**
+   * 按唯一源目录做轻量存在性检查：
+   * - 全部目录明确 ENOENT：直接中止复制并提示重新扫描（不建空目录、不写清单）；
+   * - 部分目录明确 ENOENT：记入 `missingSourceDirs`，后续 copyOne 直接记失败并跳过无谓 SMB 往返。
+   */
+  private async verifySourceDirs(): Promise<void> {
+    this.missingSourceDirs.clear()
+    const checkDir = this.fs.dirExists
+    if (!checkDir) return
+
+    const work = this.plan.filter((item) => item.action === 'copy')
+    if (!work.length) return
+
+    const uniqueDirs = [...new Set(work.map((item) => dirname(item.from)))]
+    const missing = new Set<string>()
+
+    await this.pool(uniqueDirs, async (dir) => {
+      await this.checkpoint()
+      const exists = await checkDir(dir)
+      if (exists === false) missing.add(dir)
+    })
+
+    if (missing.size === uniqueDirs.length) {
+      throw new Error('远程源目录已被清理，请重新扫描后再试')
+    }
+
+    this.missingSourceDirs = missing
   }
 
   /**
@@ -809,6 +875,20 @@ export class CopyTaskRunner {
     this.currentPath = item.to
     const startedAt = Date.now()
 
+    // 源目录抽检已确认被清理：不再发无谓的 copyFile，也不触发并发降档
+    if (this.missingSourceDirs.has(dirname(item.from))) {
+      this.failedBytes += item.size ?? 0
+      this.failures.push({
+        path: item.image.path,
+        from: item.from,
+        to: item.to,
+        folder: item.folder,
+        reason: MISSING_SOURCE_REASON,
+      })
+      this.touch(item.to)
+      return
+    }
+
     try {
       await this.fs.copyFile(item.from, item.to)
 
@@ -835,6 +915,11 @@ export class CopyTaskRunner {
       // 但取消要立刻传播，不能被当成普通失败吞掉
       if (isAbortError(error)) throw error
 
+      const missing = isMissingFsError(error)
+      const reason = missing
+        ? MISSING_SOURCE_REASON
+        : ((error as Error)?.message ?? '未知错误')
+
       this.failedBytes += item.size ?? 0
       this.failures.push({
         path: item.image.path,
@@ -842,7 +927,7 @@ export class CopyTaskRunner {
         to: item.to,
         // 重试时靠它还原分组目录，不再从绝对路径反推
         folder: item.folder,
-        reason: (error as Error)?.message ?? '未知错误',
+        reason,
       })
 
       logger.warn('copy', 'copy.file.failed', {
@@ -851,12 +936,14 @@ export class CopyTaskRunner {
         to: item.to,
         bytes: item.size,
         ms: Date.now() - startedAt,
-        reason: (error as Error)?.message ?? '未知错误',
+        reason,
         error,
       })
 
-      // 失败率过高时降档：共享盘抖动下越并发越糟
-      this.gate.sample(true)
+      // 缺失源文件属于远程已清理而非网络拥塞，不计入并发降档样本
+      if (!missing) {
+        this.gate.sample(true)
+      }
     } finally {
       // 文件刚写完，把字节增量立刻记进窗口，网速不用等下一次心跳
       this.speed.value(Date.now(), this.copiedBytes)
@@ -881,9 +968,9 @@ export class CopyTaskRunner {
    * 复用 `utils/limiter`：AdaptiveGate 降档时调用 `setConcurrency` 立即生效，
    * 不必等到下一批；每领一项前先过 `checkpoint()`，暂停时立刻停止派发新项。
    */
-  private async pool(
-    items: PlanItem[],
-    worker: (item: PlanItem) => Promise<void>,
+  private async pool<T>(
+    items: T[],
+    worker: (item: T) => Promise<void>,
   ): Promise<void> {
     const running: Promise<void>[] = []
 

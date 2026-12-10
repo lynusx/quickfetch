@@ -1,6 +1,6 @@
 # QuickFetch（秒取）
 
-RCA EL、力禧特EL、利珀PL、森标 AOI 图片拷贝与 Excel 解析工具，基于 Electron + React + Mantine 的桌面应用（Windows x64）。
+面向内部全工序的缺陷图片批量抓取与 Excel 数据解析桌面工具，基于 Electron + React + Mantine（Windows x64）。
 
 ## 开发启动
 
@@ -8,9 +8,15 @@ RCA EL、力禧特EL、利珀PL、森标 AOI 图片拷贝与 Excel 解析工具�
 
 ```bash
 pnpm install
-pnpm dev            # electron-vite 起渲染层 dev server 并拉起 Electron
+pnpm dev            # electron-vite 起渲染层 dev server 并拉起 Electron（默认放行网络前置守卫）
+pnpm dev:pda        # 模拟连接 JA-PDA 质量专用内网（等价于 pnpm dev --wifi=JA-PDA）
+pnpm dev:pc         # 模拟连接 JA-PC 办公网络（等价于 pnpm dev --wifi=JA-PC）
+pnpm dev:wired      # 模拟有线办公网络（等价于 pnpm dev --wifi=wired）
+pnpm dev:offline    # 模拟断网环境（等价于 pnpm dev --wifi=offline）
 pnpm start          # 预览上一次 pnpm build 的产物（改完源码需重新 build）
 ```
+
+> 开发环境默认不拦截网络前置守卫；需要本地联调网络切换拦截弹窗时，可使用上述快捷命令或直接传入 `--wifi=<值>`（如 `pnpm dev --wifi=JA-PDA`、`pnpm dev --wifi=wired`）。生产包（Windows）忽略该参数，始终按本机真实联网状态与 WiFi 检测。
 
 常用校验命令：
 
@@ -98,8 +104,7 @@ chmod +x node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
 
 ### 现场运行排错（调试日志）
 
-在应用「设置页」开启**调试日志**（默认关闭，开启即生效），日志写入：
-`%APPDATA%\QuickFetch\logs\quickfetch-YYYY-MM-DD.log`（按天滚动，保留最近 7 天）。复现问题后可直接点设置页的「打开日志目录」取文件。
+`error` / `fatal` 级异常默认持续落盘；在应用「设置页」开启**调试日志**（默认关闭，开启即生效）后会额外记录 `warn` / `info` / `debug` 过程日志。日志写入 `%APPDATA%\QuickFetch\logs\YYYY-MM-DD.log`（按天滚动、单文件超过 20 MB 自动切分为 `YYYY-MM-DD.N.log`，保留最近 7 天）。复现问题后可直接点设置页的「打开日志目录」取文件。
 
 ## 构建与发版
 
@@ -136,7 +141,10 @@ git push origin v3.9.0
 
 ## 相关文档
 
-- [`docs/usage.md`](docs/usage.md)：设备目录规范、扫描与复制规则、性能档位与环境变量、历史记录、自动更新
+- [`GLOSSARY.md`](GLOSSARY.md)：领域术语表（品类、入口目录、网络环境、Excel 表头与统计块）
+- [`docs/adr/`](docs/adr/)：架构决策记录（ADR）
+- [`docs/scan-paths.md`](docs/scan-paths.md)：四大品类的扫描路径模板、共享探测与匹配规则
+- [`docs/usage.md`](docs/usage.md)：数据持久化、扫描与复制规则、性能档位与环境变量、历史记录、Excel 解析、自动更新
 - [`docs/architecture.md`](docs/architecture.md)：目录结构、架构约定、并发硬约束、Mantine v9 UI 约定
 - [`CHANGELOG.md`](CHANGELOG.md)：版本更新日志与编写格式
 - [`brand/brand-guidelines.md`](brand/brand-guidelines.md)：品牌标志源文件与视觉规范

@@ -61,6 +61,7 @@ interface NetworkMessageOptions {
   code?: string
   codeFallback?: string
   suffix?: string
+  category?: ScanCategory
 }
 
 export const networkFailureMessage = (
@@ -70,10 +71,13 @@ export const networkFailureMessage = (
   const head = options.quote ? `「${subject}」` : subject
   const connector = options.quote ? '' : ' '
   const code = options.code || options.codeFallback
+  const hint = options.category
+    ? networkHintFor(options.category)
+    : NETWORK_HINT
 
   return `${head}${connector}不可达${
     code ? `（${code}）` : ''
-  }，${NETWORK_HINT}${options.suffix ?? ''}`
+  }，${hint}${options.suffix ?? ''}`
 }
 
 interface AuthMessageOptions {
@@ -91,12 +95,12 @@ export const authFailureMessage = (
   const suffix = options.suffix ?? ''
 
   if (options.style === 'share-unreadable') {
-    return `${head} 的共享读不通，多半是未认证：${AUTH_HINT}${suffix}`
+    return `${head} 的共享读不通（可能未认证或未开放该共享）：${AUTH_HINT}${suffix}`
   }
 
   const connector = options.quote ? '' : ' '
 
-  return `${head}${connector}读取失败，多半是未认证：${AUTH_HINT}${suffix}`
+  return `${head}${connector}读取失败（可能未认证或未开放该共享）：${AUTH_HINT}${suffix}`
 }
 
 interface DeniedMessageOptions {
@@ -133,6 +137,7 @@ export interface PrefixFailureInput {
   statuses: DirReadStatus[]
   /** 断链发生在哪一层，原样写进 ResolveResult */
   layer: PrefixFailureLayer
+  category?: ScanCategory
   network: { subject: string; quote?: boolean; code?: string }
   auth: {
     subject: string
@@ -174,6 +179,7 @@ export const describePrefixFailure = (
       reason: networkFailureMessage(input.network.subject, {
         quote: input.network.quote,
         code: input.network.code,
+        category: input.category,
       }),
       brokenAt: input.layer,
       unreachable: 'network',
@@ -215,6 +221,7 @@ export interface LeafFailureInput {
   /** 展示给人看的路径或机台 */
   where: string
   brokenAt: NonNullable<ScanBranch['brokenAt']>
+  category?: ScanCategory
   /** 缺失层的期望名与实际子目录；有值时给出「下没有 X，实际存在 Y」 */
   detail?: { expected: string; actual: string[] }
   /** 前缀层目录名，用于「SaveImages 目录不存在」这类短文案 */
@@ -240,7 +247,7 @@ export interface LeafFailureResult {
 export const describeLeafFailure = (
   input: LeafFailureInput,
 ): LeafFailureResult => {
-  const { result, where, brokenAt, detail, baseName } = input
+  const { result, where, brokenAt, category, detail, baseName } = input
   const classified = classifyReadStatus(result.status)
   const code = result.code ?? result.error?.split('\n')[0]?.trim()
 
@@ -252,6 +259,7 @@ export const describeLeafFailure = (
         quote: true,
         code,
         codeFallback: '网络超时',
+        category,
       }),
       detail: code,
       networkSample: true,

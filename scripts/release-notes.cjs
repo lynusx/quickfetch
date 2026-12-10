@@ -25,21 +25,56 @@ const fail = (title, detail) => {
   process.exit(1)
 }
 
+const printHelp = () => {
+  console.log(
+    [
+      '用法: node scripts/release-notes.cjs --version <vX.Y.Z> [--ref <sha>] [--out <path>] [--check]',
+      '',
+      '选项:',
+      '  --version <v>   目标版本号（必填，支持 x.y.z 或 vX.Y.Z，支持 --version=v）',
+      '  --ref <sha>     从指定 git ref 读取 CHANGELOG.md（默认读取工作区文件）',
+      '  --out <path>    将提取的发布说明写入指定文件',
+      '  --check         仅校验章节是否存在且非空',
+      '  -h, --help      显示此帮助信息',
+    ].join('\n'),
+  )
+}
+
+const takeValue = (argv, index, flag) => {
+  const value = argv[index + 1]
+  if (!value || value.startsWith('-')) {
+    fail(`参数 ${flag} 缺少值。`)
+  }
+  return value
+}
+
 const parseArgs = (argv) => {
   const opts = { version: '', ref: '', out: '', check: false }
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
-    if (arg === '--version') {
-      opts.version = argv[++i] ?? ''
+    if (arg === '-h' || arg === '--help') {
+      printHelp()
+      process.exit(0)
+    } else if (arg === '--version') {
+      opts.version = takeValue(argv, i, '--version')
+      i += 1
+    } else if (arg.startsWith('--version=')) {
+      opts.version = arg.slice('--version='.length)
     } else if (arg === '--ref') {
-      opts.ref = argv[++i] ?? ''
+      opts.ref = takeValue(argv, i, '--ref')
+      i += 1
+    } else if (arg.startsWith('--ref=')) {
+      opts.ref = arg.slice('--ref='.length)
     } else if (arg === '--out') {
-      opts.out = argv[++i] ?? ''
+      opts.out = takeValue(argv, i, '--out')
+      i += 1
+    } else if (arg.startsWith('--out=')) {
+      opts.out = arg.slice('--out='.length)
     } else if (arg === '--check') {
       opts.check = true
     } else {
-      fail(`未知参数：${arg}`)
+      fail(`未知参数：${arg}（使用 --help 查看用法）`)
     }
   }
 

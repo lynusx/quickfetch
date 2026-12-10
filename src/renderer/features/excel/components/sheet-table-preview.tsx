@@ -146,8 +146,7 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
           style={{ flexShrink: 0 }}
         >
           <Text fz="xs" c="dimmed" className="tabular">
-            当前预览前 {rowLimit} 行，还有 {hiddenRowsCount}{' '}
-            行未显示（复制或导出时始终包含全量数据）
+            当前预览前 {rowLimit} 行，还有 {hiddenRowsCount} 行未显示
           </Text>
           <Group gap="xs">
             <Button

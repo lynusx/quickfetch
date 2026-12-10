@@ -6,6 +6,17 @@
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
+for (const arg of process.argv.slice(2)) {
+  if (arg === '-h' || arg === '--help') {
+    console.log(
+      '用法: node scripts/check-node.cjs\n\n校验当前 Node.js 版本是否满足 package.json 的 engines.node。',
+    )
+    process.exit(0)
+  }
+  console.error(`[check-node] 未知参数：${arg}（使用 --help 查看用法）`)
+  process.exit(1)
+}
+
 const manifest = readFileSync(join(__dirname, '..', 'package.json'), 'utf8')
 const required = JSON.parse(manifest).engines?.node
 const current = process.version.replace(/^v/, '')
