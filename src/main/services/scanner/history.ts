@@ -49,6 +49,22 @@ interface HistoryRecord {
   createdAt: number
   startedAt: number | null
   finishedAt: number | null
+  /** 已扣除暂停时长的净耗时；老历史缺失时回落到 finishedAt - startedAt */
+  elapsedMs?: number
+}
+
+const isSafeId = (id: string): boolean =>
+  id.length > 0 && !/[\\/]/.test(id) && !id.includes('..')
+
+const resolveElapsedMs = (record: HistoryRecord): number => {
+  if (typeof record.elapsedMs === 'number' && Number.isFinite(record.elapsedMs)) {
+    return Math.max(0, record.elapsedMs)
+  }
+  return Math.max(
+    0,
+    (record.finishedAt ?? record.createdAt) -
+      (record.startedAt ?? record.createdAt),
+  )
 }
 
 const isRecord = (value: unknown): value is HistoryRecord => {
@@ -92,9 +108,7 @@ const toItem = (record: HistoryRecord): ScanHistoryItem => ({
   totalImages: record.images.length,
   hitMachines: record.branches.filter((branch) => branch.images > 0).length,
   machineCount: record.branches.length,
-  elapsedMs:
-    (record.finishedAt ?? record.createdAt) -
-    (record.startedAt ?? record.createdAt),
+  elapsedMs: resolveElapsedMs(record),
   createdAt: record.createdAt,
   finishedAt: record.finishedAt,
   diagnosed: record.branches.some((branch) => branch.status !== 'skipped'),
@@ -119,9 +133,7 @@ export const toTask = (record: HistoryRecord): ScanTask => ({
   finishedAt: record.finishedAt,
   totalImages: record.images.length,
   preview: record.images.slice(0, PREVIEW_LIMIT),
-  elapsedMs:
-    (record.finishedAt ?? record.createdAt) -
-    (record.startedAt ?? record.createdAt),
+  elapsedMs: resolveElapsedMs(record),
 })
 
 export interface HistoryStore {
@@ -155,6 +167,7 @@ export const createHistoryStore = (dir: string): HistoryStore => {
   }
 
   const readSummary = async (id: string): Promise<ScanHistoryItem | null> => {
+    if (!isSafeId(id)) return null
     try {
       const raw = await readFile(toFsPath(summaryPath(id)), 'utf-8')
       const parsed: unknown = JSON.parse(raw)
@@ -224,6 +237,7 @@ export const createHistoryStore = (dir: string): HistoryStore => {
       // 中断的任务没有结束时间，用落盘这一刻补齐：
       // 恢复后的「耗时」显示的是从开跑到关软件实际花了多久
       finishedAt: task.finishedAt ?? (interrupted ? Date.now() : null),
+      elapsedMs: Math.max(0, task.elapsedMs),
     }
 
     await ensureDir()
@@ -317,6 +331,7 @@ export const createHistoryStore = (dir: string): HistoryStore => {
   }
 
   const readRecord = async (id: string): Promise<HistoryRecord | null> => {
+    if (!isSafeId(id)) return null
     try {
       const raw = await readFile(toFsPath(recordPath(id)), 'utf-8')
       const parsed: unknown = JSON.parse(raw)
@@ -331,6 +346,7 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     id: string,
     rawName: string,
   ): Promise<boolean> => {
+    if (!isSafeId(id)) return false
     const existing = await readRecord(id)
     if (!existing) return false
 
@@ -354,6 +370,7 @@ export const createHistoryStore = (dir: string): HistoryStore => {
   }
 
   const deleteRecord = async (id: string): Promise<void> => {
+    if (!isSafeId(id)) return
     await rm(toFsPath(recordPath(id)), { force: true })
     await rm(toFsPath(summaryPath(id)), { force: true })
     // 同时清掉该记录可能残留的临时文件（匹配 <id>.json.*.tmp 与 summary.*.tmp）

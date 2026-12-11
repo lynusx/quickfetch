@@ -122,10 +122,12 @@ export const selectCategoryError =
   }): string | null =>
     state.categoryErrors[category] ?? null
 
+const EMPTY_ENV_OVERRIDES: PreferenceKey[] = []
+
 /** 被环境变量接管、设置页里改了也不生效的项 */
 export const selectEnvOverrides = (state: {
   settings: AppSettings | null
-}): PreferenceKey[] => state.settings?.envOverrides ?? []
+}): PreferenceKey[] => state.settings?.envOverrides ?? EMPTY_ENV_OVERRIDES
 
 const sameStringArray = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((item, index) => item === b[index])

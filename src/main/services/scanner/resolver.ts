@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { join, normalize, relative } from 'node:path'
 
 import type {
   AoiImageKind,
@@ -121,19 +121,25 @@ const candidateFailureStatuses = (
   candidates: readonly { rootStatus: DirReadStatus; status: DirReadStatus }[],
 ): DirReadStatus[] => {
   const opened = candidates.filter((item) => item.rootStatus === 'ok')
-  return opened.length
-    ? opened.map((item) => item.status)
-    : candidates.map((item) => item.rootStatus)
+  if (!opened.length) return candidates.map((item) => item.rootStatus)
+
+  // 同主机任一共享根已读通 → 仅过滤其余不存在候选的 unreadable（UNKNOWN），
+  // 保留 unreachable（超时）与 denied（权限不足），避免把瞬时超时误写成 share: ''。
+  return [
+    ...opened.map((item) => item.status),
+    ...candidates
+      .filter(
+        (item) => item.rootStatus !== 'ok' && item.rootStatus !== 'unreadable',
+      )
+      .map((item) => item.rootStatus),
+  ]
 }
 
-/** 取绝对路径相对某个前缀的层级，分隔符统一成 / */
+/** 取绝对路径相对某个前缀的层级，分隔符统一成 /；使用 normalize/relative 避免重复或尾随斜杠截断机台名 */
 const tailOf = (base: string, full: string): string[] => {
-  const rest = full
-    .slice(base.length)
-    .split(/[\\/]+/)
-    .filter(Boolean)
-
-  return rest
+  const rel = relative(normalize(base), normalize(full))
+  if (!rel || rel === '.') return []
+  return rel.split(/[\\/]+/).filter((part) => Boolean(part) && part !== '..')
 }
 
 /** EL：单一根目录 + 固定工序层，机台是根目录下的子目录 */

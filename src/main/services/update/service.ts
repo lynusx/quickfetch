@@ -4,6 +4,7 @@ import { autoUpdater } from 'electron-updater'
 import type { AppPreferences, UpdateState } from '../../../shared/ipc'
 import { IPC_EVENTS } from '../../../shared/ipc'
 import { onActivityChange } from '../../utils/activity'
+import { checkCategoryNetwork } from '../../utils/networkEnv'
 import { logger } from '../log'
 import { flushScanPersistence } from '../scanner/registry'
 import { flushSettingsWrites } from '../settings'
@@ -115,7 +116,6 @@ const scheduleAutoCheck = (): void => {
   autoCheckTimer = setTimeout(() => {
     autoCheckTimer = null
     if (startupAutoCheckAttempted) return
-    startupAutoCheckAttempted = true
     void checkForUpdates({ manual: false })
   }, AUTO_CHECK_DELAY_MS)
 
@@ -136,10 +136,18 @@ const attachUpdaterListeners = (): void => {
       logger.info('update', 'updater.info', { message: String(message ?? '') }),
     warn: (message?: unknown) =>
       logger.warn('update', 'updater.warn', { message: String(message ?? '') }),
-    error: (message?: unknown) =>
+    error: (message?: unknown) => {
+      // 检查重试循环内的瞬时网络超时由外层统一决定最终等级，避免关闭调试日志时误落盘 ERROR
+      if (state.phase === 'checking') {
+        logger.warn('update', 'updater.error', {
+          message: String(message ?? ''),
+        })
+        return
+      }
       logger.error('update', 'updater.error', {
         message: String(message ?? ''),
-      }),
+      })
+    },
     debug: (message?: unknown) =>
       logger.debug('update', 'updater.debug', {
         message: String(message ?? ''),
@@ -299,6 +307,24 @@ export const applyUpdatePreferences = (next: AppPreferences): void => {
 
 export const getUpdateState = (): UpdateState => state
 
+/**
+ * 若此前启动时因处于 JA-PDA 隔离内网跳过了自动检查，
+ * 当后续检测到设备切回办公网（如 EL 网络守卫放行）时补触发一次后台自动检查。
+ */
+export const triggerDeferredAutoCheckIfNeeded = (): void => {
+  if (
+    startupAutoCheckAttempted ||
+    !app.isPackaged ||
+    installing ||
+    preferences?.updateAutoCheckEnabled !== true ||
+    state.phase !== 'idle'
+  ) {
+    return
+  }
+
+  void checkForUpdates({ manual: false })
+}
+
 export const isInstallingUpdate = (): boolean => installing
 
 export const checkForUpdates = async (
@@ -324,14 +350,29 @@ export const checkForUpdates = async (
 
   clearAutoCheck()
 
+  const manual = options.manual === true
+
+  if (!manual) {
+    // 质量专用内网（JA-PDA）物理隔离无外网：后台自动检查静默跳过，保留待检查标记以便切回办公网时补检
+    const officeNet = await checkCategoryNetwork('el').catch(() => null)
+    if (officeNet && !officeNet.ok) {
+      logger.info('update', 'update.check.skipped-network', {
+        reason: officeNet.reason,
+        wifiSsid: officeNet.wifiSsid,
+      })
+      return state
+    }
+    startupAutoCheckAttempted = true
+  }
+
   state = reduceUpdateState(state, {
     type: 'check-started',
-    manual: options.manual === true,
+    manual,
     at: Date.now(),
   })
   broadcast()
   logger.info('update', 'update.check.start', {
-    manual: options.manual === true,
+    manual,
   })
 
   try {
@@ -488,6 +529,11 @@ export const installUpdate = async (): Promise<UpdateState> => {
     return state
   }
 
+  // 在异步 flush 前立即加锁并切态，消除 3 秒窗口内的重入与任务抢跑 TOCTOU
+  installing = true
+  state = reduceUpdateState(state, { type: 'install-started' })
+  broadcast()
+
   // 安装会直接退出进程：等历史落盘与设置写队列收尾，最多 3 秒
   await Promise.race([
     Promise.all([flushScanPersistence(3000), flushSettingsWrites()]),
@@ -498,10 +544,6 @@ export const installUpdate = async (): Promise<UpdateState> => {
     version: state.availableVersion,
   })
   await logger.flush().catch(() => undefined)
-
-  installing = true
-  state = reduceUpdateState(state, { type: 'install-started' })
-  broadcast()
 
   setTimeout(() => {
     try {

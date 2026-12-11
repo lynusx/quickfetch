@@ -728,4 +728,30 @@ describe('Excel 预览管线与导出', () => {
     assert.equal(ws.getColumn(3).width, 2.5)
     assert.ok((ws.getColumn(1).width ?? 0) >= 20)
   })
+
+  it('ExcelJS 读取: 超链接非字符串值不丢且裁剪末尾带格式空白行列', async () => {
+    const ExcelJS = (await import('exceljs')).default
+    const { readExcelBuffer } =
+      await import('../../src/main/services/excel/read')
+
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('Test')
+    ws.getCell('A1').value = {
+      text: { richText: [{ text: 'WAFER-' }, { text: '001' }] } as unknown as string,
+      hyperlink: 'https://example.com',
+    }
+    ws.getCell('B1').value = {
+      text: 12345 as unknown as string,
+      hyperlink: 'https://example.com/12345',
+    }
+    // 模拟用户给第 50 行加了背景色但无内容，不应撑大输出矩阵
+    ws.getCell('A50').font = { bold: true }
+
+    const buf = await wb.xlsx.writeBuffer()
+    const sheets = await readExcelBuffer(Buffer.from(buf))
+    assert.equal(sheets.length, 1)
+    assert.equal(sheets[0].rowCount, 1)
+    assert.equal(sheets[0].colCount, 2)
+    assert.deepEqual(sheets[0].data, [['WAFER-001', '12345']])
+  })
 })

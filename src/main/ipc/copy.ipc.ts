@@ -16,7 +16,6 @@ import {
 import { getArchive } from '../services/scanner'
 import { readSettings } from '../services/settings'
 import { checkCategoryNetwork } from '../utils/networkEnv'
-import { toFsPath } from '../utils/pathx'
 import { handle } from './handle'
 
 const requireCopyRunner = (copyId: string) => {
@@ -106,7 +105,8 @@ export const registerCopyIpc = (): void => {
   handle(
     'revealCopyTarget',
     async (_event, targetDir: string): Promise<string | null> => {
-      const result = await shell.openPath(toFsPath(targetDir))
+      // shell.openPath 调 Windows Explorer，不接受 \\?\ 设备前缀，传入常规路径
+      const result = await shell.openPath(targetDir)
       return result ? result : null
     },
   )

@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import {
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -16,6 +17,8 @@ import type {
 } from '../../../shared/ipc'
 import { resolveSessionDataDir } from '../../utils/runtimePaths'
 import { logger } from '../log'
+import { flushScanPersistence } from '../scanner/registry'
+import { flushSettingsWrites } from '../settings'
 import { getUpdateState, isInstallingUpdate } from '../update'
 import { getTaskBlock } from '../update/taskGate'
 
@@ -154,6 +157,7 @@ export const writePendingCleanupMarker = (
   userDataDir: string,
   mode: StorageCleanupMode,
 ): void => {
+  mkdirSync(userDataDir, { recursive: true })
   const markerPath = join(userDataDir, PENDING_CLEANUP_FILE)
   writeFileSync(
     markerPath,
@@ -257,6 +261,8 @@ export const getStorageUsage = (): Promise<StorageUsage> =>
 export const cleanupStorageAndRelaunch = async (
   mode: StorageCleanupMode,
 ): Promise<StorageCleanupResult> => {
+  if (relaunchingForCleanup) return { ok: true }
+
   const taskBlock = getTaskBlock()
   if (taskBlock.blocked) {
     return {
@@ -275,6 +281,16 @@ export const cleanupStorageAndRelaunch = async (
     }
   }
 
+  relaunchingForCleanup = true
+
+  // 「清理缓存」承诺保留历史与配置，退出前先等在途写盘收尾，避免 .tmp 残片被启动清理误删
+  if (mode === 'cache') {
+    await Promise.race([
+      Promise.all([flushScanPersistence(3000), flushSettingsWrites()]),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+    ]).catch(() => undefined)
+  }
+
   const dirs = resolveStorageDirs()
   logger.info('storage', 'storage.cleanup.scheduled', {
     mode,
@@ -284,7 +300,6 @@ export const cleanupStorageAndRelaunch = async (
   })
 
   writePendingCleanupMarker(dirs.userDataDir, mode)
-  relaunchingForCleanup = true
   await logger.close(500).catch(() => undefined)
 
   // 延迟 150ms 确保 IPC 返回值先送达渲染层，再直接 exit(0) 避免与新进程竞争单实例锁

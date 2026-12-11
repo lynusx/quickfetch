@@ -89,6 +89,18 @@ export const createTask = (
   params: ScanTaskParams,
   context: TaskContext,
 ): ScanTask => {
+  // 互斥检查必须在入表前完成：若在 startTask 才抛错，新建的 pending runner
+  // 会永久滞留在 TaskTable（非终态永不淘汰），导致后续所有品类扫描永久死锁。
+  const active = tasks.values().find((item) => isActive(item.getStatus()))
+
+  if (active) {
+    throw new Error(
+      `已有扫描任务在进行（${normalizeScanCategory(
+        active.params.category,
+      )}），请先完成或取消`,
+    )
+  }
+
   // 建任务入口是实时路径的唯一归一化点：之后的广播、历史与 store 都读这里
   const normalized: ScanTaskParams = {
     ...params,

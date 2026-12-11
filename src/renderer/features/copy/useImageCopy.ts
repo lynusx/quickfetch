@@ -3,7 +3,7 @@ import { useDebouncedCallback } from '@mantine/hooks'
 import { useShallow } from 'zustand/react/shallow'
 
 import type { CopyTask, ScanCategory, ScanTask } from '@shared/ipc'
-import { isFinalCopyStatus } from '@shared/ipc'
+import { canCopyScanStatus, isFinalCopyStatus } from '@shared/ipc'
 import { ensureCategoryNetwork } from '@/features/scan/networkGuardStore'
 import { scanStoreOf } from '@/features/scan/stores/scanStore'
 import { selectPreferences, useSettingsStore } from '@/features/settings'
@@ -196,7 +196,13 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
   const refreshPreview = useCallback(async () => {
     const seq = (previewSeq.current += 1)
 
-    if (!task || !machineStats.length || !machines.length) {
+    // 扫描进行中/暂停/失败时禁止触发 copy:preview，避免高频进度刷新引发上百次 netsh 子进程检测
+    if (
+      !task ||
+      !canCopyScanStatus(task.status) ||
+      !machineStats.length ||
+      !machines.length
+    ) {
       setPreview(null)
       setPreviewing(false)
       return

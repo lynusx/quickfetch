@@ -1,3 +1,4 @@
+import type { ExcelSheetData } from '@shared/ipc'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -196,6 +197,8 @@ interface SheetFilterPanelProps {
   onExpandedChange: (expanded: boolean) => void
 }
 
+const EMPTY_SHEETS: ExcelSheetData[] = []
+
 /**
  * 工作表筛选栏（对齐扫描页「扫描范围」：单 Panel + 收起摘要头 + 自适应多列网格）。
  */
@@ -203,7 +206,7 @@ const SheetFilterPanel = ({
   expanded,
   onExpandedChange,
 }: SheetFilterPanelProps) => {
-  const sheets = useExcelStore((state) => state.file?.sheets ?? [])
+  const sheets = useExcelStore((state) => state.file?.sheets ?? EMPTY_SHEETS)
   const hasProcessStructure = useExcelStore(
     (state) => state.hasProcessStructure,
   )

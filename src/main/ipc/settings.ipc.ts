@@ -17,6 +17,7 @@ import {
   setupEntryRoot,
 } from '../services/settings'
 import { checkCategoryNetwork } from '../utils/networkEnv'
+import { triggerDeferredAutoCheckIfNeeded } from '../services/update'
 import { handle } from './handle'
 import { getParentWindow } from './window'
 
@@ -44,7 +45,7 @@ export const registerSettingsIpc = (): void => {
 
       const path = result.filePaths[0]
 
-      return { path, name: basename(path) }
+      return { path, name: basename(path) || path }
     },
   )
 
@@ -86,7 +87,11 @@ export const registerSettingsIpc = (): void => {
     reprobeCategoryShares(category, keys),
   )
 
-  handle('checkNetwork', (_event, category: ScanCategory) =>
-    checkCategoryNetwork(category),
-  )
+  handle('checkNetwork', async (_event, category: ScanCategory) => {
+    const result = await checkCategoryNetwork(category)
+    if (category === 'el' && result.ok) {
+      triggerDeferredAutoCheckIfNeeded()
+    }
+    return result
+  })
 }

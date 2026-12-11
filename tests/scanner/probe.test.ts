@@ -743,4 +743,43 @@ describe('resolver read seam', () => {
     const probed = await probePlShare(host, '3A', '东区', '20261209', reader)
     assert.equal(probed, null)
   })
+
+  it('resolver: 某候选共享根可读但另一候选根超时时，不落盘 share: ""', async () => {
+    const host = '\\\\10.0.0.8'
+    const persisted: Array<string | null> = []
+
+    const reader = async (path: string) => {
+      const p = asPosix(path).replace(/\/+$/, '')
+      if (p.endsWith('/el')) return result('ok', ['other'])
+      if (p.endsWith('/el/A-01-B')) return result('missing')
+      if (p.endsWith('/SaveImages')) return result('unreachable')
+      return result('unreachable')
+    }
+
+    const resolver = createLxtResolver({
+      hosts: new Map([['东区/3A', host]]),
+      shares: new Map<string, ShareState<LxtShare>>([['东区/3A', null]]),
+      date: '20261210',
+      onShare: (_machine, share) => persisted.push(share),
+      read: reader,
+    })
+
+    const resolved = await resolver.resolve('东区/3A')
+    assert.equal(resolved.ok, false)
+    assert.equal(resolved.unreachable, 'network')
+    assert.deepEqual(persisted, [], '另一候选根超时时不得把 share 永久写成空串')
+  })
+
+  it('resolver: EL 未规范化 entryRoot（含重复/尾随斜杠）不截断机台名', async () => {
+    const { createElResolver } =
+      await import('../../src/main/services/scanner/resolver')
+    const root = '/tmp/el-share//DC//'
+    const resolver = createElResolver(root, 'EL')
+    const segs = resolver.segments(
+      'A03-B',
+      '/tmp/el-share/DC/A03-B/EL/20261210/白班/19/NG_脏污_B',
+    )
+    assert.equal(segs[0], 'A03-B')
+    assert.equal(segs[1], 'EL')
+  })
 })

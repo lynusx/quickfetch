@@ -20,12 +20,13 @@ const EXCEL_MIME_TYPES = [MIME_TYPES.xlsx]
  * 整个区域同时支持点击弹窗选文件、拖拽上传与键盘 Enter/Space 触发。
  */
 const ExcelUploadZone = () => {
-  const { uploadError, uploadFile, pickFile } = useExcelUpload()
+  const { isProcess, uploadError, uploadFile, pickFile } = useExcelUpload()
 
   return (
     <Box className={classes.uploadStage}>
       <Stack gap={0} className={classes.uploadCard}>
         <Dropzone
+          loading={isProcess}
           accept={EXCEL_MIME_TYPES}
           multiple={false}
           activateOnClick={false}

@@ -123,6 +123,7 @@ export const useScanTask = ({
       .then((latest) => {
         if (
           latest &&
+          store.getState().task?.id === current.id &&
           normalizeScanCategory(latest.params.category) === category
         ) {
           store.getState().setTask(latest)
