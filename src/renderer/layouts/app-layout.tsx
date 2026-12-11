@@ -31,8 +31,8 @@ const clampExpandedWidth = (value: number): number => {
  * - Navbar 无右分割线，与顶栏、右侧标题区共用 --app-shell-bg；
  * - 内容区左边框支持 hover 高亮与 64px ~ 360px 全程 1:1 连续跟手拖拽（不响应双击重置）：
  *   宽度 <= 100px 时文字平滑淡出为纯图标态，若在 < 100px 区间松手则带 180ms 过渡轻收拢到 64px，拖拽松手时记忆自定义宽度；
- * - 单击侧边栏左上角图标或按 Ctrl/Cmd + B 切换折叠态，展开时重置为默认 220px，宽度与折叠态均持久化到 localStorage；
- * - Main 占满剩余视口高度，切页时由 PageTransitionOutlet 控制淡出淡入，侧边栏保持稳定不闪烁。
+ * - 单击侧边栏左上角图标或按 Ctrl/Cmd + B 切换折叠态，展开时重置为默认 220px，宽度与折叠态均持久化到 settings.json；
+ * - Main 占满剩余视口高度，切页时由 PageShell 的 React <ViewTransition> 控制淡出淡入，侧边栏保持稳定不闪烁。
  */
 const LayoutPage = () => {
   const hydrated = useSettingsStore((state) => state.settings !== null)

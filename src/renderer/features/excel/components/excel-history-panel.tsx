@@ -20,8 +20,9 @@ import {
 import { useDisclosure } from '@mantine/hooks'
 
 import { ConfirmModal } from '@/components/confirm-modal'
-import { HistoryRenameInput, historyClasses } from '@/features/history'
-import { useSettingsStore } from '@/features/settings'
+import { HistoryRenameInput } from '@/features/history/history-rename-input'
+import historyClasses from '@/features/history/history.module.css'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import { useToast } from '@/hooks/useToast'
 import { toErrorMessage } from '@/utils/error'
 import { DEFAULT_HISTORY_LIMIT } from '@shared/historyLimit'

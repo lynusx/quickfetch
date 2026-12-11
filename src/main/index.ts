@@ -379,7 +379,10 @@ if (!hasSingleInstanceLock) {
       setTimeout(resolve, 3000)
     })
 
-    void Promise.race([persistUnfinished(), timeout])
+    void Promise.race([
+      Promise.all([persistUnfinished(), getExcelHistoryStore().flush()]),
+      timeout,
+    ])
       .catch((error: unknown) => {
         console.error('退出前保存扫描历史失败:', error)
         logger.error('app', 'persist-unfinished.failed', { error })

@@ -3,7 +3,7 @@ import { Box, Transition } from '@mantine/core'
 
 import { HelpTip } from '@/components/help-tip/help-tip'
 import { PageShell } from '@/components/page-shell/page-shell'
-import { useSettingsStore } from '@/features/settings'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import ExcelHistoryPanel from './components/excel-history-panel'
 import ExcelUploadZone from './components/excel-upload-zone'
 import ExcelViewer from './components/excel-viewer'

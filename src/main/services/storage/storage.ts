@@ -16,6 +16,7 @@ import type {
   StorageUsage,
 } from '../../../shared/ipc'
 import { resolveSessionDataDir } from '../../utils/runtimePaths'
+import { getExcelHistoryStore } from '../excel'
 import { logger } from '../log'
 import { flushScanPersistence } from '../scanner/registry'
 import { flushSettingsWrites } from '../settings'
@@ -311,7 +312,11 @@ export const cleanupStorageAndRelaunch = async (
   // 「清理缓存」承诺保留历史与配置，退出前先等在途写盘收尾，避免 .tmp 残片被启动清理误删
   if (mode === 'cache') {
     await Promise.race([
-      Promise.all([flushScanPersistence(3000), flushSettingsWrites()]),
+      Promise.all([
+        flushScanPersistence(3000),
+        getExcelHistoryStore().flush(),
+        flushSettingsWrites(),
+      ]),
       new Promise<void>((resolve) => setTimeout(resolve, 3000)),
     ]).catch(() => undefined)
   }

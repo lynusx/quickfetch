@@ -111,25 +111,51 @@ const EMPTY_CATEGORY: CategoryConfig<never> = {
   typeGroups: {},
 }
 
-export const selectCategoryConfig =
-  <K extends ScanCategory>(category: K) =>
-  (state: { settings: AppSettings | null }): AppSettings['categories'][K] =>
-    (state.settings?.categories[category] ??
-      EMPTY_CATEGORY) as AppSettings['categories'][K]
+const CATEGORY_CONFIG_SELECTORS: {
+  [K in ScanCategory]: (state: {
+    settings: AppSettings | null
+  }) => AppSettings['categories'][K]
+} = {
+  el: (state) => state.settings?.categories.el ?? EMPTY_CATEGORY,
+  lxt: (state) => state.settings?.categories.lxt ?? EMPTY_CATEGORY,
+  pl: (state) => state.settings?.categories.pl ?? EMPTY_CATEGORY,
+  aoi: (state) => state.settings?.categories.aoi ?? EMPTY_CATEGORY,
+}
 
-export const selectCategoryError =
-  (category: ScanCategory) =>
+export const selectCategoryConfig = <K extends ScanCategory>(
+  category: K,
+): ((state: { settings: AppSettings | null }) => AppSettings['categories'][K]) =>
+  CATEGORY_CONFIG_SELECTORS[category]
+
+const CATEGORY_ERROR_SELECTORS: Record<
+  ScanCategory,
   (state: {
     categoryErrors: Partial<Record<ScanCategory, string | null>>
-  }): string | null =>
-    state.categoryErrors[category] ?? null
+  }) => string | null
+> = {
+  el: (state) => state.categoryErrors.el ?? null,
+  lxt: (state) => state.categoryErrors.lxt ?? null,
+  pl: (state) => state.categoryErrors.pl ?? null,
+  aoi: (state) => state.categoryErrors.aoi ?? null,
+}
 
-export const selectCategorySaving =
-  (category: ScanCategory) =>
+export const selectCategoryError = (category: ScanCategory) =>
+  CATEGORY_ERROR_SELECTORS[category]
+
+const CATEGORY_SAVING_SELECTORS: Record<
+  ScanCategory,
   (state: {
     categorySaving: Partial<Record<ScanCategory, boolean>>
-  }): boolean =>
-    Boolean(state.categorySaving[category])
+  }) => boolean
+> = {
+  el: (state) => Boolean(state.categorySaving.el),
+  lxt: (state) => Boolean(state.categorySaving.lxt),
+  pl: (state) => Boolean(state.categorySaving.pl),
+  aoi: (state) => Boolean(state.categorySaving.aoi),
+}
+
+export const selectCategorySaving = (category: ScanCategory) =>
+  CATEGORY_SAVING_SELECTORS[category]
 
 const EMPTY_ENV_OVERRIDES: PreferenceKey[] = []
 

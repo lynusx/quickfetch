@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 
 import { useToast } from '@/hooks/useToast'
-import { useSettingsStore } from '@/features/settings'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import { scanScopeOf } from '../scanScope'
 import { scanStoreOf } from '../stores/scanStore'
 import type { ScanCategory, ScanHistoryItem } from '@shared/ipc'

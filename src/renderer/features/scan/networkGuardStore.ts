@@ -74,7 +74,7 @@ export const useNetworkGuardStore = create<NetworkGuardState>((set) => ({
  * 执行指定品类的前置网络校验（见 ADR-0001）。
  * 不满足条件时弹出提示弹窗并返回 false，由调用方拦截后续动作。
  */
-export const ensureCategoryNetwork = async (
+const ensureCategoryNetwork = async (
   category: ScanCategory,
 ): Promise<boolean> => {
   const checkNetwork = window.electronAPI?.checkNetwork

@@ -5,6 +5,7 @@ import type { AppPreferences, UpdateState } from '../../../shared/ipc'
 import { IPC_EVENTS } from '../../../shared/ipc'
 import { onActivityChange } from '../../utils/activity'
 import { checkCategoryNetwork } from '../../utils/networkEnv'
+import { getExcelHistoryStore } from '../excel'
 import { logger } from '../log'
 import { flushScanPersistence } from '../scanner/registry'
 import { flushSettingsWrites } from '../settings'
@@ -534,9 +535,13 @@ export const installUpdate = async (): Promise<UpdateState> => {
   state = reduceUpdateState(state, { type: 'install-started' })
   broadcast()
 
-  // 安装会直接退出进程：等历史落盘与设置写队列收尾，最多 3 秒
+  // 安装会直接退出进程：等扫描历史、Excel 历史与设置写队列收尾，最多 3 秒
   await Promise.race([
-    Promise.all([flushScanPersistence(3000), flushSettingsWrites()]),
+    Promise.all([
+      flushScanPersistence(3000),
+      getExcelHistoryStore().flush(),
+      flushSettingsWrites(),
+    ]),
     delay(3000),
   ]).catch(() => undefined)
 

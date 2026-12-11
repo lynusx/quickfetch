@@ -11,8 +11,8 @@ import {
   SCAN_CATEGORY_LABEL,
   normalizeScanCategory,
 } from '@shared/scanCategories'
-import { useSettingsStore } from '@/features/settings'
-import { ensureCategoryNetwork } from '../networkGuardStore'
+import { useSettingsStore } from '@/features/settings/settingsStore'
+import { guardCategoryAction } from '../networkGuardStore'
 import {
   scanStoreOf,
   useAoiScanStore,
@@ -140,7 +140,7 @@ export const useScanTask = ({
   }, [category, store])
 
   const start = useCallback(async () => {
-    if (!(await ensureCategoryNetwork(category))) return
+    if (!(await guardCategoryAction(category, 'scan'))) return
 
     setError(null)
     setCreating(true)
@@ -191,7 +191,7 @@ export const useScanTask = ({
   )
 
   const resume = useCallback(async () => {
-    if (!(await ensureCategoryNetwork(category))) return
+    if (!(await guardCategoryAction(category, 'scan'))) return
     await runControl((id) => window.electronAPI.resumeScanTask(id), '继续')
   }, [category, runControl])
 

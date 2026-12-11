@@ -12,7 +12,10 @@ import { DatePickerInput } from '@mantine/dates'
 
 import { Field } from '@/components/field'
 import { treeSelectClasses } from '@/components/tree-select'
-import { selectCategoryError, useSettingsStore } from '@/features/settings'
+import {
+  selectCategoryError,
+  useSettingsStore,
+} from '@/features/settings/settingsStore'
 import type { AoiImageKind, ScanCategory } from '@shared/ipc'
 import { AOI_IMAGE_DIRS, PL_LEVELS } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'

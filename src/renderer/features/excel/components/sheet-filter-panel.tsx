@@ -35,7 +35,10 @@ import {
   useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
-import { selectPreferences, useSettingsStore } from '@/features/settings'
+import {
+  selectPreferences,
+  useSettingsStore,
+} from '@/features/settings/settingsStore'
 import {
   DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE,
   DEFAULT_EXCEL_VERTICAL_GROUP_SIZE,

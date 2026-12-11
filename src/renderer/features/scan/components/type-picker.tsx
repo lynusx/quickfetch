@@ -27,7 +27,7 @@ import {
   useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
-import { useSettingsStore } from '@/features/settings'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import type { ScanCategory } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 

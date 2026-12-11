@@ -20,7 +20,7 @@ import {
 import { useDisclosure } from '@mantine/hooks'
 
 import { ConfirmModal } from '@/components/confirm-modal'
-import { useSettingsStore } from '@/features/settings'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import { DEFAULT_HISTORY_LIMIT } from '@shared/historyLimit'
 import { AOI_IMAGE_DIRS, DEFAULT_AOI_IMAGE_KIND } from '@shared/ipc'
 import type { ScanCategory, ScanHistoryItem, ScanTaskStatus } from '@shared/ipc'
