@@ -112,8 +112,7 @@ export const registerExcelIpc = (): void => {
       (await readSettings().catch(() => null))?.excelHistoryLimit ??
       DEFAULT_HISTORY_LIMIT
 
-    await store.saveRecord(params, limit)
-    return store.listHistory()
+    return store.saveRecord(params, limit)
   })
 
   handle(

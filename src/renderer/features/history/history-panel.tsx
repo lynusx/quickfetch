@@ -25,6 +25,7 @@ import { DEFAULT_HISTORY_LIMIT } from '@shared/historyLimit'
 import { AOI_IMAGE_DIRS, DEFAULT_AOI_IMAGE_KIND } from '@shared/ipc'
 import type { ScanCategory, ScanHistoryItem, ScanTaskStatus } from '@shared/ipc'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
+import { useShallow } from 'zustand/react/shallow'
 import { useHistoryStore } from './historyStore'
 import { HistoryRenameInput } from './history-rename-input'
 import { ScanStatusBadge } from '../scan/components/scan-status-badge'
@@ -108,7 +109,20 @@ const HistoryPanel = ({
     remove,
     clear,
     setLoadingTask,
-  } = useHistoryStore()
+  } = useHistoryStore(
+    useShallow((state) => ({
+      items: state.items,
+      loaded: state.loaded,
+      loading: state.loading,
+      error: state.error,
+      loadingTaskId: state.loadingTaskId,
+      load: state.load,
+      rename: state.rename,
+      remove: state.remove,
+      clear: state.clear,
+      setLoadingTask: state.setLoadingTask,
+    })),
+  )
 
   const visible = items.filter(
     (item) =>

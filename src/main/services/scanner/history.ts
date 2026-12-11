@@ -1,6 +1,3 @@
-import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
-
 import type {
   ScanBranch,
   ScanCategory,
@@ -12,14 +9,11 @@ import type {
 } from '../../../shared/ipc'
 import { isSettledScanStatus } from '../../../shared/ipc'
 import { normalizeScanCategory } from '../../../shared/scanCategories'
-
-import { cleanupTempFiles, writeFileAtomic } from '../../utils/atomicWrite'
 import {
-  normalizeHistoryLimit,
   normalizeHistoryName,
   PREVIEW_LIMIT,
 } from '../../../shared/historyLimit'
-import { toFsPath } from '../../utils/pathx'
+import { createFileRecordArchive } from '../../utils/recordArchive'
 
 /** 单条历史的结果文件格式版本 */
 const RECORD_VERSION = 1
@@ -52,9 +46,6 @@ interface HistoryRecord {
   /** 已扣除暂停时长的净耗时；老历史缺失时回落到 finishedAt - startedAt */
   elapsedMs?: number
 }
-
-const isSafeId = (id: string): boolean =>
-  id.length > 0 && !/[\\/]/.test(id) && !id.includes('..')
 
 const resolveElapsedMs = (record: HistoryRecord): number => {
   if (typeof record.elapsedMs === 'number' && Number.isFinite(record.elapsedMs)) {
@@ -153,37 +144,18 @@ export interface HistoryStore {
 }
 
 /**
- * 历史文件 store。
+ * 扫描历史文件 store（基于统一 `FileRecordArchive` 内核）。
  *
- * 目录由调用方注入：生产用 userData/history，测试用临时目录。
- * 记录是否值得落盘属于 store 的 policy，registry 只负责调用。
+ * 目录由调用方注入：生产用 userData/history/scan，测试用临时目录。
+ * 记录是否值得落盘属于本 store 的策略，registry 与 archive 只负责调用。
  */
 export const createHistoryStore = (dir: string): HistoryStore => {
-  const recordPath = (id: string): string => join(dir, `${id}.json`)
-  const summaryPath = (id: string): string => `${recordPath(id)}.summary.json`
-
-  const ensureDir = async (): Promise<void> => {
-    await mkdir(dir, { recursive: true })
-  }
-
-  const readSummary = async (id: string): Promise<ScanHistoryItem | null> => {
-    if (!isSafeId(id)) return null
-    try {
-      const raw = await readFile(toFsPath(summaryPath(id)), 'utf-8')
-      const parsed: unknown = JSON.parse(raw)
-
-      return isHistoryItem(parsed) ? parsed : null
-    } catch {
-      return null
-    }
-  }
-
-  /**
-   * 清掉写完/清理后残留的 tmp。只删超过一小时的：列表可能在另一次
-   * 写入进行中调用，不能把正在 rename 的临时文件抢走。
-   */
-  const cleanupStaleTemps = (): Promise<void> =>
-    cleanupTempFiles(dir, { minAgeMs: 60 * 60 * 1000 })
+  const archive = createFileRecordArchive<HistoryRecord, ScanHistoryItem>({
+    dir,
+    isRecord,
+    isSummary: isHistoryItem,
+    toSummary: toItem,
+  })
 
   const saveRecord = async (
     task: ScanTask,
@@ -197,8 +169,6 @@ export const createHistoryStore = (dir: string): HistoryStore => {
       if (task.status === 'paused') return false
     }
 
-    // 「有诊断」只认真正读过目录的分支：断链会给 missing/unreachable，
-    // 读到了内容会给 empty/hit。仍是 skipped/scanning 说明这台还没出结论。
     const diagnosed = task.branches.some(
       (branch) => branch.status !== 'skipped' && branch.status !== 'scanning',
     )
@@ -218,10 +188,6 @@ export const createHistoryStore = (dir: string): HistoryStore => {
       status: interrupted ? 'interrupted' : task.status,
       params: task.params,
       branches,
-      // 必须存全量：历史任务的再次复制要能读到每一张图，
-      // 只存预览的话恢复出来的任务会把 200 条之后的结果静默丢掉
-      // machine 必须一起存：力禧特/利珀的 path 第 0 段是厂区，
-      // 复制时按机台筛选只能靠这个字段，丢了就会筛空
       images: images.map((image) => ({
         path: image.path,
         absolutePath: image.absolutePath,
@@ -234,181 +200,76 @@ export const createHistoryStore = (dir: string): HistoryStore => {
       progress: task.progress,
       createdAt: task.createdAt,
       startedAt: task.startedAt,
-      // 中断的任务没有结束时间，用落盘这一刻补齐：
-      // 恢复后的「耗时」显示的是从开跑到关软件实际花了多久
       finishedAt: task.finishedAt ?? (interrupted ? Date.now() : null),
       elapsedMs: Math.max(0, task.elapsedMs),
     }
 
-    await ensureDir()
-
-    // 原子写：扫描完成时系统可能正在休眠或断电，半截 JSON 会毁掉整条历史
-    await writeFileAtomic(recordPath(record.id), JSON.stringify(record))
-
-    // 摘要 sidecar 供历史列表使用，避免为了列表把全量图片路径读进内存。
-    // 写失败不影响主记录：列表会回落到完整 JSON。
-    try {
-      await writeFileAtomic(
-        summaryPath(record.id),
-        JSON.stringify(toItem(record)),
-      )
-    } catch {
-      // 列表回落到完整记录
-    }
-
+    await archive.save(record.id, record)
     return true
   }
 
   const listRecords = async (): Promise<HistoryRecord[]> => {
-    await cleanupStaleTemps()
-
-    let names: string[]
-
-    try {
-      names = await readdir(toFsPath(dir))
-    } catch {
-      return []
-    }
-
-    const records: HistoryRecord[] = []
-
-    for (const name of names) {
-      if (!name.endsWith('.json') || name.endsWith('.summary.json')) continue
-
-      try {
-        const raw = await readFile(toFsPath(join(dir, name)), 'utf-8')
-        const parsed: unknown = JSON.parse(raw)
-
-        if (isRecord(parsed)) records.push(parsed)
-      } catch {
-        // 跳过损坏的条目
-      }
-    }
-
+    const records = await archive.listRecords()
     records.sort((a, b) => b.createdAt - a.createdAt)
-
     return records
   }
 
   const listHistory = async (): Promise<ScanHistoryItem[]> => {
-    await cleanupStaleTemps()
-
-    let names: string[]
-
-    try {
-      names = await readdir(toFsPath(dir))
-    } catch {
-      return []
-    }
-
-    const items: ScanHistoryItem[] = []
-
-    for (const name of names) {
-      // .summary.json 是 sidecar，不是独立记录
-      if (!name.endsWith('.json') || name.endsWith('.summary.json')) continue
-
-      const id = name.slice(0, -5)
-      const summary = await readSummary(id)
-
-      if (summary) {
-        items.push({
-          ...summary,
-          // name 刚由 readdir 返回，主记录文件确定存在，无需同步 existsSync
-          restorable: true,
-        })
-        continue
-      }
-
-      // 旧记录没有 sidecar：回落到完整 JSON，行为不变
-      const record = await readRecord(id)
-
-      if (record) items.push(toItem(record))
-    }
-
-    items.sort((a, b) => b.createdAt - a.createdAt)
-
-    return items
+    const items = await archive.listSummaries()
+    return items.map((item) => ({
+      ...item,
+      category: normalizeScanCategory(item.category ?? item.params.category),
+    }))
   }
 
   const readRecord = async (id: string): Promise<HistoryRecord | null> => {
-    if (!isSafeId(id)) return null
-    try {
-      const raw = await readFile(toFsPath(recordPath(id)), 'utf-8')
-      const parsed: unknown = JSON.parse(raw)
+    const [record, summary] = await Promise.all([
+      archive.readRecord(id),
+      archive.readSummary(id),
+    ])
+    if (!record) return null
+    if (!summary) return record
 
-      return isRecord(parsed) ? parsed : null
-    } catch {
-      return null
+    // 合并轻量 sidecar 中的最新自定义名称（ADR-0006）
+    const merged: HistoryRecord = { ...record }
+    if (summary.name) {
+      merged.name = summary.name
+    } else {
+      delete merged.name
     }
+    return merged
   }
 
   const renameRecord = async (
     id: string,
     rawName: string,
   ): Promise<boolean> => {
-    if (!isSafeId(id)) return false
-    const existing = await readRecord(id)
-    if (!existing) return false
-
     const nextName = normalizeHistoryName(rawName)
-    const updated: HistoryRecord = { ...existing }
-    if (nextName) {
-      updated.name = nextName
-    } else {
-      delete updated.name
-    }
-
-    await writeFileAtomic(recordPath(id), JSON.stringify(updated))
-
-    try {
-      await writeFileAtomic(summaryPath(id), JSON.stringify(toItem(updated)))
-    } catch {
-      // 列表回落到完整记录
-    }
-
-    return true
-  }
-
-  const deleteRecord = async (id: string): Promise<void> => {
-    if (!isSafeId(id)) return
-    await rm(toFsPath(recordPath(id)), { force: true })
-    await rm(toFsPath(summaryPath(id)), { force: true })
-    // 同时清掉该记录可能残留的临时文件（匹配 <id>.json.*.tmp 与 summary.*.tmp）
-    await cleanupTempFiles(dir, { prefix: `${id}.json.` })
+    const updated = await archive.updateSummary(id, (current) => {
+      const next: ScanHistoryItem = { ...current }
+      if (nextName) {
+        next.name = nextName
+      } else {
+        delete next.name
+      }
+      return next
+    })
+    return updated !== null
   }
 
   const clearRecords = async (category?: ScanCategory): Promise<void> => {
     if (category) {
       const items = await listHistory()
       const targets = items.filter((item) => item.category === category)
-      await Promise.all(targets.map((item) => deleteRecord(item.id)))
+      await Promise.all(targets.map((item) => archive.remove(item.id)))
       return
     }
 
-    let names: string[]
-
-    try {
-      names = await readdir(toFsPath(dir))
-    } catch {
-      return
-    }
-
-    await Promise.all(
-      names
-        .filter((name) => name.endsWith('.json') || name.endsWith('.tmp'))
-        .map((name) => rm(toFsPath(join(dir, name)), { force: true })),
-    )
+    await archive.clear()
   }
 
-  /**
-   * 按保留条数裁剪：只删超出部分最旧的记录。
-   * 运行中的任务本来就不会落盘，所以这里不用考虑「删掉正在写的文件」。
-   */
   const trimRecords = async (limit: number): Promise<void> => {
-    const records = await listHistory()
-    const overflow = records.slice(normalizeHistoryLimit(limit))
-
-    await Promise.all(overflow.map((record) => deleteRecord(record.id)))
+    await archive.trim(limit)
   }
 
   return {
@@ -417,10 +278,8 @@ export const createHistoryStore = (dir: string): HistoryStore => {
     listHistory,
     readRecord,
     renameRecord,
-    deleteRecord,
+    deleteRecord: (id) => archive.remove(id),
     clearRecords,
     trimRecords,
   }
 }
-
-export type { HistoryRecord }

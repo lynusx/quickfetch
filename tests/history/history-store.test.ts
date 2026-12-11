@@ -186,4 +186,64 @@ describe('历史记录 store', () => {
     assert.ok(record)
     assert.equal(toTask(record).params.category, 'el')
   })
+
+  it('Excel 历史归档 (ADR-0006): 并发 updateFilter 与 rename 不互相覆盖且不重写主载荷', async () => {
+    const { stat } = await import('node:fs/promises')
+    const { createExcelHistoryStore } =
+      await import('../../src/main/services/excel/history')
+    const dir = await makeTempDir('qf-excel-history-')
+    const store = createExcelHistoryStore(dir)
+
+    const savedList = await store.saveRecord(
+      {
+        id: 'xl-1',
+        fileName: 'report.xlsx',
+        size: '12.00 KB',
+        createdAt: 100,
+        sheets: [
+          { name: 'Sheet1', rowCount: 1, colCount: 1, data: [['A']] },
+          { name: 'Sheet2', rowCount: 1, colCount: 1, data: [['B']] },
+        ],
+        filter: {
+          sheetIndex: 0,
+          selectedLines: ['L1'],
+          selectedDefects: ['D1'],
+          selectedProcesses: ['制绒'],
+        },
+      },
+      10,
+    )
+    assert.equal(savedList.length, 1)
+
+    const mainPath = join(dir, 'xl-1.json')
+    const beforeMtime = (await stat(mainPath)).mtimeMs
+
+    // 并发触发 updateFilter 与 renameRecord：串行写锁保证两者均生效且互不覆盖
+    await Promise.all([
+      store.updateFilter('xl-1', {
+        sheetIndex: 1,
+        selectedLines: ['L2'],
+        selectedDefects: ['D2'],
+        selectedProcesses: ['钝化'],
+      }),
+      store.renameRecord('xl-1', '夜班复核表'),
+    ])
+
+    const afterMtime = (await stat(mainPath)).mtimeMs
+    assert.equal(afterMtime, beforeMtime, '改筛选与重命名不应重写主载荷 .json')
+
+    const loaded = await store.readRecord('xl-1')
+    assert.ok(loaded)
+    assert.equal(loaded.name, '夜班复核表')
+    assert.equal(loaded.filter.sheetIndex, 1)
+    assert.deepEqual(loaded.filter.selectedProcesses, ['钝化'])
+
+    const listed = await store.listHistory()
+    assert.equal(listed[0].name, '夜班复核表')
+    assert.equal(listed[0].activeSheetName, 'Sheet2')
+
+    // 路径穿越防护
+    assert.equal(await store.readRecord('../evil'), null)
+    assert.equal(await store.renameRecord('../evil', 'bad'), false)
+  })
 })

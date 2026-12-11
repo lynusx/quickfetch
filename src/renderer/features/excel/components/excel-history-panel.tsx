@@ -26,6 +26,7 @@ import { useToast } from '@/hooks/useToast'
 import { toErrorMessage } from '@/utils/error'
 import { DEFAULT_HISTORY_LIMIT } from '@shared/historyLimit'
 import type { ExcelHistoryItem } from '@shared/ipc'
+import { useShallow } from 'zustand/react/shallow'
 import { useExcelHistoryStore } from '../stores/excelHistoryStore'
 import { useExcelSessionStore } from '../stores/excelSessionStore'
 
@@ -63,7 +64,20 @@ const ExcelHistoryPanel = () => {
     remove,
     clear,
     setLoadingRecord,
-  } = useExcelHistoryStore()
+  } = useExcelHistoryStore(
+    useShallow((state) => ({
+      items: state.items,
+      loaded: state.loaded,
+      loading: state.loading,
+      error: state.error,
+      loadingRecordId: state.loadingRecordId,
+      load: state.load,
+      rename: state.rename,
+      remove: state.remove,
+      clear: state.clear,
+      setLoadingRecord: state.setLoadingRecord,
+    })),
+  )
 
   const [open, { open: openDrawer, close: closeDrawer }] = useDisclosure(false)
   const [confirmClear, { open: openConfirmClear, close: closeConfirmClear }] =
