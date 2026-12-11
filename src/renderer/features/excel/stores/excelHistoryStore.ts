@@ -7,7 +7,7 @@ import type {
   SaveExcelHistoryParams,
 } from '@shared/ipc'
 import { normalizeHistoryName } from '@shared/historyLimit'
-import { useExcelStore } from './excelStore'
+import { useExcelSessionStore } from './excelSessionStore'
 
 interface ExcelHistoryState {
   items: ExcelHistoryItem[]
@@ -100,14 +100,14 @@ export const useExcelHistoryStore = create<
           return rest
         }),
       })
-      useExcelStore.getState().setCustomName(id, nextName)
+      useExcelSessionStore.getState().setCustomName(id, nextName)
 
       try {
         const items = await window.electronAPI.renameExcelHistory(id, rawName)
         set({ items, error: null })
       } catch (cause) {
         const prevItem = previous.find((item) => item.id === id)
-        useExcelStore.getState().setCustomName(id, prevItem?.name)
+        useExcelSessionStore.getState().setCustomName(id, prevItem?.name)
         set({
           items: previous,
           error: (cause as Error)?.message ?? '重命名解析历史失败',

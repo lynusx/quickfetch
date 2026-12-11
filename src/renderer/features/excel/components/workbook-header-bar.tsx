@@ -1,22 +1,17 @@
 import { X } from 'lucide-react'
 import { Box, Button, Group, Text, Tooltip } from '@mantine/core'
 
-import { useExcelStore } from '../stores/excelStore'
-import { useSheetFilterStore } from '../stores/sheetFilterStore'
+import { useExcelSessionStore } from '../stores/excelSessionStore'
 
 /**
  * Excel 页吸顶标题栏右侧的工作簿信息与清空操作（Page Header Actions）。
  */
 const WorkbookHeaderBar = () => {
-  const { file, isProcess, setFile } = useExcelStore()
-  const resetFilters = useSheetFilterStore((state) => state.reset)
+  const file = useExcelSessionStore((state) => state.file)
+  const isProcess = useExcelSessionStore((state) => state.isProcess)
+  const clearWorkbook = useExcelSessionStore((state) => state.clearWorkbook)
 
   if (!file) return null
-
-  const handleClearFile = () => {
-    resetFilters()
-    setFile(null)
-  }
 
   const displayName = file.customName ?? file.name
   const fileTooltip = `${file.customName ? `${file.customName}（原文件：${file.name}）` : file.name} · ${file.size} · ${file.sheets.length} 个工作表`
@@ -45,7 +40,7 @@ const WorkbookHeaderBar = () => {
             color="gray"
             size="xs"
             disabled={isProcess}
-            onClick={handleClearFile}
+            onClick={clearWorkbook}
             leftSection={<X size={14} strokeWidth={1.75} />}
           >
             清空

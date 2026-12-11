@@ -754,4 +754,78 @@ describe('Excel 预览管线与导出', () => {
     assert.equal(sheets[0].colCount, 2)
     assert.deepEqual(sheets[0].data, [['WAFER-001', '12345']])
   })
+
+  it('ExcelWorkbookSession: 同步解析缓存、旧历史恢复不误写盘且用户筛选才触发同步', async () => {
+    const { createExcelSessionStore } =
+      await import('../../src/renderer/features/excel/stores/excelSessionStore')
+    const { deriveExcelPreview } =
+      await import('../../src/renderer/features/excel/pipeline')
+
+    const synced: Array<{ id: string; sheetIndex: number; processes?: string[] }> = []
+    const store = createExcelSessionStore({
+      debounceMs: 0,
+      onFilterChanged: (id, filter) => {
+        synced.push({
+          id,
+          sheetIndex: filter.sheetIndex,
+          processes: filter.selectedProcesses,
+        })
+      },
+    })
+
+    const sampleFile = {
+      id: 'wb-1',
+      name: 'test.xlsx',
+      size: '10.00 KB',
+      uploadTime: '2026-12-11',
+      status: 'completed' as const,
+      sheets: [
+        {
+          name: 'Sheet1',
+          rowCount: 3,
+          colCount: 5,
+          data: [
+            ['WaferID', '产线', '不良项', '制绒进站时间', '制绒设备ID'],
+            ['W1', 'L1', '脏污', '2026-12-10', 'EQ-1'],
+            ['W2', 'L2', '划伤', '2026-12-10', 'EQ-2'],
+          ],
+        },
+      ],
+    }
+
+    const initialFilter = store.getState().openWorkbook(sampleFile)
+    assert.equal(synced.length, 0, '新导入工作簿不触发多余 updateFilter 回写')
+    assert.equal(store.getState().hasProcessStructure, true)
+    assert.deepEqual(initialFilter.selectedProcesses, ['制绒'])
+
+    // 恢复不含 selectedProcesses 的旧历史记录：同步补齐全选且不触发磁盘回写
+    store.getState().restoreWorkbook(sampleFile, {
+      sheetIndex: 0,
+      selectedLines: ['L1'],
+      selectedDefects: ['脏污'],
+    })
+    assert.equal(synced.length, 0, '恢复旧历史不触发误写盘')
+    assert.deepEqual(store.getState().selectedProcesses, ['制绒'])
+
+    const derived = deriveExcelPreview({
+      parsed: store.getState().parsedSheet,
+      sheetName: 'Sheet1',
+      selectedLines: store.getState().selectedLines,
+      selectedDefects: store.getState().selectedDefects,
+      selectedProcesses: store.getState().selectedProcesses,
+    })
+    assert.ok(derived.data.length > 0)
+
+    // 用户显式修改筛选：触发同步
+    store.getState().setSelectedProcesses([])
+    assert.equal(synced.length, 1)
+    assert.deepEqual(synced[0].processes, [])
+
+    // 异步序号守卫：clearWorkbook 使在途操作失效
+    const seq = store.getState().beginOperation()
+    assert.equal(store.getState().isCurrentOperation(seq), true)
+    store.getState().clearWorkbook()
+    assert.equal(store.getState().isCurrentOperation(seq), false)
+    assert.equal(store.getState().file, null)
+  })
 })

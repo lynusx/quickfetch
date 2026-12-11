@@ -8,10 +8,10 @@ import ExcelHistoryPanel from './components/excel-history-panel'
 import ExcelUploadZone from './components/excel-upload-zone'
 import ExcelViewer from './components/excel-viewer'
 import WorkbookHeaderBar from './components/workbook-header-bar'
-import { useExcelStore } from './stores/excelStore'
+import { useExcelSessionStore } from './stores/excelSessionStore'
 
 const ExcelParsePage = () => {
-  const file = useExcelStore((state) => state.file)
+  const hasFile = useExcelSessionStore((state) => Boolean(state.file))
   const loadSettings = useSettingsStore((state) => state.load)
 
   useEffect(() => {
@@ -29,7 +29,7 @@ const ExcelParsePage = () => {
       }
       actions={
         <>
-          <Transition mounted={Boolean(file)} transition="fade" duration={150}>
+          <Transition mounted={hasFile} transition="fade" duration={150}>
             {(styles) => (
               <Box style={{ ...styles, minWidth: 0 }}>
                 <WorkbookHeaderBar />
@@ -42,7 +42,7 @@ const ExcelParsePage = () => {
       fillViewport
     >
       <Box
-        key={file ? 'viewer' : 'upload'}
+        key={hasFile ? 'viewer' : 'upload'}
         className="app-panel-enter"
         style={{
           flex: 1,
@@ -51,7 +51,7 @@ const ExcelParsePage = () => {
           flexDirection: 'column',
         }}
       >
-        {file ? <ExcelViewer /> : <ExcelUploadZone />}
+        {hasFile ? <ExcelViewer /> : <ExcelUploadZone />}
       </Box>
     </PageShell>
   )

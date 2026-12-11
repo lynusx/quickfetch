@@ -27,8 +27,7 @@ import { toErrorMessage } from '@/utils/error'
 import { DEFAULT_HISTORY_LIMIT } from '@shared/historyLimit'
 import type { ExcelHistoryItem } from '@shared/ipc'
 import { useExcelHistoryStore } from '../stores/excelHistoryStore'
-import { useExcelStore } from '../stores/excelStore'
-import { useSheetFilterStore } from '../stores/sheetFilterStore'
+import { useExcelSessionStore } from '../stores/excelSessionStore'
 
 const formatTime = (timestamp: number): string => {
   const date = new Date(timestamp)
@@ -44,10 +43,14 @@ const ExcelHistoryPanel = () => {
   const limit = useSettingsStore(
     (state) => state.settings?.excelHistoryLimit ?? DEFAULT_HISTORY_LIMIT,
   )
-  const activeId = useExcelStore((state) => state.file?.id ?? null)
-  const isProcess = useExcelStore((state) => state.isProcess)
-  const setFile = useExcelStore((state) => state.setFile)
-  const restoreFilter = useSheetFilterStore((state) => state.restoreFilter)
+  const activeId = useExcelSessionStore((state) => state.file?.id ?? null)
+  const isProcess = useExcelSessionStore((state) => state.isProcess)
+  const restoreWorkbook = useExcelSessionStore((state) => state.restoreWorkbook)
+  const setProcessing = useExcelSessionStore((state) => state.setProcessing)
+  const beginOperation = useExcelSessionStore((state) => state.beginOperation)
+  const isCurrentOperation = useExcelSessionStore(
+    (state) => state.isCurrentOperation,
+  )
 
   const {
     items,
@@ -81,30 +84,38 @@ const ExcelHistoryPanel = () => {
   const handleRestore = async (item: ExcelHistoryItem): Promise<void> => {
     if (loadingRecordId || isProcess) return
 
+    const seq = beginOperation()
     setLoadingRecord(item.id)
+    setProcessing(true)
     try {
       const record = await window.electronAPI.loadExcelHistory(item.id)
+      if (!isCurrentOperation(seq)) return
       if (!record) {
         showToast('恢复失败', '该解析记录文件已丢失或损坏', 'error')
         void load(true)
         return
       }
 
-      restoreFilter(record.filter)
-      setFile({
-        id: record.id,
-        name: record.fileName,
-        customName: record.name,
-        size: record.size,
-        uploadTime: new Date(record.createdAt).toLocaleString('zh-CN'),
-        status: 'completed',
-        sheets: record.sheets,
-      })
+      restoreWorkbook(
+        {
+          id: record.id,
+          name: record.fileName,
+          customName: record.name,
+          size: record.size,
+          uploadTime: new Date(record.createdAt).toLocaleString('zh-CN'),
+          status: 'completed',
+          sheets: record.sheets,
+        },
+        record.filter,
+      )
       handleCloseDrawer()
     } catch (cause) {
-      showToast('恢复失败', toErrorMessage(cause, '读取解析记录失败'), 'error')
+      if (isCurrentOperation(seq)) {
+        showToast('恢复失败', toErrorMessage(cause, '读取解析记录失败'), 'error')
+      }
     } finally {
       setLoadingRecord(null)
+      if (isCurrentOperation(seq)) setProcessing(false)
     }
   }
 

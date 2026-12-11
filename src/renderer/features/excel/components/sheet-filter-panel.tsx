@@ -41,8 +41,8 @@ import {
   DEFAULT_EXCEL_VERTICAL_GROUP_SIZE,
   EXCEL_LAYOUT_GROUP_SIZE_RANGE,
 } from '@shared/ipc'
-import { useExcelStore } from '../stores/excelStore'
-import { useSheetFilterStore } from '../stores/sheetFilterStore'
+import { useShallow } from 'zustand/react/shallow'
+import { useExcelSessionStore } from '../stores/excelSessionStore'
 
 interface FlatTreeSelectFieldProps {
   label: string
@@ -206,8 +206,10 @@ const SheetFilterPanel = ({
   expanded,
   onExpandedChange,
 }: SheetFilterPanelProps) => {
-  const sheets = useExcelStore((state) => state.file?.sheets ?? EMPTY_SHEETS)
-  const hasProcessStructure = useExcelStore(
+  const sheets = useExcelSessionStore(
+    (state) => state.file?.sheets ?? EMPTY_SHEETS,
+  )
+  const hasProcessStructure = useExcelSessionStore(
     (state) => state.hasProcessStructure,
   )
   const preferences = useSettingsStore(selectPreferences)
@@ -226,7 +228,21 @@ const SheetFilterPanel = ({
     setSelectedLines,
     setSelectedDefects,
     setSelectedProcesses,
-  } = useSheetFilterStore()
+  } = useExcelSessionStore(
+    useShallow((state) => ({
+      sheetIndex: state.sheetIndex,
+      lines: state.lines,
+      defects: state.defects,
+      processes: state.processes,
+      selectedLines: state.selectedLines,
+      selectedDefects: state.selectedDefects,
+      selectedProcesses: state.selectedProcesses,
+      selectSheet: state.selectSheet,
+      setSelectedLines: state.setSelectedLines,
+      setSelectedDefects: state.setSelectedDefects,
+      setSelectedProcesses: state.setSelectedProcesses,
+    })),
+  )
 
   if (sheets.length === 0) return null
 
