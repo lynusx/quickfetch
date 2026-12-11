@@ -54,7 +54,6 @@ interface ScanTaskPanelProps {
   canStart: boolean
   startDisabledReason?: string | null
   error?: string | null
-  other?: ScanTask | null
   otherLabel?: string | null
   networkHint: string
   onStart: () => void
@@ -76,7 +75,6 @@ export const ScanTaskPanel = ({
   canStart,
   startDisabledReason,
   error,
-  other,
   otherLabel,
   networkHint,
   onStart,
@@ -97,6 +95,7 @@ export const ScanTaskPanel = ({
   } = useCopyTableSelection(category, task)
 
   const selectableSet = new Set(selectableMachines)
+  const checkedSet = new Set(machines)
 
   const metricsSummary = (
     <Group gap="sm" wrap="wrap" className="tabular">
@@ -129,7 +128,7 @@ export const ScanTaskPanel = ({
           .join(' · ')
 
   const hasCallout = Boolean(
-    other ||
+    otherLabel ||
     (error ?? task.error) ||
     (task.status === 'completed' && task.totalImages === 0) ||
     (task.status === 'paused' && task.pauseReason === 'network'),
@@ -259,7 +258,7 @@ export const ScanTaskPanel = ({
 
           <Collapse expanded={hasCallout} keepMounted={false}>
             <Stack gap="xs" pt="md">
-              {other && otherLabel ? (
+              {otherLabel ? (
                 <Alert
                   color="blue"
                   variant="light"
@@ -368,7 +367,7 @@ export const ScanTaskPanel = ({
               <Table.Tbody>
                 {view.rows.map((row) => {
                   const hasImages = selectableSet.has(row.machine)
-                  const isChecked = machines.includes(row.machine)
+                  const isChecked = checkedSet.has(row.machine)
                   const rowClickable = hasImages && !copyLocked
                   const statusContent = (
                     <Group gap="xs" wrap="nowrap" miw={0}>

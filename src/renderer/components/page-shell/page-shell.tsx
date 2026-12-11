@@ -1,7 +1,7 @@
+import { ViewTransition } from 'react'
 import type { ReactNode } from 'react'
 import { Box, Group, ScrollArea, Text, Title } from '@mantine/core'
 
-import { PageTransitionItem } from './page-transition-context'
 import classes from './page-shell.module.css'
 
 interface PageShellProps {
@@ -28,6 +28,11 @@ interface PageShellProps {
 
 /**
  * 页面骨架：顶部固定标题栏（与左侧导航栏 Logo 区等高对齐）+ 带左上圆角与左/上边框的内容区。
+ *
+ * 横向切页过渡通过具名 `<ViewTransition share="page-fade" default="none">` 内聚在骨架内：
+ * - 外层 `.shell` 与 `.surface` 边框保持在 Live Root，切页时边框零闪烁；
+ * - 路由卸载旧页、挂载新页时由 `HashRouter` 内置 `startTransition` 自动配对淡入淡出；
+ * - 页内筛选/状态变更不卸载 `PageShell`，`default="none"` 保证不会误触标题闪烁。
  */
 export const PageShell = ({
   title,
@@ -42,49 +47,53 @@ export const PageShell = ({
 }: PageShellProps) => (
   <Box className={classes.shell}>
     <Box className={classes.header}>
-      <PageTransitionItem className={classes.headerInner}>
-        <Group
-          justify="space-between"
-          gap="sm"
-          wrap="nowrap"
-          w="100%"
-          px="md"
-          miw={0}
-        >
-          <Group gap="sm" wrap="nowrap" miw={0}>
-            <Title order={3} lineClamp={1}>
-              {title}
-            </Title>
-            {help ? <Box style={{ flexShrink: 0 }}>{help}</Box> : null}
-            {badge ? <Box style={{ flexShrink: 0 }}>{badge}</Box> : null}
-          </Group>
-          {actions ? (
-            <Group gap="xs" wrap="nowrap" miw={0}>
-              {actions}
+      <ViewTransition name="page-header" share="page-fade" default="none">
+        <Box className={classes.headerInner}>
+          <Group
+            justify="space-between"
+            gap="sm"
+            wrap="nowrap"
+            w="100%"
+            px="md"
+            miw={0}
+          >
+            <Group gap="sm" wrap="nowrap" miw={0}>
+              <Title order={3} lineClamp={1}>
+                {title}
+              </Title>
+              {help ? <Box style={{ flexShrink: 0 }}>{help}</Box> : null}
+              {badge ? <Box style={{ flexShrink: 0 }}>{badge}</Box> : null}
             </Group>
-          ) : null}
-        </Group>
-      </PageTransitionItem>
+            {actions ? (
+              <Group gap="xs" wrap="nowrap" miw={0}>
+                {actions}
+              </Group>
+            ) : null}
+          </Group>
+        </Box>
+      </ViewTransition>
     </Box>
 
     <Box className={classes.surface}>
       {fillViewport ? (
-        <PageTransitionItem className={classes.fillContainer}>
-          <Box
-            className={classes.fillInner}
-            maw={contentMaxWidth}
-            mx={contentMaxWidth ? 'auto' : undefined}
-            px="md"
-            py="sm"
-          >
-            {description ? (
-              <Text fz="xs" c="dimmed" mb="md" style={{ flexShrink: 0 }}>
-                {description}
-              </Text>
-            ) : null}
-            {children}
+        <ViewTransition name="page-body" share="page-fade" default="none">
+          <Box className={classes.fillContainer}>
+            <Box
+              className={classes.fillInner}
+              maw={contentMaxWidth}
+              mx={contentMaxWidth ? 'auto' : undefined}
+              px="md"
+              py="sm"
+            >
+              {description ? (
+                <Text fz="xs" c="dimmed" mb="md" style={{ flexShrink: 0 }}>
+                  {description}
+                </Text>
+              ) : null}
+              {children}
+            </Box>
           </Box>
-        </PageTransitionItem>
+        </ViewTransition>
       ) : (
         <ScrollArea
           className={classes.scroll}
@@ -94,26 +103,28 @@ export const PageShell = ({
           }}
           scrollbarSize={8}
         >
-          <PageTransitionItem className={classes.scrollTransition}>
-            <Box
-              className={classes.scrollInner}
-              maw={contentMaxWidth}
-              mx={contentMaxWidth ? 'auto' : undefined}
-              px="md"
-              py="sm"
-            >
-              {description ? (
-                <Text fz="xs" c="dimmed" mb="md">
-                  {description}
-                </Text>
-              ) : null}
-              {children}
+          <ViewTransition name="page-body" share="page-fade" default="none">
+            <Box className={classes.scrollTransition}>
+              <Box
+                className={classes.scrollInner}
+                maw={contentMaxWidth}
+                mx={contentMaxWidth ? 'auto' : undefined}
+                px="md"
+                py="sm"
+              >
+                {description ? (
+                  <Text fz="xs" c="dimmed" mb="md">
+                    {description}
+                  </Text>
+                ) : null}
+                {children}
+              </Box>
             </Box>
-          </PageTransitionItem>
+          </ViewTransition>
         </ScrollArea>
       )}
       {footer ? (
-        <PageTransitionItem className={classes.footer}>
+        <Box className={classes.footer}>
           <Box
             maw={contentMaxWidth}
             mx={contentMaxWidth ? 'auto' : undefined}
@@ -121,7 +132,7 @@ export const PageShell = ({
           >
             {footer}
           </Box>
-        </PageTransitionItem>
+        </Box>
       ) : null}
     </Box>
   </Box>

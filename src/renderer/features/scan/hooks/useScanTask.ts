@@ -205,32 +205,39 @@ export const useScanTask = ({
   /**
    * 别的类别正在扫。全局互斥：另一页的按钮要置灰并说明在扫什么，
    * 而不是允许点下去再报错。
+   * 在 selector 内直接派生原始字符串，避免后台扫描进度（percent/dirsScanned/etaMs）每次推送
+   * 触发当前活跃标签页整页重渲染。
    */
-  const elTask = useElScanStore((state) => state.task)
-  const lxtTask = useLxtScanStore((state) => state.task)
-  const plTask = usePlScanStore((state) => state.task)
-  const aoiTask = useAoiScanStore((state) => state.task)
+  const selectOtherBusyLabel = (
+    target: ScanCategory,
+    state: { task: ScanTask | null },
+  ): string | null => {
+    if (target === category || !state.task || !isBusy(state.task.status)) {
+      return null
+    }
+    const doneBranches = state.task.branches.filter(
+      (branch) => branch.status !== 'skipped',
+    ).length
+    return `正在扫描 ${
+      SCAN_CATEGORY_LABEL[normalizeScanCategory(state.task.params.category)]
+    }（${doneBranches}/${state.task.branches.length} 台），完成后再开始`
+  }
 
-  const other = [
-    { category: 'el' as ScanCategory, task: elTask },
-    { category: 'lxt' as ScanCategory, task: lxtTask },
-    { category: 'pl' as ScanCategory, task: plTask },
-    { category: 'aoi' as ScanCategory, task: aoiTask },
-  ].find(
-    (item) =>
-      item.category !== category && item.task && isBusy(item.task.status),
-  )?.task
+  const elOtherLabel = useElScanStore((state) =>
+    selectOtherBusyLabel('el', state),
+  )
+  const lxtOtherLabel = useLxtScanStore((state) =>
+    selectOtherBusyLabel('lxt', state),
+  )
+  const plOtherLabel = usePlScanStore((state) =>
+    selectOtherBusyLabel('pl', state),
+  )
+  const aoiOtherLabel = useAoiScanStore((state) =>
+    selectOtherBusyLabel('aoi', state),
+  )
 
-  const otherTask: ScanTask | null = other ?? null
-
-  const otherLabel = otherTask
-    ? `正在扫描 ${
-        SCAN_CATEGORY_LABEL[normalizeScanCategory(otherTask.params.category)]
-      }（${
-        otherTask.branches.filter((branch) => branch.status !== 'skipped')
-          .length
-      }/${otherTask.branches.length} 台），完成后再开始`
-    : null
+  const otherLabel =
+    elOtherLabel ?? lxtOtherLabel ?? plOtherLabel ?? aoiOtherLabel
 
   return {
     task,
@@ -238,7 +245,6 @@ export const useScanTask = ({
     acting,
     error,
     busy,
-    other,
     otherLabel,
     start,
     pause,

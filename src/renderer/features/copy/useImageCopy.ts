@@ -45,11 +45,13 @@ export const useCopyTableSelection = (
 
   const selectableMachines = useMemo(() => hitMachinesOf(scanTask), [scanTask])
 
+  const machineSet = useMemo(() => new Set(machines), [machines])
+
   const allSelectableChecked =
     selectableMachines.length > 0 &&
-    selectableMachines.every((machine) => machines.includes(machine))
+    selectableMachines.every((machine) => machineSet.has(machine))
   const someSelectableChecked = selectableMachines.some((machine) =>
-    machines.includes(machine),
+    machineSet.has(machine),
   )
 
   const toggleAll = useCallback(

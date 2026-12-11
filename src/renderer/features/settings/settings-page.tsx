@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 import {
   FolderOpen,
   Monitor,
@@ -25,7 +25,7 @@ import {
   Text,
 } from '@mantine/core'
 import type { SegmentedControlProps } from '@mantine/core'
-import { useDisclosure } from '@mantine/hooks'
+import { useDisclosure, useReducedMotion } from '@mantine/hooks'
 
 import { ConfirmModal } from '@/components/confirm-modal'
 import { PageShell } from '@/components/page-shell/page-shell'
@@ -156,6 +156,7 @@ const SliderRow = ({
 }: SliderRowProps) => {
   const [draft, setDraft] = useState(value)
   const [syncedValue, setSyncedValue] = useState(value)
+  const reducedMotion = useReducedMotion()
   const overridden = Boolean(envName)
 
   if (value !== syncedValue) {
@@ -207,7 +208,7 @@ const SliderRow = ({
           fz="sm"
           fw={500}
           c={overridden ? 'dimmed' : undefined}
-          animationDuration={220}
+          animationDuration={reducedMotion ? 0 : 220}
           timingFunction="cubic-bezier(0.2, 0, 0, 1)"
         />
       </Box>
@@ -234,6 +235,7 @@ const SettingsPage = () => {
   )
   const load = useSettingsStore((state) => state.load)
   const { showToast } = useToast()
+  const location = useLocation()
   const [searchParams] = useSearchParams()
   const updateRequested = searchParams.get('section') === 'update'
   const errorCalloutRef = useRef<HTMLDivElement>(null)
@@ -257,7 +259,7 @@ const SettingsPage = () => {
     if (!updateRequested) return
 
     document.getElementById('update')?.scrollIntoView({ block: 'start' })
-  }, [updateRequested])
+  }, [updateRequested, location.key])
 
   const patch = (next: Partial<AppPreferences>) => {
     void save(next)
@@ -304,15 +306,15 @@ const SettingsPage = () => {
       nextPrefs.copyBatchSize = DEFAULT_PREFERENCES.copyBatchSize
     }
 
-    const prefsOk = await save(nextPrefs)
-    const historyOk =
+    const [prefsOk, historyOk, excelHistoryOk] = await Promise.all([
+      save(nextPrefs),
       historyLimit !== DEFAULT_HISTORY_LIMIT
-        ? await saveHistoryLimit(DEFAULT_HISTORY_LIMIT)
-        : true
-    const excelHistoryOk =
+        ? saveHistoryLimit(DEFAULT_HISTORY_LIMIT)
+        : Promise.resolve(true),
       excelHistoryLimit !== DEFAULT_HISTORY_LIMIT
-        ? await saveExcelHistoryLimit(DEFAULT_HISTORY_LIMIT)
-        : true
+        ? saveExcelHistoryLimit(DEFAULT_HISTORY_LIMIT)
+        : Promise.resolve(true),
+    ])
 
     if (!prefsOk || !historyOk || !excelHistoryOk) return
 

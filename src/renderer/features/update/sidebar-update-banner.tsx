@@ -14,6 +14,7 @@ import {
 
 import type { UpdateState } from '@shared/ipc'
 import { ROUTES } from '@/routes/paths'
+import { useShallow } from 'zustand/react/shallow'
 import { useUpdateStore } from './updateStore'
 import classes from './sidebar-update-banner.module.css'
 
@@ -97,8 +98,9 @@ interface SidebarUpdateBannerProps {
 export const SidebarUpdateBanner = ({
   collapsed,
 }: SidebarUpdateBannerProps) => {
-  const state = useUpdateStore((store) => store.state)
-  const model = resolveBannerModel(state)
+  const model = useUpdateStore(
+    useShallow((store) => resolveBannerModel(store.state)),
+  )
 
   if (!model) return null
 

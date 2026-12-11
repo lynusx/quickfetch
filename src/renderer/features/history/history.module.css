@@ -15,6 +15,8 @@
   padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
   border-bottom: 1px solid var(--mantine-color-default-border);
   transition: background-color var(--app-transition);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 
   @mixin hover {
     background-color: var(--mantine-color-default-hover);

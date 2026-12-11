@@ -32,7 +32,11 @@ export const useResolvedAppearance = (
 
     const startViewTransition = (
       document as Document & {
-        startViewTransition?: (cb: () => void) => unknown
+        startViewTransition?: (
+          arg:
+            | (() => void)
+            | { update: () => void; types?: string[] },
+        ) => unknown
       }
     ).startViewTransition
 
@@ -43,11 +47,17 @@ export const useResolvedAppearance = (
       return
     }
 
-    startViewTransition.call(document, () => {
+    const apply = () => {
       flushSync(() => {
         document.documentElement.style.colorScheme = resolved
         setDisplayed(resolved)
       })
+    }
+
+    // 显式打上 theme-switch 类型，避免全屏 root 过渡与页面内 React <ViewTransition> 冲突
+    startViewTransition.call(document, {
+      update: apply,
+      types: ['theme-switch'],
     })
   }, [displayed, ready, reducedMotion, resolved])
 

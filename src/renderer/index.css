@@ -133,11 +133,38 @@ pre,
   transform: rotate(180deg);
 }
 
-/* 深浅色切换 View Transitions 柔和交叉淡入淡出 */
-::view-transition-old(root),
+/* Live Root：常规路由与面板 <ViewTransition> 保持顶带、侧边栏与指示器可交互不整屏快照 */
+::view-transition-group(root) {
+  animation: none;
+}
+
+::view-transition-old(root) {
+  display: none;
+}
+
 ::view-transition-new(root) {
+  animation: none;
+}
+
+/* 仅深浅色切换（types: ['theme-switch']）执行整屏交叉淡入淡出 */
+html:active-view-transition-type(theme-switch)::view-transition-old(root),
+html:active-view-transition-type(theme-switch)::view-transition-new(root) {
+  display: block;
   animation-duration: 200ms;
   animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* 横向切页与内容面板淡入淡出：固定 group 几何，仅做纯透明度过渡 */
+::view-transition-group(.page-fade) {
+  animation: none;
+}
+
+::view-transition-old(.page-fade) {
+  animation: app-fade-enter 110ms cubic-bezier(0.2, 0, 0, 1) reverse both;
+}
+
+::view-transition-new(.page-fade) {
+  animation: app-fade-enter 160ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -148,8 +175,10 @@ pre,
     animation-duration: 0ms !important;
   }
 
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation-duration: 0ms !important;
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
   }
 }

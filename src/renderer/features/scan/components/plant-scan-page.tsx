@@ -74,7 +74,6 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
     acting,
     busy,
     copyLocked,
-    other,
     otherLabel,
     error,
     start,
@@ -117,10 +116,10 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
     await restoreHistory(item)
   }
 
-  const canStart = ready && !locked && !creating && !other
+  const canStart = ready && !locked && !creating && !otherLabel
   const startDisabledReason =
     lockReason ??
-    (other && otherLabel
+    (otherLabel
       ? otherLabel
       : !configured
         ? '请先配置入口目录'
@@ -242,14 +241,12 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                     </Stack>
 
                     <Collapse
-                      expanded={Boolean(
-                        !task && ((other && otherLabel) || error),
-                      )}
+                      expanded={Boolean(!task && (otherLabel || error))}
                       keepMounted={false}
                       transitionDuration={180}
                     >
                       <Stack gap="xs" pt="md">
-                        {!task && other && otherLabel ? (
+                        {!task && otherLabel ? (
                           <Alert
                             color="blue"
                             variant="light"
@@ -329,7 +326,6 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                 canStart={canStart}
                 startDisabledReason={startDisabledReason}
                 error={error}
-                other={other}
                 otherLabel={otherLabel}
                 networkHint={networkResumeHint(category)}
                 onStart={() => void start()}

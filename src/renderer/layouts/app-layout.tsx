@@ -3,7 +3,7 @@ import { AppShell, useAppShellResize } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 
 import { SIDEBAR_WIDTH_RANGE } from '@shared/ipc'
-import { PageTransitionOutlet } from '@/components/page-shell/page-transition-context'
+import { Outlet } from 'react-router'
 import {
   selectPreferences,
   useSettingsStore,
@@ -178,7 +178,7 @@ const LayoutPage = () => {
         />
       </AppShell.Navbar>
       <AppShell.Main className={classes.main}>
-        <PageTransitionOutlet />
+        <Outlet />
       </AppShell.Main>
     </AppShell>
   )
