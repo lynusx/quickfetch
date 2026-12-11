@@ -1,123 +1,102 @@
-import type { IpcInvokeMethod } from '../../shared/ipc'
+import type {
+  CopyTaskParams,
+  ElectronAPI,
+  IpcInvokeMethod,
+  ScanTaskParams,
+} from '../../shared/ipc'
 
 /**
- * IPC 参数摘要：只保留排障需要的小字段。
+ * IPC 参数与返回值摘要：强类型绑定到 `ElectronAPI` 契约，只保留排障需要的小字段。
  *
- * 大数组转 `{count, sample}`，Uint8Array 只留字节数，路径截断到 300 字符；
- * 最终 JSON 超过 4 KB 只留 `{__truncated:true}`。
- *
- * 用 `Record<IpcInvokeMethod, ...>` 穷举全部方法：新增 IPC 方法时若漏写
- * 摘要规则，编译期直接报错，不再静默落入兜底分支。
+ * - 大数组转 `{count, sample}`，Uint8Array 只留字节数，路径截断到 300 字符；
+ * - 最终 JSON 超过 4 KB 只留 `{__truncated:true}`；
+ * - 映射类型直接推导自 `Parameters<ElectronAPI[K]>` 与 `Awaited<ReturnType<ElectronAPI[K]>>`，
+ *   任意 IPC 签名变更都会在编译期同步校验日志摘要，杜绝静默打印 `undefined`。
  */
 
 const MAX_PATH_CHARS = 300
 const MAX_SUMMARY_CHARS = 4096
 
-const asRecord = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
-
-const truncatePath = (value: unknown): unknown =>
+const truncatePath = (value: string | undefined): string | undefined =>
   typeof value === 'string' && value.length > MAX_PATH_CHARS
     ? `${value.slice(0, MAX_PATH_CHARS)}…(+${value.length - MAX_PATH_CHARS})`
     : value
 
-const sample = (value: unknown): unknown =>
+const sample = <T>(value: readonly T[] | undefined): unknown =>
   Array.isArray(value)
     ? { count: value.length, sample: value.slice(0, 5) }
     : value
 
 const emptySummary = (): Record<string, unknown> => ({})
-const taskIdSummary = (args: readonly unknown[]): Record<string, unknown> => ({
-  taskId: args[0],
-})
-const copyIdSummary = (args: readonly unknown[]): Record<string, unknown> => ({
-  copyId: args[0],
-})
 
-const paramsSummary = (value: unknown): Record<string, unknown> => {
-  const params = asRecord(value)
-
-  return {
-    category: params.category,
-    date: params.date,
-    shift: params.shift,
-    machines: sample(params.machines),
-    slots: sample(params.slots),
-    types: sample(params.types),
-    levels: sample(params.levels),
-    aoiImageKind: params.aoiImageKind,
-  }
-}
+const paramsSummary = (params: ScanTaskParams): Record<string, unknown> => ({
+  category: params.category,
+  date: params.date,
+  shift: params.shift,
+  machines: sample(params.machines),
+  slots: sample(params.slots),
+  types: sample(params.types),
+  levels: sample(params.levels),
+  aoiImageKind: params.aoiImageKind,
+})
 
 const copyParamsSummary = (
-  paramsValue: unknown,
+  params: CopyTaskParams,
   extra: Record<string, unknown>,
-): Record<string, unknown> => {
-  const params = asRecord(paramsValue)
+): Record<string, unknown> => ({
+  ...extra,
+  layout: params.layout,
+  conflict: params.conflict,
+  machines: sample(params.machines),
+})
 
-  return {
-    ...extra,
-    layout: params.layout,
-    conflict: params.conflict,
-    machines: sample(params.machines),
-  }
+type ArgSummarizers = {
+  [K in IpcInvokeMethod]: (
+    args: Parameters<ElectronAPI[K]>,
+  ) => Record<string, unknown>
 }
 
-type ArgSummarizer = (args: readonly unknown[]) => Record<string, unknown>
-
-const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
-  createScanTask: (args) => paramsSummary(args[0]),
-  startScanTask: taskIdSummary,
-  pauseScanTask: taskIdSummary,
-  resumeScanTask: taskIdSummary,
-  cancelScanTask: taskIdSummary,
-  getScanTask: taskIdSummary,
-  getScanTaskImages: (args) => ({
-    taskId: args[0],
-    offset: args[1],
-    limit: args[2],
+const SUMMARIZERS: ArgSummarizers = {
+  createScanTask: ([params]) => paramsSummary(params),
+  startScanTask: ([taskId]) => ({ taskId }),
+  pauseScanTask: ([taskId]) => ({ taskId }),
+  resumeScanTask: ([taskId]) => ({ taskId }),
+  cancelScanTask: ([taskId]) => ({ taskId }),
+  getScanTask: ([taskId]) => ({ taskId }),
+  getScanTaskImages: ([taskId, offset, limit]) => ({ taskId, offset, limit }),
+  loadScanHistory: ([taskId]) => ({ taskId }),
+  renameScanHistory: ([taskId, name]) => ({
+    taskId,
+    nameLength: name.length,
   }),
-  loadScanHistory: taskIdSummary,
-  renameScanHistory: (args) => ({
-    taskId: args[0],
-    nameLength: typeof args[1] === 'string' ? args[1].length : 0,
-  }),
-  deleteScanHistory: taskIdSummary,
-  setHistoryLimit: (args) => ({ limit: args[0] }),
-  clearScanHistory: (args) => ({ category: args[0] }),
+  deleteScanHistory: ([taskId]) => ({ taskId }),
+  setHistoryLimit: ([limit]) => ({ limit }),
+  clearScanHistory: ([category]) => ({ category }),
   listScanHistory: emptySummary,
   listExcelHistory: emptySummary,
-  loadExcelHistory: (args) => ({ id: args[0] }),
-  saveExcelHistory: (args) => {
-    const params = asRecord(args[0])
-    return {
-      id: params.id,
-      fileName: params.fileName,
-      sheetCount: Array.isArray(params.sheets) ? params.sheets.length : 0,
-    }
-  },
-  updateExcelHistoryFilter: (args) => {
-    const filter = asRecord(args[1])
-    return {
-      id: args[0],
-      sheetIndex: filter.sheetIndex,
-      lines: sample(filter.selectedLines),
-      defects: sample(filter.selectedDefects),
-      processes:
-        filter.selectedProcesses !== undefined
-          ? sample(filter.selectedProcesses)
-          : undefined,
-    }
-  },
-  renameExcelHistory: (args) => ({
-    id: args[0],
-    nameLength: typeof args[1] === 'string' ? args[1].length : 0,
+  loadExcelHistory: ([id]) => ({ id }),
+  saveExcelHistory: ([params]) => ({
+    id: params.id,
+    fileName: params.fileName,
+    sheetCount: params.sheets.length,
   }),
-  deleteExcelHistory: (args) => ({ id: args[0] }),
+  updateExcelHistoryFilter: ([id, filter]) => ({
+    id,
+    sheetIndex: filter.sheetIndex,
+    lines: sample(filter.selectedLines),
+    defects: sample(filter.selectedDefects),
+    processes:
+      filter.selectedProcesses !== undefined
+        ? sample(filter.selectedProcesses)
+        : undefined,
+  }),
+  renameExcelHistory: ([id, name]) => ({
+    id,
+    nameLength: name.length,
+  }),
+  deleteExcelHistory: ([id]) => ({ id }),
   clearExcelHistory: emptySummary,
-  setExcelHistoryLimit: (args) => ({ limit: args[0] }),
+  setExcelHistoryLimit: ([limit]) => ({ limit }),
   readSettings: emptySummary,
   getSettingsPath: emptySummary,
   getVersion: emptySummary,
@@ -128,69 +107,58 @@ const SUMMARIZERS: Record<IpcInvokeMethod, ArgSummarizer> = {
   downloadUpdate: emptySummary,
   installUpdate: emptySummary,
   openUpdateReleasePage: emptySummary,
-  setupEntryRoot: (args) => ({
-    category: args[0],
-    entryRoot: truncatePath(args[1]),
+  setupEntryRoot: ([category, entryRoot]) => ({
+    category,
+    entryRoot: truncatePath(entryRoot),
   }),
-  checkNetwork: (args) => ({ category: args[0] }),
-  refreshEntryMachines: (args) => ({ category: args[0] }),
-  clearEntryRoot: (args) => ({ category: args[0] }),
-  setTypeCatalog: (args) => ({
-    category: args[0],
-    types: sample(args[1]),
-    groupCount: Object.keys(asRecord(args[2])).length,
+  checkNetwork: ([category]) => ({ category }),
+  refreshEntryMachines: ([category]) => ({ category }),
+  clearEntryRoot: ([category]) => ({ category }),
+  setTypeCatalog: ([category, types, groups]) => ({
+    category,
+    types: sample(types),
+    groupCount: groups ? Object.keys(groups).length : 0,
   }),
-  savePreferences: (args) => {
-    const patch = asRecord(args[0])
-    return { keys: Object.keys(patch), values: patch }
-  },
-  reprobeShares: (args) => ({ category: args[0], keys: sample(args[1]) }),
-  previewCopyPlan: (args) =>
-    copyParamsSummary(args[1], {
-      taskId: args[0],
-      targetDir: truncatePath(args[2]),
+  savePreferences: ([patch]) => ({
+    keys: Object.keys(patch),
+    values: patch,
+  }),
+  reprobeShares: ([category, keys]) => ({ category, keys: sample(keys) }),
+  previewCopyPlan: ([taskId, params, targetDir]) =>
+    copyParamsSummary(params, {
+      taskId,
+      targetDir: truncatePath(targetDir),
     }),
-  startCopyTask: (args) =>
-    copyParamsSummary(args[2], {
-      taskId: args[0],
-      targetDir: truncatePath(args[1]),
+  startCopyTask: ([taskId, targetDir, params]) =>
+    copyParamsSummary(params, {
+      taskId,
+      targetDir: truncatePath(targetDir),
     }),
-  revealCopyTarget: (args) => ({ targetDir: truncatePath(args[0]) }),
-  pauseCopyTask: copyIdSummary,
-  resumeCopyTask: copyIdSummary,
-  cancelCopyTask: copyIdSummary,
-  retryCopyFailures: copyIdSummary,
-  getCopyTask: copyIdSummary,
-  pickDirectory: (args) => ({ title: asRecord(args[0]).title }),
-  pickExcel: () => ({}),
-  readExcelFile: (args) => ({ filePath: truncatePath(args[0]) }),
-  readExcel: (args) => {
-    const params = asRecord(args[0])
-    const data = params.data
-
-    return {
-      dataBytes: ArrayBuffer.isView(data) ? data.byteLength : undefined,
-    }
-  },
-  saveExcel: (args) => {
-    const params = asRecord(args[0])
-    const rows = params.rows
-    const data = params.data
-
-    return {
-      defaultName: params.defaultName,
-      rowCount: Array.isArray(rows) ? rows.length : undefined,
-      dataBytes: ArrayBuffer.isView(data) ? data.byteLength : undefined,
-    }
-  },
-  showItemInFolder: (args) => ({ filePath: truncatePath(args[0]) }),
+  revealCopyTarget: ([targetDir]) => ({ targetDir: truncatePath(targetDir) }),
+  pauseCopyTask: ([copyId]) => ({ copyId }),
+  resumeCopyTask: ([copyId]) => ({ copyId }),
+  cancelCopyTask: ([copyId]) => ({ copyId }),
+  retryCopyFailures: ([copyId]) => ({ copyId }),
+  getCopyTask: ([copyId]) => ({ copyId }),
+  pickDirectory: ([options]) => ({ title: options?.title }),
+  pickExcel: emptySummary,
+  readExcelFile: ([filePath]) => ({ filePath: truncatePath(filePath) }),
+  readExcel: ([params]) => ({
+    dataBytes: params.data.byteLength,
+  }),
+  saveExcel: ([params]) => ({
+    defaultName: params.defaultName,
+    rowCount: params.rows.length,
+    sheetName: params.sheetName,
+  }),
+  showItemInFolder: ([filePath]) => ({ filePath: truncatePath(filePath) }),
   getStorageUsage: emptySummary,
-  cleanupStorageAndRelaunch: (args) => ({ mode: args[0] }),
+  cleanupStorageAndRelaunch: ([mode]) => ({ mode }),
 }
 
-export const summarizeIpcArgs = (
-  method: IpcInvokeMethod,
-  args: readonly unknown[],
+export const summarizeIpcArgs = <K extends IpcInvokeMethod>(
+  method: K,
+  args: Parameters<ElectronAPI[K]>,
 ): Record<string, unknown> => {
   try {
     const summary = SUMMARIZERS[method](args)
@@ -204,118 +172,85 @@ export const summarizeIpcArgs = (
   }
 }
 
-type ResultSummarizer = (result: unknown) => Record<string, unknown> | undefined
+type ResultSummarizers = {
+  [K in IpcInvokeMethod]?: (
+    result: Awaited<ReturnType<ElectronAPI[K]>>,
+  ) => Record<string, unknown> | undefined
+}
 
-const RESULT_SUMMARIZERS: Partial<Record<IpcInvokeMethod, ResultSummarizer>> = {
-  checkNetwork: (value) => {
-    const res = asRecord(value)
-    return {
-      ok: res.ok,
-      online: res.online,
-      wifiSsid: res.wifiSsid,
-      reason: res.reason,
-    }
-  },
-  setupEntryRoot: (value) => {
-    const res = asRecord(value)
-    return {
-      added: res.added,
-      removed: res.removed,
-      relocated: res.relocated,
-    }
-  },
-  refreshEntryMachines: (value) => {
-    const res = asRecord(value)
-    return {
-      added: res.added,
-      removed: res.removed,
-      relocated: res.relocated,
-    }
-  },
-  getUpdateState: (value) => {
-    const res = asRecord(value)
-    return {
-      phase: res.phase,
-      installMode: res.installMode,
-      availableVersion: res.availableVersion,
-      canInstall: res.canInstall,
-      blockedByTasks: res.blockedByTasks,
-    }
-  },
-  checkForUpdates: (value) => {
-    const res = asRecord(value)
-    return {
-      phase: res.phase,
-      availableVersion: res.availableVersion,
-      error: res.error,
-    }
-  },
-  downloadUpdate: (value) => {
-    const res = asRecord(value)
-    return {
-      phase: res.phase,
-      availableVersion: res.availableVersion,
-      error: res.error,
-    }
-  },
-  pickExcel: (value) => {
-    if (!value) return { cancelled: true }
-    return { filePath: truncatePath(value) }
-  },
-  readExcelFile: (value) => {
-    const res = asRecord(value)
-    return {
-      name: res.name,
-      size: res.size,
-      sheetCount: Array.isArray(res.sheets) ? res.sheets.length : 0,
-    }
-  },
-  readExcel: (value) => {
-    if (Array.isArray(value)) return { sheetCount: value.length }
-    const res = asRecord(value)
-    return {
-      sheetCount: Array.isArray(res.sheets) ? res.sheets.length : 0,
-    }
-  },
-  saveExcel: (value) => {
-    const res = asRecord(value)
-    return { saved: res.saved, filePath: truncatePath(res.filePath) }
-  },
-  createScanTask: (value) => {
-    const res = asRecord(value)
-    return { taskId: res.id, status: res.status }
-  },
-  previewCopyPlan: (value) => {
-    const res = asRecord(value)
-    return {
-      totalFiles: res.totalFiles,
-      totalBytes: res.totalBytes,
-      missingBytesCount: res.missingBytesCount,
-    }
-  },
-  startCopyTask: (value) => {
-    const res = asRecord(value)
-    return { copyId: res.id, status: res.status }
-  },
-  getStorageUsage: (value) => {
-    const res = asRecord(value)
-    return {
-      cacheBytes: res.cacheBytes,
-      allDataBytes: res.allDataBytes,
-    }
-  },
-  cleanupStorageAndRelaunch: (value) => {
-    const res = asRecord(value)
-    return { ok: res.ok, blockedReason: res.blockedReason }
-  },
+const RESULT_SUMMARIZERS: ResultSummarizers = {
+  checkNetwork: (res) => ({
+    ok: res.ok,
+    online: res.online,
+    wifiSsid: res.wifiSsid,
+    reason: res.reason,
+  }),
+  setupEntryRoot: (res) => ({
+    added: res.added,
+    removed: res.removed,
+    relocated: res.relocated,
+  }),
+  refreshEntryMachines: (res) => ({
+    added: res.added,
+    removed: res.removed,
+    relocated: res.relocated,
+  }),
+  getUpdateState: (res) => ({
+    phase: res.phase,
+    installMode: res.installMode,
+    availableVersion: res.availableVersion,
+    canInstall: res.canInstall,
+    blockedByTasks: res.blockedByTasks,
+  }),
+  checkForUpdates: (res) => ({
+    phase: res.phase,
+    availableVersion: res.availableVersion,
+    error: res.error,
+  }),
+  downloadUpdate: (res) => ({
+    phase: res.phase,
+    availableVersion: res.availableVersion,
+    error: res.error,
+  }),
+  pickExcel: (filePath) =>
+    filePath ? { filePath: truncatePath(filePath) } : { cancelled: true },
+  readExcelFile: (res) => ({
+    name: res.name,
+    size: res.size,
+    sheetCount: res.sheets.length,
+  }),
+  readExcel: (sheets) => ({
+    sheetCount: sheets.length,
+  }),
+  saveExcel: (savedPath) =>
+    savedPath
+      ? { saved: true, filePath: truncatePath(savedPath) }
+      : { saved: false },
+  createScanTask: (res) => ({ taskId: res.id, status: res.status }),
+  previewCopyPlan: (res) => ({
+    total: res.total,
+    totalBytes: res.totalBytes,
+    sizeUnknown: res.sizeUnknown,
+  }),
+  startCopyTask: (res) => ({ copyId: res.id, status: res.status }),
+  getStorageUsage: (res) => ({
+    cacheBytes: res.cacheBytes,
+    allDataBytes: res.allDataBytes,
+  }),
+  cleanupStorageAndRelaunch: (res) => ({
+    ok: res.ok,
+    blockedReason: res.blockedReason,
+  }),
 }
 
 /** 对高价值 IPC 通道提取轻量返回值摘要，辅助真机无开发环境排障 */
-export const summarizeIpcResult = (
-  method: IpcInvokeMethod,
-  result: unknown,
+export const summarizeIpcResult = <K extends IpcInvokeMethod>(
+  method: K,
+  result: Awaited<ReturnType<ElectronAPI[K]>>,
 ): Record<string, unknown> | undefined => {
-  const summarizer = RESULT_SUMMARIZERS[method]
+  const summarizer = RESULT_SUMMARIZERS[method] as
+    | ((value: Awaited<ReturnType<ElectronAPI[K]>>) => Record<string, unknown> | undefined)
+    | undefined
   if (!summarizer) return undefined
 
   try {

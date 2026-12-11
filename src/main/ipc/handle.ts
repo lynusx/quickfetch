@@ -41,7 +41,9 @@ export const handle = <K extends InvokeMethod>(
     const argsSummary = enabled ? summarizeIpcArgs(method, args) : undefined
 
     try {
-      const result = await listener(event, ...args)
+      const result = (await listener(event, ...args)) as Awaited<
+        ReturnType<ElectronAPI[K]>
+      >
 
       if (enabled) {
         const resultSummary = summarizeIpcResult(method, result)
