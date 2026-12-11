@@ -32,7 +32,7 @@ import { useDisclosure, useReducedMotion } from '@mantine/hooks'
 
 import { ConfirmModal } from '@/components/confirm-modal'
 import { ROUTES } from '@/routes/paths'
-import { formatFileSize } from '@/utils/common'
+import { formatTransferSpeed } from '@/utils/common'
 import type { ScanCategory } from '@shared/ipc'
 import {
   COPY_CONFLICT_LABEL,
@@ -282,7 +282,13 @@ export const StickyCopyBar = ({
                               animationDuration={reducedMotion ? 0 : 220}
                               tabularNumbers
                             />
-                            /{machineStats.length} 台
+                            /{machineStats.length} 台 ·{' '}
+                            <RollingNumber
+                              value={pickedCount}
+                              animationDuration={reducedMotion ? 0 : 220}
+                              tabularNumbers
+                            />{' '}
+                            张
                             {sizeNumeric ? (
                               <Text
                                 component="span"
@@ -518,7 +524,7 @@ export const StickyCopyBar = ({
                           pickedCount}{' '}
                         张
                         {copyTask && copyTask.progress.bytesPerSecond > 0
-                          ? ` · ${formatFileSize(copyTask.progress.bytesPerSecond)}/s`
+                          ? ` · ${formatTransferSpeed(copyTask.progress.bytesPerSecond)}`
                           : ''}
                       </Text>
                       <Group gap="xs">

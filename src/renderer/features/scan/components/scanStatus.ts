@@ -144,6 +144,13 @@ export const branchSummary = (
   const reason = branch.unreachableReason
 
   if (reason) {
+    if (reason === 'share' && branch.missingName) {
+      return {
+        statusText: `${branch.missingName} 目录不存在`,
+        imagesText: '—',
+      }
+    }
+
     return {
       statusText: REASON_TEXT[reason] ?? '不可访问',
       imagesText: '—',

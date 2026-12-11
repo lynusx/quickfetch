@@ -655,10 +655,64 @@ describe('resolver read seam', () => {
 
     assert.equal(resolved.ok, false)
     assert.equal(resolved.unreachable, 'share')
+    assert.equal(resolved.missingName, 'A-01-B')
     assert.deepEqual(persisted, [''])
 
     const probed = await probeLxtShare(host, '20261209', reader)
     assert.equal(probed, '')
+  })
+
+  it('PL: 日期下层机台名支持 1C ↔ 01C 双向补零兜底，不膨胀笛卡尔积', async () => {
+    const { ScanTaskRunner } =
+      await import('../../src/main/services/scanner/task')
+    const root = await makeTempDir('qf-pl-zero-pad-')
+
+    const leaf = join(
+      root,
+      'm1',
+      'pl-1c',
+      'Matting',
+      '2026.12.10',
+      '01C',
+      '夜班',
+      '20',
+      'Fail',
+      'A',
+      '脏污',
+    )
+    await mkdirP(leaf, { recursive: true })
+    await writeFile(join(leaf, 'a.jpg'), 'img')
+
+    const runner = new ScanTaskRunner(
+      {
+        category: 'pl',
+        machines: ['西区/1C'],
+        date: '20261210',
+        shift: '夜班',
+        slots: ['20'],
+        levels: ['A'],
+        types: ['脏污'],
+      },
+      {
+        category: 'pl',
+        resolver: createPlResolver({
+          hosts: new Map([['西区/1C', join(root, 'm1')]]),
+          shares: new Map([['西区/1C', 'pl-1c']]),
+          date: '20261210',
+          onShare: () => undefined,
+        }),
+        load: { readConcurrency: 2, machineBatchSize: 2 },
+      },
+      () => undefined,
+    )
+
+    runner.start()
+    await runner.waitSettled()
+
+    const snap = runner.snapshot()
+    assert.equal(snap.branches[0].status, 'hit')
+    assert.equal(snap.branches[0].images, 1)
+    assert.equal(snap.progress.dirsScanned, 1)
   })
 
   it('resolver: PL 已有候选共享根可读（Matting 超时）时，不因其他不存在候选的 unreadable 误判为 auth', async () => {

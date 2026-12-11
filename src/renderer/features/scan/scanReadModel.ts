@@ -1,6 +1,6 @@
 import type { ScanTask, ScanTaskStatus } from '@shared/ipc'
 
-import { formatDuration, formatEta } from '@/utils/common'
+import { formatDuration, formatEta, formatFileSize } from '@/utils/common'
 import {
   SCAN_STATUS_META,
   branchState,
@@ -50,17 +50,6 @@ export interface ScanTaskView {
   phaseDescription: string
 }
 
-const MB = 1024 * 1024
-const GB = 1024 * MB
-
-/** 结果表「大小」列：固定 M / G 两位小数，配合 tabular-nums 小数点齐平 */
-const formatBranchSize = (bytes: number): string => {
-  if (bytes >= GB) return `${(bytes / GB).toFixed(2)} G`
-  const mb = bytes / MB
-  if (bytes > 0 && mb < 0.01) return '<0.01 M'
-  return `${mb.toFixed(2)} M`
-}
-
 /** 结果表「用时」列：统一以 s 两位小数展示 */
 const formatBranchDuration = (ms: number): string =>
   `${(ms / 1000).toFixed(2)} s`
@@ -87,7 +76,7 @@ export const deriveScanTaskView = (task: ScanTask | null): ScanTaskView => {
     const scanning = branch.status === 'scanning'
     const sizeText =
       branch.bytes != null && (branch.bytes > 0 || branch.images > 0)
-        ? formatBranchSize(branch.bytes)
+        ? formatFileSize(branch.bytes)
         : '—'
     const elapsedText =
       branch.elapsedMs != null ? formatBranchDuration(branch.elapsedMs) : '—'

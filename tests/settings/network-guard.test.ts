@@ -86,9 +86,14 @@ describe('网络前置守卫与品类错误隔离', () => {
 
   it('网络前置守卫: EL 与三类机台按 ADR-0001 判定', () => {
     // EL: 在 JA-PDA 或断网时拦截，在 JA-PC 或有线时放行
+    const elOnPda = evaluateCategoryNetwork('el', {
+      online: true,
+      wifiSsid: 'JA-PDA',
+    })
+    assert.equal(elOnPda.ok, false)
     assert.equal(
-      evaluateCategoryNetwork('el', { online: true, wifiSsid: 'JA-PDA' }).ok,
-      false,
+      elOnPda.message,
+      '当前连接的是 [JA-PDA] 网络，请先切换至办公网络（如 [JA-PC] 或有线网络）后再重试。',
     )
     assert.equal(
       evaluateCategoryNetwork('el', { online: false, wifiSsid: null }).ok,
@@ -109,13 +114,23 @@ describe('网络前置守卫与品类错误隔离', () => {
         evaluateCategoryNetwork(cat, { online: true, wifiSsid: 'JA-PDA' }).ok,
         true,
       )
+      const onPc = evaluateCategoryNetwork(cat, {
+        online: true,
+        wifiSsid: 'JA-PC',
+      })
+      assert.equal(onPc.ok, false)
       assert.equal(
-        evaluateCategoryNetwork(cat, { online: true, wifiSsid: 'JA-PC' }).ok,
-        false,
+        onPc.message,
+        '当前连接的是 [JA-PC] 网络，请先将网络切换至 [JA-PDA] 后再重试。',
       )
+      const onWired = evaluateCategoryNetwork(cat, {
+        online: true,
+        wifiSsid: null,
+      })
+      assert.equal(onWired.ok, false)
       assert.equal(
-        evaluateCategoryNetwork(cat, { online: true, wifiSsid: null }).ok,
-        false,
+        onWired.message,
+        '当前连接的是 [有线] 网络，请先将网络切换至 [JA-PDA] 后再重试。',
       )
       assert.equal(
         evaluateCategoryNetwork(cat, { online: false, wifiSsid: null }).ok,

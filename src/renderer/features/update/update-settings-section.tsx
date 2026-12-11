@@ -20,7 +20,11 @@ import { ConfirmModal } from '@/components/confirm-modal'
 import { SettingsGroup } from '@/features/settings/components/settings-group'
 import { SettingsRow } from '@/features/settings/components/settings-row'
 import { useToast } from '@/hooks/useToast'
-import { formatClockTime, formatFileSize } from '@/utils/common'
+import {
+  formatClockTime,
+  formatFileSize,
+  formatTransferSpeed,
+} from '@/utils/common'
 import {
   selectPreferences,
   useSettingsStore,
@@ -252,7 +256,7 @@ export const UpdateSettingsSection = () => {
                 {state?.percent ?? 0}% ·{' '}
                 {formatFileSize(state?.transferred ?? 0)} /{' '}
                 {formatFileSize(state?.total ?? 0)} ·{' '}
-                {formatFileSize(state?.bytesPerSecond ?? 0)}/s
+                {formatTransferSpeed(state?.bytesPerSecond ?? 0)}
               </Text>
             </Stack>
           </Collapse>

@@ -1,5 +1,7 @@
-import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 
 import type {
   CopyFailure,
@@ -166,8 +168,22 @@ export const planPreview = async (
   }
 }
 
+/** 流式复制缓冲区大小（1 MB）：兼顾远程 SMB 吞吐与秒级实时网速上报 */
+const COPY_STREAM_HIGH_WATER_MARK = 1024 * 1024
+
+export interface CopyFileOptions {
+  /** 流式读取每块数据后的字节增量回调，用于大文件传输期间实时刷新网速 */
+  onProgress?: (deltaBytes: number) => void
+  /** 取消信号：允许在大文件复制中途立即中断并清理临时文件 */
+  signal?: AbortSignal
+}
+
 export interface CopyFs {
-  copyFile: (src: string, dest: string) => Promise<void>
+  copyFile: (
+    src: string,
+    dest: string,
+    options?: CopyFileOptions,
+  ) => Promise<void>
   mkdir: (path: string) => Promise<void>
   writeFile: (path: string, data: string) => Promise<void>
   rename: (from: string, to: string) => Promise<void>
@@ -198,8 +214,46 @@ const defaultDirExists = async (dir: string): Promise<boolean | null> => {
   }
 }
 
+/**
+ * 1 MB 缓冲流式复制（先写临时文件再原子改名）：
+ * 远端 SMB 到本地磁盘无服务端卸载，流式读写与 CopyFileEx 吞吐相当，
+ * 同时能实时上报字节进度（大文件途中网速不归零）并在取消/出错时立刻中断并清理残片。
+ */
+const streamCopyFile = async (
+  src: string,
+  dest: string,
+  options?: CopyFileOptions,
+): Promise<void> => {
+  const srcFs = toFsPath(src)
+  const destFs = toFsPath(dest)
+  const tempDest = `${destFs}.${process.pid}.${crypto.randomUUID()}.part`
+  const reader = createReadStream(srcFs, {
+    highWaterMark: COPY_STREAM_HIGH_WATER_MARK,
+  })
+  const writer = createWriteStream(tempDest, {
+    highWaterMark: COPY_STREAM_HIGH_WATER_MARK,
+  })
+
+  if (options?.onProgress) {
+    const onProgress = options.onProgress
+    reader.on('data', (chunk: string | Buffer) => {
+      const size =
+        typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length
+      if (size > 0) onProgress(size)
+    })
+  }
+
+  try {
+    await pipeline(reader, writer, { signal: options?.signal })
+    await rename(tempDest, destFs)
+  } catch (error) {
+    await rm(tempDest, { force: true }).catch(() => undefined)
+    throw error
+  }
+}
+
 const defaultCopyFs: CopyFs = {
-  copyFile: (src, dest) => copyFile(toFsPath(src), toFsPath(dest)),
+  copyFile: streamCopyFile,
   mkdir: async (path) => {
     await mkdir(toFsPath(path), { recursive: true })
   },
@@ -846,26 +900,29 @@ export class CopyTaskRunner {
 
     this.touch('', true)
 
-    // 外层按批推进只为让 progress 的批号有意义，真正的并发控制交给 pool
-    while (this.cursor < total) {
-      const batchEnd = Math.min(this.cursor + this.batchSize, total)
-      const batch = work.slice(this.cursor, batchEnd)
+    // 去掉外层批次栅栏：全部待复制项直接进入 limiter 流水线派发，
+    // 避免单张慢图卡住整批并发槽；暂停/取消在每项开始前过 checkpoint，
+    // 并在每完成 batchSize 项时记一条汇总日志。
+    const pending = work.slice(this.cursor)
+    let completedInRound = 0
 
-      await this.pool(batch, (item) => this.copyOne(item))
+    await this.pool(pending, async (item) => {
+      await this.copyOne(item)
+      completedInRound += 1
+      this.cursor += 1
 
-      this.cursor = batchEnd
-
-      logger.debug('copy', 'copy.batch.end', {
-        copyId: this.id,
-        cursor: this.cursor,
-        total,
-        copied: this.copied,
-        failed: this.failures.length,
-        copiedBytes: this.copiedBytes,
-      })
-
-      this.touch('', true)
-    }
+      if (completedInRound % this.batchSize === 0 || this.cursor >= total) {
+        logger.debug('copy', 'copy.batch.end', {
+          copyId: this.id,
+          cursor: this.cursor,
+          total,
+          copied: this.copied,
+          failed: this.failures.length,
+          copiedBytes: this.copiedBytes,
+        })
+        this.touch('', true)
+      }
+    })
   }
 
   private async copyOne(item: PlanItem): Promise<void> {
@@ -889,11 +946,27 @@ export class CopyTaskRunner {
       return
     }
 
+    let streamedBytes = 0
+
     try {
-      await this.fs.copyFile(item.from, item.to)
+      await this.fs.copyFile(item.from, item.to, {
+        signal: this.lifecycle.signal,
+        onProgress: (deltaBytes) => {
+          streamedBytes += deltaBytes
+          this.copiedBytes += deltaBytes
+          this.speed.value(Date.now(), this.copiedBytes)
+          this.touch(item.to)
+        },
+      })
 
       this.copied += 1
-      this.copiedBytes += item.size ?? 0
+      // 自定义测试 adapter 不回调 onProgress 时按已知体积补齐；
+      // 若流式读取字节与预检 size 存在差异，以已知 item.size 对齐保持 copiedBytes === totalBytes 恒成立
+      if (item.size !== undefined) {
+        this.copiedBytes += item.size - streamedBytes
+      } else if (streamedBytes === 0) {
+        this.copiedBytes += 0
+      }
       if (item.renamed) this.renamed += 1
       this.gate.sample(false)
 
@@ -911,9 +984,14 @@ export class CopyTaskRunner {
         }))
       }
     } catch (error) {
+      // 未完成的文件不计入已复制字节，回滚途中累加的流式增量
+      if (streamedBytes > 0) {
+        this.copiedBytes = Math.max(0, this.copiedBytes - streamedBytes)
+      }
+
       // 源文件被占用、权限不足、磁盘满等：记录后继续，不中断整批；
       // 但取消要立刻传播，不能被当成普通失败吞掉
-      if (isAbortError(error)) throw error
+      if (isAbortError(error) || this.lifecycle.signal.aborted) throw error
 
       const missing = isMissingFsError(error)
       const reason = missing

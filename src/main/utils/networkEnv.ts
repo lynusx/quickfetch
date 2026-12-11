@@ -231,8 +231,8 @@ export const evaluateCategoryNetwork = (
         online: true,
         wifiSsid,
         reason: 'wrong-wifi',
-        title: '请切换网络后再操作',
-        message: `当前连接的是质量专用内网（${NETWORK_NAME}），无法访问 EL 共享盘。请先切换到办公网络（如 ${EL_NETWORK_NAME} 或有线网络）后再重试。`,
+        title: '请切换网络',
+        message: `当前连接的是 [${NETWORK_NAME}] 网络，请先切换至办公网络（如 [${EL_NETWORK_NAME}] 或有线网络）后再重试。`,
       }
     }
 
@@ -243,7 +243,7 @@ export const evaluateCategoryNetwork = (
         wifiSsid,
         reason: 'offline',
         title: '当前未连接网络',
-        message: `无法访问 EL 共享盘，请先连接办公网络（如 ${EL_NETWORK_NAME} 或有线网络）后再重试。`,
+        message: `无法访问 EL 共享盘，请先连接办公网络（如 [${EL_NETWORK_NAME}] 或有线网络）后再重试。`,
       }
     }
 
@@ -261,21 +261,19 @@ export const evaluateCategoryNetwork = (
       wifiSsid: null,
       reason: 'offline',
       title: '当前未连接网络',
-      message: `访问机台图片需要连接质量专用内网（${NETWORK_NAME}），请先连接该 WiFi 后再重试。`,
+      message: `访问机台图片需要连接质量专用内网 [${NETWORK_NAME}]，请先连接该网络后再重试。`,
     }
   }
 
-  const currentHint = wifiSsid
-    ? `当前连接的 WiFi 为「${wifiSsid}」`
-    : '当前未连接专用 WiFi'
+  const currentNet = wifiSsid ? `[${wifiSsid}]` : '[有线]'
 
   return {
     ok: false,
     online,
     wifiSsid,
     reason: 'wrong-wifi',
-    title: `请先连接 ${NETWORK_NAME} 网络`,
-    message: `${currentHint}，访问机台图片必须在质量专用内网（${NETWORK_NAME}）下进行，请先切换 WiFi 后再重试。`,
+    title: '请切换网络',
+    message: `当前连接的是 ${currentNet} 网络，请先将网络切换至 [${NETWORK_NAME}] 后再重试。`,
   }
 }
 
