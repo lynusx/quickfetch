@@ -637,7 +637,7 @@ describe('resolver read seam', () => {
     const persisted: Array<string | null> = []
 
     const reader = async (path: string) => {
-      const p = asPosix(path)
+      const p = asPosix(path).replace(/\/+$/, '')
       if (p.endsWith('/el')) return result('ok', ['other'])
       if (p.endsWith('/el/A-01-B')) return result('missing')
       return result('unreadable')
@@ -666,7 +666,7 @@ describe('resolver read seam', () => {
     const persisted: Array<string | null> = []
 
     const reader = async (path: string) => {
-      const p = asPosix(path)
+      const p = asPosix(path).replace(/\/+$/, '')
       if (p.endsWith('/pl-3a')) return result('ok', ['Matting'])
       if (p.endsWith('/pl-3a/Matting')) return result('unreachable')
       return result('unreadable')
