@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { requiresNetworkGuard } from '../../src/renderer/features/scan/networkGuardStore'
 import { describePrefixFailure } from '../../src/main/services/scanner/diagnosis'
 import { defaultSettings } from '../../src/main/services/settings'
 import {
@@ -191,5 +192,25 @@ describe('网络前置守卫与品类错误隔离', () => {
     const cleared = await store.getState().clearEntry('el')
     assert.equal(cleared, true)
     assert.equal(selectCategoryError('el')(store.getState()), null)
+  })
+
+  it('ADR-0001 策略矩阵: 4 品类 × 5 动作前置守卫判定穷举一致', () => {
+    assert.equal(requiresNetworkGuard('el', 'setup-entry'), true)
+    assert.equal(requiresNetworkGuard('el', 'refresh-entry'), true)
+    assert.equal(requiresNetworkGuard('el', 'scan'), true)
+    assert.equal(requiresNetworkGuard('el', 'copy'), true)
+
+    assert.equal(requiresNetworkGuard('aoi', 'setup-entry'), false)
+    assert.equal(requiresNetworkGuard('aoi', 'refresh-entry'), false)
+    assert.equal(requiresNetworkGuard('aoi', 'scan'), true)
+    assert.equal(requiresNetworkGuard('aoi', 'copy'), true)
+
+    for (const cat of ['lxt', 'pl'] as const) {
+      assert.equal(requiresNetworkGuard(cat, 'setup-entry'), false)
+      assert.equal(requiresNetworkGuard(cat, 'refresh-entry'), true)
+      assert.equal(requiresNetworkGuard(cat, 'scan'), true)
+      assert.equal(requiresNetworkGuard(cat, 'copy'), true)
+      assert.equal(requiresNetworkGuard(cat, 'reprobe'), true)
+    }
   })
 })

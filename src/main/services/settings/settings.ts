@@ -43,6 +43,8 @@ import {
 } from '../../../shared/scanCategories'
 import { ENTRY_DESCRIPTORS } from '../discovery/categories'
 import { discoverMachines } from '../discovery/el'
+import { createLimiter } from '../../utils/limiter'
+import { loadFrom } from './load'
 import { machineKey, splitMachine } from '../discovery/shortcuts'
 import type { Discovery } from '../discovery/shortcuts'
 import { logger } from '../log'
@@ -534,7 +536,15 @@ export const createCategoryEntryActions = (
       )
     }
 
-    return setupEntry(category, entryRoot)
+    const result = await setupEntry(category, entryRoot)
+
+    // 力禧特/利珀刷新入口时在主进程内单次串联有界并发共享重探，避免前端双 IPC 半事务状态
+    if (category === 'lxt' || category === 'pl') {
+      const settings = await reprobeShares(category)
+      return { ...result, settings }
+    }
+
+    return result
   }
 
   /** 单次原子写回一批共享探测结果；主机地址已变或值未变时跳过对应项 */
@@ -596,33 +606,39 @@ export const createCategoryEntryActions = (
     }
   }
 
-  /** 串行探测目标机台共享名后，以单次原子写落盘全部有效变更 */
+  /** 有界并发探测目标机台共享名后，以单次原子写落盘全部有效变更 */
   const reprobeShares = async (
     category: 'lxt' | 'pl',
     keys?: string[],
   ): Promise<AppSettings> => {
     const initial = await targetStore.read()
     const date = today()
+    const keySet = keys ? new Set(keys) : null
     const targets = initial.categories[category].machines.filter(
-      (item) => !item.stale && (keys ? keys.includes(item.key) : true),
+      (item) => !item.stale && (keySet ? keySet.has(item.key) : true),
     )
 
+    const limiter = createLimiter(loadFrom(initial.preferences).readConcurrency)
     const patches: SharePatch[] = []
 
-    for (const machine of targets) {
-      const share =
-        category === 'lxt'
-          ? await probeLxt(machine.host, date)
-          : await (() => {
-              const [plant, name] = splitMachine(machine.key)
-              return probePl(machine.host, name, plant, date)
-            })()
+    await Promise.all(
+      targets.map((machine) =>
+        limiter(async () => {
+          const share =
+            category === 'lxt'
+              ? await probeLxt(machine.host, date)
+              : await (() => {
+                  const [plant, name] = splitMachine(machine.key)
+                  return probePl(machine.host, name, plant, date)
+                })()
 
-      // null 表示网络不通或未认证（结论不确定），保留原缓存；'' 与具体名称均有效落盘
-      if (share !== null) {
-        patches.push({ key: machine.key, share, host: machine.host })
-      }
-    }
+          // null 表示网络不通或未认证（结论不确定），保留原缓存；'' 与具体名称均有效落盘
+          if (share !== null) {
+            patches.push({ key: machine.key, share, host: machine.host })
+          }
+        }),
+      ),
+    )
 
     return rememberShares(category, patches)
   }

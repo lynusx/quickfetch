@@ -43,6 +43,8 @@ interface SettingsState {
   error: string | null
   /** 按品类隔离的入口目录/机台操作错误，避免 EL 报错串到其他品类页面 */
   categoryErrors: Partial<Record<ScanCategory, string | null>>
+  /** 按品类隔离的入口识别/共享探测忙碌态，避免力禧特探测锁定 EL/AOI 或设置页按钮 */
+  categorySaving: Partial<Record<ScanCategory, boolean>>
 }
 
 export interface LoadSettingsOptions {
@@ -121,6 +123,13 @@ export const selectCategoryError =
     categoryErrors: Partial<Record<ScanCategory, string | null>>
   }): string | null =>
     state.categoryErrors[category] ?? null
+
+export const selectCategorySaving =
+  (category: ScanCategory) =>
+  (state: {
+    categorySaving: Partial<Record<ScanCategory, boolean>>
+  }): boolean =>
+    Boolean(state.categorySaving[category])
 
 const EMPTY_ENV_OVERRIDES: PreferenceKey[] = []
 
@@ -280,6 +289,7 @@ export const createRendererSettingsStore = (
         saving: false,
         error: null,
         categoryErrors: {},
+        categorySaving: {},
 
         load: (options) => {
           const force = options?.force === true
@@ -317,7 +327,7 @@ export const createRendererSettingsStore = (
 
         setupEntry: async (category, entryRoot) => {
           set((state) => ({
-            saving: true,
+            categorySaving: { ...state.categorySaving, [category]: true },
             ...errorPatch(state, null, category),
           }))
           const label =
@@ -335,13 +345,15 @@ export const createRendererSettingsStore = (
             )
             return null
           } finally {
-            set({ saving: false })
+            set((state) => ({
+              categorySaving: { ...state.categorySaving, [category]: false },
+            }))
           }
         },
 
         refreshEntry: async (category) => {
           set((state) => ({
-            saving: true,
+            categorySaving: { ...state.categorySaving, [category]: true },
             ...errorPatch(state, null, category),
           }))
           const hasShares = category === 'lxt' || category === 'pl'
@@ -350,27 +362,25 @@ export const createRendererSettingsStore = (
             : '重新识别机台失败'
 
           try {
+            // 主进程 refreshEntryMachines 对力禧特/利珀已单次原子串联有界并发共享重探
             const result = await api().refreshEntryMachines(category)
             set({ settings: result.settings })
-
-            if (!hasShares) return result
-
-            const reprobed = await api().reprobeShares(category)
-            set({ settings: reprobed })
-            return { ...result, settings: reprobed }
+            return result
           } catch (error) {
             set((state) =>
               errorPatch(state, toErrorMessage(error, label), category),
             )
             return null
           } finally {
-            set({ saving: false })
+            set((state) => ({
+              categorySaving: { ...state.categorySaving, [category]: false },
+            }))
           }
         },
 
         clearEntry: async (category) => {
           set((state) => ({
-            saving: true,
+            categorySaving: { ...state.categorySaving, [category]: true },
             ...errorPatch(state, null, category),
           }))
 
@@ -388,7 +398,9 @@ export const createRendererSettingsStore = (
             )
             return false
           } finally {
-            set({ saving: false })
+            set((state) => ({
+              categorySaving: { ...state.categorySaving, [category]: false },
+            }))
           }
         },
 
@@ -459,7 +471,7 @@ export const createRendererSettingsStore = (
 
         reprobeShares: async (category) => {
           set((state) => ({
-            saving: true,
+            categorySaving: { ...state.categorySaving, [category]: true },
             ...errorPatch(state, null, category),
           }))
           try {
@@ -476,7 +488,9 @@ export const createRendererSettingsStore = (
             )
             return false
           } finally {
-            set({ saving: false })
+            set((state) => ({
+              categorySaving: { ...state.categorySaving, [category]: false },
+            }))
           }
         },
 

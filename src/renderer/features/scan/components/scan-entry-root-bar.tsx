@@ -31,11 +31,15 @@ import { useToast } from '@/hooks/useToast'
 import {
   selectCategoryConfig,
   selectCategoryError,
+  selectCategorySaving,
   useSettingsStore,
-} from '@/features/settings'
+} from '@/features/settings/settingsStore'
 import type { EntrySetupResult, ScanCategory, SkippedLink } from '@shared/ipc'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
-import { ensureCategoryNetwork } from '../networkGuardStore'
+import {
+  formatEntryRefreshToast,
+  guardCategoryAction,
+} from '../networkGuardStore'
 import { scanStoreOf } from '../stores/scanStore'
 import classes from '../scan.module.css'
 
@@ -82,7 +86,7 @@ const useEntryRootActions = (
   const { showToast } = useToast()
 
   const categoryConfig = useSettingsStore(selectCategoryConfig(category))
-  const saving = useSettingsStore((state) => state.saving)
+  const saving = useSettingsStore(selectCategorySaving(category))
   const error = useSettingsStore(selectCategoryError(category))
   const setupEntry = useSettingsStore((state) => state.setupEntry)
   const refreshEntry = useSettingsStore((state) => state.refreshEntry)
@@ -113,32 +117,21 @@ const useEntryRootActions = (
   const announce = (result: EntrySetupResult | null, path?: string) => {
     if (!result) return
 
-    if (category === 'el') {
-      showToast(
-        path ? '入口目录已更新' : '机台已重新识别',
-        path ?? entryRoot ?? '',
-        'info',
-      )
-      onChanged?.()
-      return
-    }
-
-    const parts: string[] = []
-    if (result.added) parts.push(`${result.added} 台新增`)
-    if (result.removed) parts.push(`${result.removed} 台已从入口移除`)
-    if (result.relocated) parts.push(`${result.relocated} 台位置已更新`)
-
-    showToast('机台识别完成', parts.join('，') || '机台列表无变化', 'info')
+    const toast = formatEntryRefreshToast(category, result, {
+      changedPath: path,
+      fallbackPath: entryRoot,
+    })
+    showToast(toast.title, toast.message, 'info')
     onChanged?.()
   }
 
   const runRefresh = async (): Promise<void> => {
-    if (category !== 'aoi' && !(await ensureCategoryNetwork(category))) return
+    if (!(await guardCategoryAction(category, 'refresh-entry'))) return
     announce(await refreshEntry(category))
   }
 
   const pickRoot = async () => {
-    if (category === 'el' && !(await ensureCategoryNetwork('el'))) return
+    if (!(await guardCategoryAction(category, 'setup-entry'))) return
     const config = CATEGORY_CONFIG[category]
     const picked = await window.electronAPI.pickDirectory({
       title: config.pickTitle,
@@ -158,7 +151,7 @@ const useEntryRootActions = (
       return (await runClear()) ? 'cleared' : 'noop'
     }
     if (trimmed === (entryRoot ?? '')) return 'noop'
-    if (category === 'el' && !(await ensureCategoryNetwork('el'))) return 'noop'
+    if (!(await guardCategoryAction(category, 'setup-entry'))) return 'noop'
     const result = await setupEntry(category, trimmed)
     announce(result, trimmed)
     return result ? 'saved' : 'noop'

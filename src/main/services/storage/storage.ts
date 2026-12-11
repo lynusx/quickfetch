@@ -26,7 +26,7 @@ import { getTaskBlock } from '../update/taskGate'
  * 存储空间统计与重启无锁清理（见 ADR-0005）。
  *
  * - 清理缓存：Chromium 各类缓存 + electron-updater 下载缓存 + 残留 `.tmp`；
- *   明确保留 `Local Storage`（保存扫描页已选不良类型）、`settings.json`、`history/`、`logs/`。
+ *   明确保留 `Local Storage`、`settings.json`、`history/`、`logs/`（应用偏好与已选不良类型均已统一持久化在 `settings.json`）。
  * - 清空数据：连同 `userData` 与整个 `sessionData`、`updaterCache` 一并删除，恢复初始态。
  */
 
@@ -116,39 +116,64 @@ const measureTempFilesInDir = async (dir: string): Promise<number> => {
   }
 }
 
+const CHROMIUM_CACHE_SET = new Set<string>(CHROMIUM_CACHE_ENTRIES)
+
+/** 单遍遍历 sessionDataDir：把 Chromium 缓存目录与其余运行态目录一次分流，避免重复遍历数千缓存文件 */
+const measureSessionDataSplit = async (
+  sessionDataDir: string,
+): Promise<{ chromiumCacheBytes: number; sessionDataBytes: number }> => {
+  try {
+    const entries = await readdir(sessionDataDir, { withFileTypes: true })
+    let chromiumCacheBytes = 0
+    let otherBytes = 0
+
+    await Promise.all(
+      entries.map(async (entry) => {
+        const bytes = await measurePathBytes(join(sessionDataDir, entry.name))
+        if (CHROMIUM_CACHE_SET.has(entry.name)) {
+          chromiumCacheBytes += bytes
+        } else {
+          otherBytes += bytes
+        }
+      }),
+    )
+
+    return {
+      chromiumCacheBytes,
+      sessionDataBytes: chromiumCacheBytes + otherBytes,
+    }
+  } catch {
+    return { chromiumCacheBytes: 0, sessionDataBytes: 0 }
+  }
+}
+
 export const computeStorageUsage = async (
   dirs: StorageDirs,
 ): Promise<StorageUsage> => {
   const [
-    chromiumCacheSizes,
+    sessionSplit,
     updaterCacheBytes,
     rootTmpBytes,
     scanTmpBytes,
     excelTmpBytes,
     userDataBytes,
-    sessionDataBytes,
   ] = await Promise.all([
-    Promise.all(
-      CHROMIUM_CACHE_ENTRIES.map((name) =>
-        measurePathBytes(join(dirs.sessionDataDir, name)),
-      ),
-    ),
+    measureSessionDataSplit(dirs.sessionDataDir),
     measurePathBytes(dirs.updaterCacheDir),
     measureTempFilesInDir(dirs.userDataDir),
     measureTempFilesInDir(join(dirs.userDataDir, 'history', 'scan')),
     measureTempFilesInDir(join(dirs.userDataDir, 'history', 'excel')),
     measurePathBytes(dirs.userDataDir),
-    measurePathBytes(dirs.sessionDataDir),
   ])
 
-  const chromiumCacheBytes = chromiumCacheSizes.reduce((sum, n) => sum + n, 0)
   const cacheBytes =
-    chromiumCacheBytes +
+    sessionSplit.chromiumCacheBytes +
     updaterCacheBytes +
     rootTmpBytes +
     scanTmpBytes +
     excelTmpBytes
-  const allDataBytes = userDataBytes + sessionDataBytes + updaterCacheBytes
+  const allDataBytes =
+    userDataBytes + sessionSplit.sessionDataBytes + updaterCacheBytes
 
   return { cacheBytes, allDataBytes }
 }

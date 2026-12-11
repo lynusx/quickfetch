@@ -210,7 +210,9 @@ export const createHistoryStore = (dir: string): HistoryStore => {
 
   const listRecords = async (): Promise<HistoryRecord[]> => {
     const records = await archive.listRecords()
-    records.sort((a, b) => b.createdAt - a.createdAt)
+    records.sort(
+      (a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id),
+    )
     return records
   }
 

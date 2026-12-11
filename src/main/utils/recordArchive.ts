@@ -164,7 +164,9 @@ export const createFileRecordArchive = <
       ),
     )
 
-    items.sort((a, b) => b.createdAt - a.createdAt)
+    items.sort(
+      (a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id),
+    )
     return items
   }
 

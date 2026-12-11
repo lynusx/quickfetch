@@ -19,14 +19,20 @@ import {
   useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
-import { useSettingsStore } from '@/features/settings'
+import {
+  selectCategorySaving,
+  useSettingsStore,
+} from '@/features/settings/settingsStore'
 import { useToast } from '@/hooks/useToast'
 import type { Plant, ScanCategory } from '@shared/ipc'
 import { plantLabel } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
 import { formatMachineName } from '../machineDisplay'
-import { ensureCategoryNetwork } from '../networkGuardStore'
+import {
+  formatEntryRefreshToast,
+  guardCategoryAction,
+} from '../networkGuardStore'
 import { scanScopeOf } from '../scanScope'
 import type { AoiSideGroup, PickableMachine } from './plant-machine-model'
 import {
@@ -71,7 +77,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
   const meta = SCAN_CATEGORY_META[category]
 
   const settings = useSettingsStore((state) => state.settings)
-  const saving = useSettingsStore((state) => state.saving)
+  const saving = useSettingsStore(selectCategorySaving(category))
   const refreshEntry = useSettingsStore((state) => state.refreshEntry)
 
   const { plant, selectedMachines } = scope.useSlice((state) => ({
@@ -240,25 +246,12 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
   }
 
   const handleRefresh = async () => {
-    if (category !== 'aoi' && !(await ensureCategoryNetwork(category))) return
+    if (!(await guardCategoryAction(category, 'refresh-entry'))) return
     const result = await refreshEntry(category)
     if (!result) return
 
-    if (category === 'el') {
-      showToast(
-        '机台已重新识别',
-        result.settings.categories.el.entryRoot ?? '',
-        'info',
-      )
-      return
-    }
-
-    const parts: string[] = []
-    if (result.added) parts.push(`${result.added} 台新增`)
-    if (result.removed) parts.push(`${result.removed} 台已从入口移除`)
-    if (result.relocated) parts.push(`${result.relocated} 台位置已更新`)
-
-    showToast('机台识别完成', parts.join('，') || '机台列表无变化', 'info')
+    const toast = formatEntryRefreshToast(category, result)
+    showToast(toast.title, toast.message, 'info')
   }
 
   const renderNode = ({
