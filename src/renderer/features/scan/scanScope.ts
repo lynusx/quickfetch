@@ -365,6 +365,7 @@ export const createScanScope = (
 
   let dateSeeded = false
   let levelsSeeded = false
+  let typesHydrated = false
 
   const store = create<ScanScopeState>()(
     devtools(
@@ -470,7 +471,15 @@ export const createScanScope = (
 
     if (settings !== null) {
       const catalog = settings.categories[category].typeCatalog
-      const aliveTypes = cur.types.filter((type) => catalog.includes(type))
+      let baseTypes = cur.types
+      if (!typesHydrated) {
+        typesHydrated = true
+        const saved = settings.preferences.scanSelectedTypes[category]
+        if (baseTypes.length === 0 && saved && saved.length > 0) {
+          baseTypes = saved
+        }
+      }
+      const aliveTypes = baseTypes.filter((type) => catalog.includes(type))
       if (!sameList(aliveTypes, cur.types)) {
         patch.types = aliveTypes
       }
@@ -525,6 +534,7 @@ export const createScanScope = (
     restore: (item, settings) => {
       dateSeeded = true
       levelsSeeded = true
+      typesHydrated = true
 
       const cur = store.getState()
       const {
@@ -625,20 +635,26 @@ export const createScanScope = (
         levels: cur.levels.length === PL_LEVELS.length ? [] : [...PL_LEVELS],
       })
     },
-    setTypes: (types) => store.setState({ types }),
+    setTypes: (types) => {
+      typesHydrated = true
+      store.setState({ types })
+    },
     toggleAllTypes: (catalog) => {
+      typesHydrated = true
       const cur = store.getState()
       store.setState({
         types: cur.types.length === catalog.length ? [] : [...catalog],
       })
     },
     addSelectedType: (type) => {
+      typesHydrated = true
       const cur = store.getState()
       if (!cur.types.includes(type)) {
         store.setState({ types: [...cur.types, type] })
       }
     },
     removeSelectedType: (type) => {
+      typesHydrated = true
       const cur = store.getState()
       if (cur.types.includes(type)) {
         store.setState({ types: cur.types.filter((item) => item !== type) })
@@ -770,12 +786,15 @@ const createPersistedScope = (category: ScanCategory): ScanScope => {
     hydrated = true
     if (touchedByUser) return
 
-    const saved = settings.preferences.scanSelectedTypes[category]
-    if (!saved || saved.length === 0) return
-
     hydrating = true
     try {
-      scope.setTypes(saved)
+      const catalog = settings.categories[category].typeCatalog
+      const saved = (
+        settings.preferences.scanSelectedTypes[category] ?? []
+      ).filter((type) => catalog.includes(type))
+      if (saved.length > 0) {
+        scope.setTypes(saved)
+      }
     } finally {
       hydrating = false
     }

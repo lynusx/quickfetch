@@ -343,6 +343,7 @@ export const probePlShare = async (
       taskDate: date,
       parseDate: parsePlDate,
       order: index,
+      shortCircuitOnTaskDate: true,
       read,
     })),
   )
@@ -732,6 +733,7 @@ const probePlCandidates = async (
       taskDate,
       parseDate: parsePlDate,
       order: index + 1,
+      shortCircuitOnTaskDate: true,
       read,
     })),
   )

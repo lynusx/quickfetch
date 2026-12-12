@@ -34,7 +34,6 @@ import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 import { scanScopeOf } from '../scanScope'
 import classes from '../scan.module.css'
 
-const ALL_TYPES_NODE = 'group:all-types'
 const TYPE_GROUP_PREFIX = 'type-group:'
 const EMPTY_CATALOG: string[] = []
 const EMPTY_TYPE_GROUPS: Record<string, string> = {}
@@ -53,10 +52,10 @@ interface TypePickerProps {
 }
 
 /**
- * Type Picker（类型 TreeSelect 选择器）。
+ * Type Picker（不良类型 TreeSelect 选择器）。
  *
- * - 顶层「全部类型」父节点下挂各分组节点（可展开、整组勾选）与未分组类型（视为单独分组）
- * - 右上角保留编辑图标按钮，弹窗维护类型清单与可选分组
+ * - 一级节点直接平铺各自定义分组节点（可展开、整组勾选）与未分组不良类型
+ * - 右上角保留编辑图标按钮，弹窗维护不良类型清单与可选分组
  */
 const TypePicker = ({ category }: TypePickerProps) => {
   const scope = scanScopeOf(category)
@@ -137,30 +136,21 @@ const TypePicker = ({ category }: TypePickerProps) => {
       }
     }
 
-    const data: TreeNodeData[] =
-      catalog.length === 0
-        ? []
-        : [
-            {
-              value: ALL_TYPES_NODE,
-              label: '全部类型',
-              children: topEntries.map((entry) =>
-                entry.kind === 'group'
-                  ? {
-                      value: entry.bucket.nodeValue,
-                      label: entry.bucket.name,
-                      children: entry.bucket.types.map((type) => ({
-                        value: type,
-                        label: type,
-                      })),
-                    }
-                  : {
-                      value: entry.type,
-                      label: entry.type,
-                    },
-              ),
-            },
-          ]
+    const data: TreeNodeData[] = topEntries.map((entry) =>
+      entry.kind === 'group'
+        ? {
+            value: entry.bucket.nodeValue,
+            label: entry.bucket.name,
+            children: entry.bucket.types.map((type) => ({
+              value: type,
+              label: type,
+            })),
+          }
+        : {
+            value: entry.type,
+            label: entry.type,
+          },
+    )
 
     return {
       treeData: data,
@@ -177,7 +167,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
       return
     }
 
-    const nextExpanded = [ALL_TYPES_NODE]
+    const nextExpanded: string[] = []
 
     for (const group of namedGroups) {
       if (group.types.some((type) => selectedSet.has(type))) {
@@ -251,28 +241,6 @@ const TypePicker = ({ category }: TypePickerProps) => {
     checked,
     expand,
   }: TreeSelectRenderNodePayload) => {
-    if (node.value === ALL_TYPES_NODE) {
-      const selectedCount = catalog.filter((type) =>
-        selectedSet.has(type),
-      ).length
-      const allSelected = catalog.length > 0 && selectedCount === catalog.length
-      const isIndeterminate = selectedCount > 0 && !allSelected
-
-      return (
-        <TreeGroupRow
-          label={node.label}
-          expanded={expanded}
-          hasChildren={hasChildren}
-          checked={allSelected}
-          indeterminate={isIndeterminate}
-          selectedCount={selectedCount}
-          totalCount={catalog.length}
-          onExpand={expand}
-          onToggleGroup={() => scope.toggleAllTypes(catalog)}
-        />
-      )
-    }
-
     const groupBucket = groupMetaMap.get(node.value)
     if (groupBucket) {
       const selectedInGroup = groupBucket.types.filter((type) =>

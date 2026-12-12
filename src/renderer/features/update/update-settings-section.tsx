@@ -165,7 +165,7 @@ export const UpdateSettingsSection = () => {
         <Box aria-live="polite">
           <SettingsRow
             label={versionLabel}
-            help="安装版支持自动下载与重启安装；免安装版仅检查新版本，需手动下载压缩包覆盖原目录。"
+            help="安装版基于 blockmap 支持增量下载（失败时自动回退全量）与重启安装；免安装版仅检查新版本，需手动下载全量压缩包覆盖原目录。"
           >
             <Group gap="sm" wrap="wrap" justify="flex-end">
               {statusText ? (

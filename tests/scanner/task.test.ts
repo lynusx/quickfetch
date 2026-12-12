@@ -403,7 +403,7 @@ describe('断网熔断与阶段判定', () => {
     return root
   }
 
-  it('熔断: 阈值边界（窗口 / 比例 / 机台累计 / 复位）', async () => {
+  it('熔断: 阈值边界（4→8→12 阶梯、连通清零、暂停不重入）', async () => {
     const fresh = () => {
       const state = { pauses: 0, running: true }
 
@@ -419,60 +419,72 @@ describe('断网熔断与阶段判定', () => {
       }
     }
 
-    // 样本不足 8 个不下结论；第 8 个仍失败才暂停
+    // 初始阈值 4：连续 3 台不可达不暂停，第 4 台触发暂停
     const first = fresh()
-    for (let i = 0; i < 7; i += 1) first.breaker.sampleRead(true)
+    assert.equal(first.breaker.stats().threshold, 4)
+    for (let i = 0; i < 3; i += 1) first.breaker.sampleMachine(false)
     assert.equal(first.state.pauses, 0)
-    first.breaker.sampleRead(true)
+    first.breaker.sampleMachine(false)
     assert.equal(first.state.pauses, 1)
 
     // 暂停之后不再重复触发
     first.state.running = false
-    first.breaker.sampleRead(true)
+    first.breaker.sampleMachine(false)
     assert.equal(first.state.pauses, 1)
 
-    // 恰好 9/10 = 90% 触发；8/9 = 88.9% 不触发
-    const ratio = fresh()
-    for (let i = 0; i < 7; i += 1) ratio.breaker.sampleRead(true)
-    ratio.breaker.sampleRead(false)
-    ratio.breaker.sampleRead(true)
-    assert.equal(ratio.state.pauses, 0, '8/9 不该暂停')
-    ratio.breaker.sampleRead(true)
-    assert.equal(ratio.state.pauses, 1, '9/10 应暂停')
+    // 断网暂停后手动继续：阈值推进 4 → 8 → 12（封顶 12）
+    first.state.running = true
+    first.breaker.reset({ afterNetworkPause: true })
+    assert.equal(first.breaker.stats().threshold, 8)
+    assert.equal(first.breaker.stats().unreachableMachineStreak, 0)
 
-    // 机台跨批累计：3 批全不通才暂停
-    const batch = fresh()
-    const oneBatch = (reachable: boolean) => {
-      batch.breaker.beginBatch()
-      batch.breaker.sampleMachine(reachable)
-      batch.breaker.endBatch()
-    }
-    oneBatch(false)
-    oneBatch(false)
-    assert.equal(batch.state.pauses, 0)
-    oneBatch(false)
-    assert.equal(batch.state.pauses, 1)
+    // 中途任意连通响应（sampleMachine(true) 或 sampleRead(false)）立即清零连续计数，但保留已放宽阈值 8
+    for (let i = 0; i < 5; i += 1) first.breaker.sampleMachine(false)
+    assert.equal(first.state.pauses, 1)
+    first.breaker.sampleMachine(true)
+    assert.equal(first.breaker.stats().unreachableMachineStreak, 0)
+    assert.equal(first.breaker.stats().threshold, 8)
 
-    // 中间出现可达机台就清零
-    batch.breaker.reset()
-    oneBatch(false)
-    oneBatch(false)
-    oneBatch(true)
-    oneBatch(false)
-    oneBatch(false)
-    assert.equal(batch.state.pauses, 1, '可达机台应清零累计')
+    for (let i = 0; i < 6; i += 1) first.breaker.sampleMachine(false)
+    first.breaker.sampleRead(false)
+    assert.equal(first.breaker.stats().unreachableMachineStreak, 0)
+
+    // 连续 8 台不可达才再次触发暂停
+    for (let i = 0; i < 7; i += 1) first.breaker.sampleMachine(false)
+    assert.equal(first.state.pauses, 1)
+    first.breaker.sampleMachine(false)
+    assert.equal(first.state.pauses, 2)
+
+    // 再次继续推进到 12，封顶不再增长
+    first.breaker.reset({ afterNetworkPause: true })
+    assert.equal(first.breaker.stats().threshold, 12)
+    for (let i = 0; i < 11; i += 1) first.breaker.sampleMachine(false)
+    assert.equal(first.state.pauses, 2)
+    first.breaker.sampleMachine(false)
+    assert.equal(first.state.pauses, 3)
+
+    first.breaker.reset({ afterNetworkPause: true })
+    assert.equal(first.breaker.stats().threshold, 12, '阶梯阈值应封顶 12')
   })
 
-  it('熔断: 夹着未认证/缺目录时不再被误判成断网暂停', async () => {
-    const machines = Array.from({ length: 8 }, (_, i) => `东区/${i}A正检`)
-    const root = await buildRoot(machines)
-    // 8 台里 5 台不通（旧实现：连续 5 次不可达 → 暂停），
-    // 但比例只有 5/8，远没到"整片断网"
-    const plan = new Map<string, 'ok' | 'unreachable' | 'missing'>(
-      machines.map((machine, index) => [
-        machine,
-        index < 5 ? 'unreachable' : 'ok',
-      ]),
+  it('熔断: 中途出现未认证/缺目录/可访问时重新计数，不误判成断网暂停', async () => {
+    const machines = Array.from({ length: 9 }, (_, i) => `东区/${i}A正检`)
+    // 除第 7 台缺日期目录外，其余建好目录
+    const root = await buildRoot(machines.filter((_, i) => i !== 7))
+    // 连续 3 台不通 → 1 台未认证（清零） → 连续 3 台不通 → 1 台目录不存在（清零） → 1 台出图
+    const states: Array<'ok' | 'unreachable' | 'missing' | 'auth'> = [
+      'unreachable',
+      'unreachable',
+      'unreachable',
+      'auth',
+      'unreachable',
+      'unreachable',
+      'unreachable',
+      'missing',
+      'ok',
+    ]
+    const plan = new Map<string, 'ok' | 'unreachable' | 'missing' | 'auth'>(
+      machines.map((machine, index) => [machine, states[index]]),
     )
 
     const runner = new ScanTaskRunner(
@@ -487,7 +499,7 @@ describe('断网熔断与阶段判定', () => {
       {
         category: 'aoi',
         resolver: makeResolver(root, plan),
-        load: { readConcurrency: 1, machineBatchSize: 8 },
+        load: { readConcurrency: 1, machineBatchSize: 1 },
       },
       () => undefined,
     )
@@ -535,9 +547,8 @@ describe('断网熔断与阶段判定', () => {
     assert.equal(snap.pauseReason, 'network')
   })
 
-  it('熔断: 默认 2 台批次下连续多台不可达也会暂停', async () => {
-    // 真机默认 machineBatchSize=2；旧判定要求"单批 >= 3 台"，永远不触发
-    const machines = ['东区/1A终检', '东区/2A终检', '东区/3A终检']
+  it('熔断: 默认 2 台批次下连续 4 台不可达触发暂停，继续后按 4 → 8 → 12 递进', async () => {
+    const machines = Array.from({ length: 16 }, (_, i) => `东区/${i + 1}A终检`)
     const root = await buildRoot(machines)
     const plan = new Map<string, 'ok' | 'unreachable' | 'missing' | 'auth'>(
       machines.map((machine) => [machine, 'unreachable']),
@@ -560,12 +571,29 @@ describe('断网熔断与阶段判定', () => {
       () => undefined,
     )
     runner.start()
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await new Promise((resolve) => setTimeout(resolve, 250))
 
-    const snap = runner.snapshot()
-    assert.equal(snap.status, 'paused', `实际 ${snap.status}`)
-    assert.equal(snap.pauseReason, 'network')
+    // 第 1 次暂停：连续 4 台不可达
+    const firstPause = runner.snapshot()
+    assert.equal(firstPause.status, 'paused', `实际 ${firstPause.status}`)
+    assert.equal(firstPause.pauseReason, 'network')
+    assert.equal(
+      firstPause.branches.filter((b) => b.status === 'unreachable').length,
+      4,
+    )
 
+    // 第 1 次继续：阈值放宽到 8，累计到第 12 台才再次暂停
+    runner.resume()
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    const secondPause = runner.snapshot()
+    assert.equal(secondPause.status, 'paused', `实际 ${secondPause.status}`)
+    assert.equal(secondPause.pauseReason, 'network')
+    assert.equal(
+      secondPause.branches.filter((b) => b.status === 'unreachable').length,
+      12,
+    )
+
+    // 第 2 次继续：阈值放宽到 12，剩余 4 台不再暂停直接跑完
     runner.resume()
     await runner.waitSettled()
     assert.equal(runner.snapshot().status, 'completed')

@@ -7,6 +7,7 @@ import { describe, it } from 'vitest'
 import {
   applyPendingCleanupSync,
   computeStorageUsage,
+  resolveStorageDirs,
   writePendingCleanupMarker,
 } from '../../src/main/services/storage'
 import { createTempDirFactory } from '../helpers/tempDir'
@@ -98,5 +99,14 @@ describe('存储空间统计与重启无锁清理', () => {
     assert.equal(existsSync(join(dirs.userDataDir, 'logs')), false)
     assert.equal(existsSync(dirs.sessionDataDir), false)
     assert.equal(existsSync(dirs.updaterCacheDir), false)
+  })
+
+  it('storage: resolveStorageDirs 始终定位到独立 chromium 目录，不依赖 app.setPath 时序', () => {
+    const dirs = resolveStorageDirs()
+    assert.notEqual(dirs.sessionDataDir, dirs.userDataDir)
+    assert.ok(
+      dirs.sessionDataDir.endsWith('chromium'),
+      `sessionDataDir 应指向 chromium 目录，实际: ${dirs.sessionDataDir}`,
+    )
   })
 })

@@ -10,4 +10,4 @@ QuickFetch 在 Windows 上同时持久化 `%APPDATA%\QuickFetch`（配置、历�
 ## Consequences
 
 - 「清理缓存」保留 `sessionData/Local Storage`（以及 `settings.json`、`history/`、`logs/`），确保用户配置、历史记录与渲染层本地状态不受影响；「清空数据」则连同 `userData` 与整个 `sessionData` 一并清除，恢复首次安装初始态。
-- 重启路径必须设置清理退出标志以绕过 `before-quit` 的历史/日志回写，并直接 `app.exit(0)` 避免与新进程竞争单实例锁。
+- 重启路径必须设置清理退出标志以绕过 `before-quit` 的历史/日志回写，并直接 `app.exit(0)` 避免与新进程竞争单实例锁；新进程启动时 `resolveStorageDirs()` 必须直接解析独立的 `%LOCALAPPDATA%\QuickFetch\chromium`（且 `app.setPath('sessionData', ...)` 先于任何 `app.getPath('sessionData')` 调用），防止退回默认 `userData` 导致漏清缓存。

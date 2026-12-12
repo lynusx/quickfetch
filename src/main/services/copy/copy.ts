@@ -19,10 +19,12 @@ import { createAdaptiveGate } from '../../utils/adaptive'
 import type { AdaptiveGate } from '../../utils/adaptive'
 import { createLimiter } from '../../utils/limiter'
 import type { Limiter } from '../../utils/limiter'
+import { extractUncHost, probeUncHostCached } from '../../utils/networkEnv'
 import { createTaskLifecycle } from '../../utils/taskLifecycle'
-import type { TaskLifecycle } from '../../utils/taskLifecycle'
+import type { PauseReason, TaskLifecycle } from '../../utils/taskLifecycle'
 import { toFsPath } from '../../utils/pathx'
 import { logger } from '../log'
+import { NETWORK_CODES } from '../scanner/fsx'
 import type { FileStatMeta } from '../scanner/fsx'
 import { measureImageSizes } from './measure'
 import { buildCopyPlan, folderOf, selectCopyImages } from './plan'
@@ -171,11 +173,22 @@ export const planPreview = async (
 /** 流式复制缓冲区大小（1 MB）：兼顾远程 SMB 吞吐与秒级实时网速上报 */
 const COPY_STREAM_HIGH_WATER_MARK = 1024 * 1024
 
+/** 单文件流式复制无任何字节进展的超时阈值（毫秒）：避免中途断网时 Windows SMB 句柄长挂数分钟卡死任务 */
+export const DEFAULT_COPY_INACTIVITY_TIMEOUT_MS = 8_000
+
+/** 源目录存在性抽检超时（毫秒） */
+const DIR_EXISTS_TIMEOUT_MS = 4_000
+
+/** 连续出现多少次网络层复制中断后自动暂停任务，等待用户恢复网络后无缝续传 */
+const COPY_NETWORK_PAUSE_STREAK = 3
+
 export interface CopyFileOptions {
   /** 流式读取每块数据后的字节增量回调，用于大文件传输期间实时刷新网速 */
   onProgress?: (deltaBytes: number) => void
   /** 取消信号：允许在大文件复制中途立即中断并清理临时文件 */
   signal?: AbortSignal
+  /** 无任何字节进展的超时（毫秒），默认 8 秒 */
+  inactivityTimeoutMs?: number
 }
 
 export interface CopyFs {
@@ -203,30 +216,85 @@ const isMissingFsError = (error: unknown): boolean => {
   return code === 'ENOENT' || code === 'ENOTDIR'
 }
 
+const isCopyNetworkError = async (
+  error: unknown,
+  srcPath: string,
+): Promise<boolean> => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  if (code && NETWORK_CODES.has(code)) return true
+
+  // Windows SMB 中途断网或切网时常抛 UNKNOWN (-4094)，通过 TCP 445 短探测辨明是否断网
+  if (!code || code === 'UNKNOWN') {
+    const uncHost = extractUncHost(srcPath)
+    if (uncHost) {
+      const reachable = await probeUncHostCached(uncHost, 1_500)
+      if (!reachable) return true
+    }
+  }
+
+  return false
+}
+
 const MISSING_SOURCE_REASON = '源文件不存在，可能已被远程清理'
 
 const defaultDirExists = async (dir: string): Promise<boolean | null> => {
+  const uncHost = extractUncHost(dir)
+  if (uncHost) {
+    const reachable = await probeUncHostCached(uncHost, 1_500)
+    if (!reachable) return null
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const request = stat(toFsPath(dir))
+  request.then(
+    () => {},
+    () => {},
+  )
+
   try {
-    const info = await stat(toFsPath(dir))
+    const info = await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`dir stat timeout: ${dir}`)
+          ;(err as NodeJS.ErrnoException).code = 'ETIMEDOUT'
+          reject(err)
+        }, DIR_EXISTS_TIMEOUT_MS)
+      }),
+    ])
     return info.isDirectory()
   } catch (error) {
     return isMissingFsError(error) ? false : null
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }
 
 /**
  * 1 MB 缓冲流式复制（先写临时文件再原子改名）：
  * 远端 SMB 到本地磁盘无服务端卸载，流式读写与 CopyFileEx 吞吐相当，
- * 同时能实时上报字节进度（大文件途中网速不归零）并在取消/出错时立刻中断并清理残片。
+ * 同时能实时上报字节进度（大文件途中网速不归零），并在取消、无字节进展超时或断网时立即脱困并清理残片。
  */
-const streamCopyFile = async (
+export const streamCopyFile = async (
   src: string,
   dest: string,
   options?: CopyFileOptions,
 ): Promise<void> => {
+  const uncHost = extractUncHost(src)
+  if (uncHost) {
+    const reachable = await probeUncHostCached(uncHost, 1_500)
+    if (!reachable) {
+      const err = new Error(`网络不可达（TCP 445 探测超时）：${src}`)
+      ;(err as NodeJS.ErrnoException).code = 'ETIMEDOUT'
+      throw err
+    }
+  }
+
   const srcFs = toFsPath(src)
   const destFs = toFsPath(dest)
   const tempDest = `${destFs}.${process.pid}.${crypto.randomUUID()}.part`
+  const inactivityTimeoutMs =
+    options?.inactivityTimeoutMs ?? DEFAULT_COPY_INACTIVITY_TIMEOUT_MS
   const reader = createReadStream(srcFs, {
     highWaterMark: COPY_STREAM_HIGH_WATER_MARK,
   })
@@ -234,21 +302,67 @@ const streamCopyFile = async (
     highWaterMark: COPY_STREAM_HIGH_WATER_MARK,
   })
 
-  if (options?.onProgress) {
-    const onProgress = options.onProgress
-    reader.on('data', (chunk: string | Buffer) => {
-      const size =
-        typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length
-      if (size > 0) onProgress(size)
-    })
+  let stallTimer: ReturnType<typeof setTimeout> | undefined
+  let rejectStall: ((reason: Error) => void) | null = null
+
+  const resetStallTimer = () => {
+    if (stallTimer) clearTimeout(stallTimer)
+    if (inactivityTimeoutMs <= 0) return
+    stallTimer = setTimeout(() => {
+      const err = new Error(
+        `读取传输超时（${inactivityTimeoutMs} 毫秒无响应）：${src}`,
+      )
+      ;(err as NodeJS.ErrnoException).code = 'ETIMEDOUT'
+      reader.destroy(err)
+      writer.destroy()
+      rejectStall?.(err)
+    }, inactivityTimeoutMs)
   }
 
+  const stallPromise = new Promise<never>((_, reject) => {
+    rejectStall = reject
+    resetStallTimer()
+  })
+
+  const onAbort = () => {
+    const err = new Error('复制已取消')
+    err.name = 'AbortError'
+    reader.destroy(err)
+    writer.destroy()
+    rejectStall?.(err)
+  }
+
+  if (options?.signal) {
+    if (options.signal.aborted) {
+      onAbort()
+    } else {
+      options.signal.addEventListener('abort', onAbort, { once: true })
+    }
+  }
+
+  reader.on('data', (chunk: string | Buffer) => {
+    resetStallTimer()
+    const size =
+      typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length
+    if (size > 0) options?.onProgress?.(size)
+  })
+
   try {
-    await pipeline(reader, writer, { signal: options?.signal })
+    await Promise.race([
+      pipeline(reader, writer, { signal: options?.signal }),
+      stallPromise,
+    ])
+    if (stallTimer) clearTimeout(stallTimer)
     await rename(tempDest, destFs)
   } catch (error) {
+    if (stallTimer) clearTimeout(stallTimer)
+    reader.destroy()
+    writer.destroy()
     await rm(tempDest, { force: true }).catch(() => undefined)
     throw error
+  } finally {
+    if (stallTimer) clearTimeout(stallTimer)
+    options?.signal?.removeEventListener('abort', onAbort)
   }
 }
 
@@ -272,6 +386,8 @@ export interface CopyRunnerOptions {
   /** 来源扫描类别；主进程 IPC 入口会显式派生，测试可缺省为 el */
   category?: ScanCategory
   load?: CopyLoadOptions
+  /** 单文件无进展超时（毫秒），供回归测试缩短等待时间 */
+  inactivityTimeoutMs?: number
   /** 可选 stat 注入接缝，供回归测试观测调用次数或模拟离线共享盘 */
   statFile?: (path: string, timeoutMs?: number) => Promise<FileStatMeta>
   /** 内部文件系统 seam：缺省走真实 node:fs/promises，测试可注入内存适配器 */
@@ -299,6 +415,7 @@ export class CopyTaskRunner {
   private concurrency: number
   private readonly limiter: Limiter
   private readonly batchSize: number
+  private readonly inactivityTimeoutMs: number
   /** 失败率采样器，与扫描共用同一套降档逻辑 */
   private readonly gate: AdaptiveGate
 
@@ -327,6 +444,15 @@ export class CopyTaskRunner {
   private sizeUnknown = 0
   private failures: CopyFailure[] = []
   private missingSourceDirs = new Set<string>()
+  private networkFailStreak = 0
+  /** 本轮连续网络失败尚未触发熔断前暂记的失败项；一旦触发断网暂停则整组回滚并重排续传 */
+  private recentNetworkFailures: Array<{
+    item: PlanItem
+    failure: CopyFailure
+  }> = []
+  /** 因中途断网暂停而中断、需在点击「继续」后无缝重排回待复制队列的项 */
+  private deferredNetworkItems: PlanItem[] = []
+  private flightAbort = new AbortController()
   private currentPath = ''
   /** 最近几秒的字节采样，用于实时网速 */
   private readonly speed = new SpeedMeter()
@@ -370,6 +496,8 @@ export class CopyTaskRunner {
       1,
       Math.floor(options.load?.batchSize ?? DEFAULT_COPY_BATCH_SIZE),
     )
+    this.inactivityTimeoutMs =
+      options.inactivityTimeoutMs ?? DEFAULT_COPY_INACTIVITY_TIMEOUT_MS
 
     this.gate = createAdaptiveGate({
       initial: this.concurrency,
@@ -420,11 +548,17 @@ export class CopyTaskRunner {
     return this.snapshot()
   }
 
-  pause(): CopyTask {
-    if (!this.lifecycle.pause()) return this.snapshot()
+  pause(reason: PauseReason = 'user'): CopyTask {
+    if (!this.lifecycle.pause(reason)) return this.snapshot()
+
+    if (reason === 'network') {
+      // 断网自动暂停时立即中断所有在途流式传输，避免界面等待其余慢句柄超时
+      this.flightAbort.abort()
+    }
 
     logger.info('copy', 'copy.pause', {
       copyId: this.id,
+      reason,
       copied: this.copied,
       failed: this.failures.length,
       skipped: this.skipped,
@@ -439,6 +573,9 @@ export class CopyTaskRunner {
   resume(): CopyTask {
     if (!this.lifecycle.resume()) return this.snapshot()
 
+    this.networkFailStreak = 0
+    this.recentNetworkFailures = []
+    this.flightAbort = new AbortController()
     // 暂停期间没有字节流动，重新开始计时，别把暂停时长摊进网速
     this.speed.reset(Date.now(), this.copiedBytes)
 
@@ -454,6 +591,8 @@ export class CopyTaskRunner {
 
   cancel(): CopyTask {
     if (!this.lifecycle.cancel()) return this.snapshot()
+
+    this.flightAbort.abort()
 
     logger.info('copy', 'copy.cancel', {
       copyId: this.id,
@@ -525,6 +664,10 @@ export class CopyTaskRunner {
     this.failedBytes = 0
     this.sizeUnknown = 0
     this.failures = []
+    this.deferredNetworkItems = []
+    this.networkFailStreak = 0
+    this.recentNetworkFailures = []
+    this.flightAbort = new AbortController()
     this.error = null
     // 新一轮执行：终态 promise、中断信号与暂停计时都由 lifecycle 重置
     if (!this.lifecycle.begin()) return this.snapshot()
@@ -541,6 +684,7 @@ export class CopyTaskRunner {
       scanTaskId: this.scanTaskId,
       category: this.category,
       status: this.lifecycle.status,
+      pauseReason: this.lifecycle.pauseReason,
       progress: this.progress(),
       error: this.error,
       // 失败明细带上限：几万条全塞进 IPC 会拖垮渲染层。
@@ -889,6 +1033,10 @@ export class CopyTaskRunner {
     const work = this.plan.filter((item) => item.action === 'copy')
     const total = work.length
     this.copyTotal = total
+    this.networkFailStreak = 0
+    this.recentNetworkFailures = []
+    this.deferredNetworkItems = []
+    this.flightAbort = new AbortController()
 
     logger.info('copy', 'copy.all.start', {
       copyId: this.id,
@@ -900,32 +1048,40 @@ export class CopyTaskRunner {
 
     this.touch('', true)
 
-    // 去掉外层批次栅栏：全部待复制项直接进入 limiter 流水线派发，
-    // 避免单张慢图卡住整批并发槽；暂停/取消在每项开始前过 checkpoint，
-    // 并在每完成 batchSize 项时记一条汇总日志。
-    const pending = work.slice(this.cursor)
+    const queue = work.slice(this.cursor)
     let completedInRound = 0
 
-    await this.pool(pending, async (item) => {
-      await this.copyOne(item)
-      completedInRound += 1
-      this.cursor += 1
+    while (queue.length > 0 || this.deferredNetworkItems.length > 0) {
+      await this.checkpoint()
 
-      if (completedInRound % this.batchSize === 0 || this.cursor >= total) {
-        logger.debug('copy', 'copy.batch.end', {
-          copyId: this.id,
-          cursor: this.cursor,
-          total,
-          copied: this.copied,
-          failed: this.failures.length,
-          copiedBytes: this.copiedBytes,
-        })
-        this.touch('', true)
+      if (this.deferredNetworkItems.length > 0) {
+        queue.unshift(...this.deferredNetworkItems.splice(0))
       }
-    })
+
+      const currentBatch = queue.splice(0)
+      await this.pool(currentBatch, async (item) => {
+        const outcome = await this.copyOne(item)
+        if (outcome === 'deferred') return
+
+        completedInRound += 1
+        this.cursor += 1
+
+        if (completedInRound % this.batchSize === 0 || this.cursor >= total) {
+          logger.debug('copy', 'copy.batch.end', {
+            copyId: this.id,
+            cursor: this.cursor,
+            total,
+            copied: this.copied,
+            failed: this.failures.length,
+            copiedBytes: this.copiedBytes,
+          })
+          this.touch('', true)
+        }
+      })
+    }
   }
 
-  private async copyOne(item: PlanItem): Promise<void> {
+  private async copyOne(item: PlanItem): Promise<'settled' | 'deferred'> {
     await this.checkpoint()
 
     // 走到这里的只可能是 action === 'copy'；跳过项在 copyAll 里已结清
@@ -943,23 +1099,32 @@ export class CopyTaskRunner {
         reason: MISSING_SOURCE_REASON,
       })
       this.touch(item.to)
-      return
+      return 'settled'
     }
 
     let streamedBytes = 0
+    const itemSignal = AbortSignal.any([
+      this.lifecycle.signal,
+      this.flightAbort.signal,
+    ])
 
     try {
       await this.fs.copyFile(item.from, item.to, {
-        signal: this.lifecycle.signal,
+        signal: itemSignal,
+        inactivityTimeoutMs: this.inactivityTimeoutMs,
         onProgress: (deltaBytes) => {
           streamedBytes += deltaBytes
           this.copiedBytes += deltaBytes
+          this.networkFailStreak = 0
+          this.recentNetworkFailures = []
           this.speed.value(Date.now(), this.copiedBytes)
           this.touch(item.to)
         },
       })
 
       this.copied += 1
+      this.networkFailStreak = 0
+      this.recentNetworkFailures = []
       // 自定义测试 adapter 不回调 onProgress 时按已知体积补齐；
       // 若流式读取字节与预检 size 存在差异，以已知 item.size 对齐保持 copiedBytes === totalBytes 恒成立
       if (item.size !== undefined) {
@@ -983,30 +1148,93 @@ export class CopyTaskRunner {
           renamed: item.renamed,
         }))
       }
+      return 'settled'
     } catch (error) {
       // 未完成的文件不计入已复制字节，回滚途中累加的流式增量
       if (streamedBytes > 0) {
         this.copiedBytes = Math.max(0, this.copiedBytes - streamedBytes)
       }
 
-      // 源文件被占用、权限不足、磁盘满等：记录后继续，不中断整批；
-      // 但取消要立刻传播，不能被当成普通失败吞掉
-      if (isAbortError(error) || this.lifecycle.signal.aborted) throw error
+      // 整轮任务取消：立即向上抛出终止
+      if (this.lifecycle.signal.aborted) throw error
+
+      // 若任务已处于断网暂停态（或被断网 flightAbort 主动打断），把本文件放回待续传队列，不计为永久失败
+      if (
+        this.flightAbort.signal.aborted ||
+        (this.lifecycle.status === 'paused' &&
+          this.lifecycle.pauseReason === 'network')
+      ) {
+        this.deferredNetworkItems.push(item)
+        return 'deferred'
+      }
+
+      if (isAbortError(error)) throw error
 
       const missing = isMissingFsError(error)
+      const networkFailed =
+        !missing && (await isCopyNetworkError(error, item.from))
+
+      if (networkFailed) {
+        this.networkFailStreak += 1
+        this.gate.sample(true)
+
+        // 再次检查并发伙伴是否已经触发了断网自动暂停
+        if (
+          this.lifecycle.status === 'paused' &&
+          this.lifecycle.pauseReason === 'network'
+        ) {
+          this.deferredNetworkItems.push(item)
+          return 'deferred'
+        }
+
+        if (
+          this.networkFailStreak >= COPY_NETWORK_PAUSE_STREAK &&
+          this.lifecycle.status === 'running'
+        ) {
+          // 把前几次连带断网的失败项从 failures 回滚到续传队列，点击「继续」后整组无缝补完
+          for (const prev of this.recentNetworkFailures.splice(0)) {
+            const idx = this.failures.indexOf(prev.failure)
+            if (idx >= 0) this.failures.splice(idx, 1)
+            this.failedBytes = Math.max(
+              0,
+              this.failedBytes - (prev.item.size ?? 0),
+            )
+            this.cursor = Math.max(0, this.cursor - 1)
+            this.deferredNetworkItems.push(prev.item)
+          }
+          this.deferredNetworkItems.push(item)
+          logger.warn('copy', 'copy.network.pause', {
+            copyId: this.id,
+            streak: this.networkFailStreak,
+            from: item.from,
+            error,
+          })
+          this.pause('network')
+          return 'deferred'
+        }
+      } else if (!missing) {
+        this.networkFailStreak = 0
+        this.recentNetworkFailures = []
+        this.gate.sample(true)
+      }
+
       const reason = missing
         ? MISSING_SOURCE_REASON
         : ((error as Error)?.message ?? '未知错误')
 
       this.failedBytes += item.size ?? 0
-      this.failures.push({
+      const failure: CopyFailure = {
         path: item.image.path,
         from: item.from,
         to: item.to,
         // 重试时靠它还原分组目录，不再从绝对路径反推
         folder: item.folder,
         reason,
-      })
+      }
+      this.failures.push(failure)
+      if (networkFailed) {
+        this.recentNetworkFailures.push({ item, failure })
+      }
 
       logger.warn('copy', 'copy.file.failed', {
         copyId: this.id,
@@ -1018,10 +1246,7 @@ export class CopyTaskRunner {
         error,
       })
 
-      // 缺失源文件属于远程已清理而非网络拥塞，不计入并发降档样本
-      if (!missing) {
-        this.gate.sample(true)
-      }
+      return 'settled'
     } finally {
       // 文件刚写完，把字节增量立刻记进窗口，网速不用等下一次心跳
       this.speed.value(Date.now(), this.copiedBytes)

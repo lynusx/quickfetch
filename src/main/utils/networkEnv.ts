@@ -10,7 +10,8 @@ import { logger } from '../services/log'
 const WIFI_QUERY_TIMEOUT_MS = 2_000
 const PROBE_CACHE_TTL_MS = 3_000
 const SMB_PORT = 445
-const DEFAULT_PROBE_TIMEOUT_MS = 1_500
+const DEFAULT_PROBE_TIMEOUT_MS = 2_000
+const PROBE_RETRY_DELAY_MS = 300
 
 /** 从 UNC 路径（\\10.108.164.2\share\...）提取主机名/IP；非 UNC 路径返回 null */
 export const extractUncHost = (path: string): string | null => {
@@ -71,7 +72,13 @@ export const probeUncHostCached = (
     return existing.promise
   }
 
-  const promise = probeTcpHost(host, SMB_PORT, timeoutMs)
+  const promise = (async () => {
+    const first = await probeTcpHost(host, SMB_PORT, timeoutMs)
+    if (first) return true
+
+    await new Promise((resolve) => setTimeout(resolve, PROBE_RETRY_DELAY_MS))
+    return probeTcpHost(host, SMB_PORT, timeoutMs)
+  })()
   probeCache.set(key, { expiresAt: now + PROBE_CACHE_TTL_MS, promise })
   return promise
 }

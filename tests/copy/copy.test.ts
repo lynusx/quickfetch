@@ -855,4 +855,68 @@ describe('复制规划与重试', () => {
       '源文件不存在，可能已被远程清理',
     )
   })
+
+  it('复制: 中途断网连续失败自动暂停（pauseReason=network），恢复网络后点继续无缝续传', async () => {
+    let networkDown = false
+    let droppedOnce = false
+    const copied: string[] = []
+    const runner = new CopyTaskRunner({
+      scanTaskId: 'scan-net-drop',
+      targetDir: '/tmp/target-net-drop',
+      params: { machines: ['M1'], layout: 'flat', conflict: 'rename' },
+      load: { concurrency: 1, batchSize: 1 },
+      images: [1, 2, 3, 4, 5].map((n) => ({
+        machine: 'M1',
+        path: `M1/${n}.jpg`,
+        absolutePath: `/remote/share/${n}.jpg`,
+        name: `${n}.jpg`,
+        size: 10,
+      })),
+      emit: () => {},
+      fs: {
+        dirExists: async () => true,
+        mkdir: async () => {},
+        copyFile: async (src) => {
+          if (src.endsWith('2.jpg') && !droppedOnce) {
+            droppedOnce = true
+            networkDown = true
+          }
+          if (networkDown) {
+            const err = new Error('network timeout') as NodeJS.ErrnoException
+            err.code = 'ETIMEDOUT'
+            throw err
+          }
+          copied.push(src)
+        },
+        writeFile: async () => {},
+        rename: async () => {},
+        rm: async () => {},
+      },
+    })
+
+    runner.start()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    const paused = runner.snapshot()
+    assert.equal(paused.status, 'paused', `实际 ${paused.status}`)
+    assert.equal(paused.pauseReason, 'network')
+    assert.equal(paused.progress.copied, 1)
+    assert.equal(
+      paused.progress.failed,
+      0,
+      '断网暂存项不应被永久标为失败，应等待恢复后续传',
+    )
+
+    // 恢复网络后点击继续：之前因断网挂起的图片全部无缝补完
+    networkDown = false
+    runner.resume()
+    await runner.waitSettled()
+
+    const done = runner.snapshot()
+    assert.equal(done.status, 'completed')
+    assert.equal(done.pauseReason, null)
+    assert.equal(done.progress.copied, 5)
+    assert.equal(done.progress.failed, 0)
+    assert.equal(copied.length, 5)
+  })
 })

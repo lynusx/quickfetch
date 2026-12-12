@@ -71,12 +71,10 @@ export const resolveUpdaterCacheDir = (): string => {
 }
 
 export const resolveStorageDirs = (): StorageDirs => {
-  let sessionDataDir: string
-  try {
-    sessionDataDir = app.getPath('sessionData')
-  } catch {
-    sessionDataDir = resolveSessionDataDir()
-  }
+  const customUserDataDir = process.env['QUICKFETCH_USER_DATA_DIR']?.trim()
+  const sessionDataDir = customUserDataDir
+    ? join(customUserDataDir, 'chromium')
+    : resolveSessionDataDir()
 
   return {
     userDataDir: app.getPath('userData'),

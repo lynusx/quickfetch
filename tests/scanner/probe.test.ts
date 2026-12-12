@@ -782,4 +782,48 @@ describe('resolver read seam', () => {
     assert.equal(segs[0], 'A03-B')
     assert.equal(segs[1], 'EL')
   })
+
+  it('resolver: PL 顺序探测命中本次日期即短路，且首候选不可达时立即短路剩余候选', async () => {
+    const hitCalls: string[] = []
+    const hitResolver = createPlResolver({
+      hosts: new Map([['东区/1B', '\\\\10.108.9.133']]),
+      shares: new Map<string, ShareState>([['东区/1B', null]]),
+      date: '20261212',
+      onShare: () => undefined,
+      read: async (path) => {
+        hitCalls.push(asPosix(path))
+        return path.endsWith('Matting')
+          ? result('ok', ['2026.12.12'])
+          : result('ok')
+      },
+    })
+
+    const hitRes = await hitResolver.resolve('东区/1B')
+    assert.equal(hitRes.ok, true)
+    assert.equal(
+      hitCalls.length,
+      2,
+      '首候选 pl-1b 命中本次日期后不应继续探测 pl-01b / 东区pl-1b 等冗余候选',
+    )
+
+    const offlineCalls: string[] = []
+    const offlineResolver = createPlResolver({
+      hosts: new Map([['东区/1A', '\\\\10.108.9.131']]),
+      shares: new Map<string, ShareState>([['东区/1A', null]]),
+      date: '20261212',
+      onShare: () => undefined,
+      read: async (path) => {
+        offlineCalls.push(asPosix(path))
+        return result('unreachable')
+      },
+    })
+
+    const offlineRes = await offlineResolver.resolve('东区/1A')
+    assert.equal(offlineRes.ok, false)
+    assert.equal(offlineRes.unreachable, 'network')
+    assert.ok(
+      offlineCalls.every((p) => p.includes('/pl-1a')),
+      `首候选主机不可达时应短路，实际调用: ${offlineCalls.join(', ')}`,
+    )
+  })
 })

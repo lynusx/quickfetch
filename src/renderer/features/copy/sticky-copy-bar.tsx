@@ -39,6 +39,7 @@ import {
   COPY_LAYOUT_LABEL,
   canCopyScanStatus,
 } from '@shared/ipc'
+import { networkHintFor } from '@shared/networkHint'
 
 import { previewSizeLabel, previewSizeNumeric } from './copyReadModel'
 import { useImageCopy } from './useImageCopy'
@@ -103,6 +104,7 @@ export const StickyCopyBar = ({
     percent: copyPercent,
   } = readModel
 
+  const copyNetworkPaused = copyPaused && copyTask?.pauseReason === 'network'
   const sizeLabel = previewSizeLabel(preview, previewing)
   const sizeNumeric = previewSizeNumeric(preview)
   const failedCount = copyTask?.progress.failed ?? 0
@@ -157,17 +159,6 @@ export const StickyCopyBar = ({
       }
     >
       {copyFinished ? '重新复制' : '开始复制'}
-      {pickedCount > 0 ? (
-        <>
-          {' ('}
-          <RollingNumber
-            value={pickedCount}
-            animationDuration={reducedMotion ? 0 : 220}
-            tabularNumbers
-          />
-          {'张)'}
-        </>
-      ) : null}
     </Button>
   )
 
@@ -512,9 +503,32 @@ export const StickyCopyBar = ({
                     <Progress
                       value={copyPercent}
                       size="sm"
-                      color={copyPaused ? 'yellow' : undefined}
+                      color={
+                        copyNetworkPaused
+                          ? 'red'
+                          : copyPaused
+                            ? 'yellow'
+                            : undefined
+                      }
                       animated={copyRunning}
                     />
+
+                    {copyNetworkPaused ? (
+                      <Alert
+                        color="red"
+                        variant="light"
+                        py="xs"
+                        icon={<TriangleAlert size={14} strokeWidth={1.75} />}
+                      >
+                        <Text fz="xs">
+                          <Text span fw={600}>
+                            网络中断，复制已暂停：
+                          </Text>{' '}
+                          {networkHintFor(category)}
+                          ；连接恢复后点「继续」即可接着复制，已复制的图片不会丢失
+                        </Text>
+                      </Alert>
+                    ) : null}
 
                     <Group justify="space-between" gap="sm" className="tabular">
                       <Text fz="sm" c="dimmed">

@@ -44,6 +44,10 @@ import {
   resolveSessionDataDir,
 } from './utils/runtimePaths'
 
+// 调大 libuv 文件系统线程池（Node 默认仅 4 个线程）：
+// 防止车间离线 SMB 主机在内核层慢超时期间占满线程池，饿死并行健康机台读取与本地配置/历史 IO。
+process.env['UV_THREADPOOL_SIZE'] ||= '16'
+
 // electron-vite 在开发模式下注入渲染层 dev server 地址
 const rendererDevUrl = process.env['ELECTRON_RENDERER_URL']
 
@@ -195,17 +199,18 @@ if (customUserDataDir) {
   app.setPath('userData', customUserDataDir)
 }
 
-// 若上一次退出前触发了「清理缓存 / 清空数据」，在 Chromium 打开文件锁前无锁执行（见 ADR-0005）
-const appliedCleanupMode = applyPendingCleanupSync(resolveStorageDirs())
-
-// 将 Chromium 内核缓存与 Profile 迁出 userData，保持 userData 目录只含应用自身数据
-// 必须在 app ready 之前设置
+// 将 Chromium 内核缓存与 Profile 迁出 userData，保持 userData 目录只含应用自身数据。
+// 必须在 app ready 之前、且在 applyPendingCleanupSync(resolveStorageDirs()) 之前设置！
+// 否则 app.getPath('sessionData') 会退回默认 userData，导致启动清理漏删 %LOCALAPPDATA%\QuickFetch\chromium。
 app.setPath(
   'sessionData',
   customUserDataDir
     ? join(customUserDataDir, 'chromium')
     : resolveSessionDataDir(),
 )
+
+// 若上一次退出前触发了「清理缓存 / 清空数据」，在 Chromium 打开文件锁前无锁执行（见 ADR-0005）
+const appliedCleanupMode = applyPendingCleanupSync(resolveStorageDirs())
 
 // 只记录，不主动退出：现场工具宁可继续跑，也不要因为一次异常直接消失。
 // initLogger 之前 logger 是 no-op，这段时间的异常仍会出现在终端。

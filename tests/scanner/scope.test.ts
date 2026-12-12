@@ -460,6 +460,26 @@ describe('扫描范围', () => {
     assert.ok(plView.missing.includes('等级'))
     assert.ok(plView.missing.includes('类型（点「编辑」添加）'))
   })
+
+  it('Scan Scope: settings 异步到达后准确恢复上次选中的不良类型，并尊重用户手动清空', async () => {
+    const settings = makeSettings()
+    settings.categories.pl.typeCatalog = ['脏污', '划伤', '漏光']
+    settings.preferences.scanSelectedTypes.pl = ['脏污', '已删除类型']
+
+    // 模拟重启挂载：settings 尚未加载完成时 reconcile(null)，此时 types 仍是 []
+    const pl = createScanScope('pl', { now: dayClock })
+    pl.reconcile(null)
+    assert.deepEqual(pl.getState().types, [])
+
+    // settings 加载完成后首次 reconcile(settings)：回填上次记忆并过滤已删类型
+    pl.reconcile(settings)
+    assert.deepEqual(pl.getState().types, ['脏污'])
+
+    // 用户手动清空后再次 reconcile(settings)：不得被旧配置重新填回
+    pl.setTypes([])
+    pl.reconcile(settings)
+    assert.deepEqual(pl.getState().types, [])
+  })
 })
 
 describe('扫描展示模型', () => {

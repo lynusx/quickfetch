@@ -878,6 +878,8 @@ export interface CopyTask {
   /** 来源扫描的类别；复制快照按它隔离到对应页面 */
   category: ScanCategory
   status: CopyStatus
+  /** 暂停原因：用户主动暂停，或网络中断触发（旧快照缺省为 null） */
+  pauseReason?: 'user' | 'network' | null
   progress: CopyProgress
   error: string | null
   /** 失败明细，重试时按 from/to 原样再来一次 */

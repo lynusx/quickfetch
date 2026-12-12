@@ -176,6 +176,37 @@ export const readDirSafe = async (
 ): Promise<DirReadResult> => {
   const startedAt = Date.now()
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+
+  // 对 UNC 主机先做异步 TCP 445 预探活（走事件循环，不占 libuv 线程池）：
+  // 离线机台直接在 TCP 层快速短路，彻底避免其阻塞式 scandir 占满 libuv 线程池连坐同批健康机台。
+  const uncHost = extractUncHost(path)
+  if (uncHost) {
+    const reachable = await probeUncHostCached(
+      uncHost,
+      Math.min(timeoutMs, 2_000),
+    )
+    if (!reachable) {
+      const elapsedMs = Date.now() - startedAt
+      const message = `SMB 主机不可达（TCP 445 探测超时）：${path}`
+      const raw: DirReadError = {
+        name: 'Error',
+        message,
+        code: 'ETIMEDOUT',
+        path,
+      }
+
+      logger.warn('fsx', 'read.fail', {
+        path,
+        status: 'unreachable',
+        code: 'ETIMEDOUT',
+        elapsedMs,
+        error: raw,
+      })
+
+      return emptyResult('unreachable', elapsedMs, message, 'ETIMEDOUT', raw)
+    }
+  }
+
   const request = readdir(toFsPath(path), { withFileTypes: true })
 
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -232,12 +263,9 @@ export const readDirSafe = async (
 
     // Windows SMB 在断网/切网后常返回 UNKNOWN (-4094)，容易被误判为「未认证」；
     // 对 UNC 主机做一次带短时缓存的 445 端口探测：不通即确认为网络不可达。
-    if (status === 'unreadable') {
-      const uncHost = extractUncHost(path)
-      if (uncHost) {
-        const reachable = await probeUncHostCached(uncHost)
-        if (!reachable) status = 'unreachable'
-      }
+    if (status === 'unreadable' && uncHost) {
+      const reachable = await probeUncHostCached(uncHost)
+      if (!reachable) status = 'unreachable'
     }
 
     if (status !== 'missing') {
