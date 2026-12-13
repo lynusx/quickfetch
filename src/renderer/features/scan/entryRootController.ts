@@ -127,7 +127,7 @@ export const createEntryRootController = (deps: EntryRootControllerDeps) => {
     if (!ok) {
       return buildErrorResult(
         category,
-        '清空入口目录失败',
+        '移除当前目录失败',
         options?.consumeErrorForToast,
       )
     }
@@ -137,7 +137,7 @@ export const createEntryRootController = (deps: EntryRootControllerDeps) => {
       status: 'ok',
       kind: 'cleared',
       toast: {
-        title: '已清空入口目录',
+        title: '已移除当前目录',
         message: `${SCAN_CATEGORY_LABEL[category]} 已回到未配置状态`,
         type: 'info',
       },
@@ -241,7 +241,7 @@ export const createEntryRootController = (deps: EntryRootControllerDeps) => {
     if (!result) {
       return buildErrorResult(
         category,
-        '刷新识别失败',
+        '刷新机台列表失败',
         options?.consumeErrorForToast,
       )
     }

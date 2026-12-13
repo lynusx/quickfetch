@@ -54,11 +54,3 @@
   position: relative;
   z-index: 1;
 }
-
-.tooltipFullText {
-  word-break: break-all;
-}
-
-.tooltipHint {
-  opacity: 0.74;
-}

@@ -1,14 +1,7 @@
 import { useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
-import {
-  Button,
-  Loader,
-  Menu,
-  Stack,
-  Text,
-  Tooltip,
-} from '@mantine/core'
+import { Button, Loader, Menu, Text, Tooltip } from '@mantine/core'
 import type { MantineColor } from '@mantine/core'
 
 import classes from './topbar-pill.module.css'
@@ -32,9 +25,7 @@ export interface TopbarPillProps {
   icon: ReactNode
   /** 胶囊内单行省略展示的文本 */
   label: string
-  /** 完整路径或文件名；传入且处于可操作常态时，Hover Tooltip 首行展示全文、次行展示操作提示 */
-  fullText?: string
-  /** 常态操作提示（如「点击更换入口目录」「点击选择新文件」） */
+  /** 常态操作提示（如「点击更换目录」「点击选择新文件」） */
   actionHint: string
   /** 是否使用等宽字体渲染路径文本 */
   monospace?: boolean
@@ -46,7 +37,7 @@ export interface TopbarPillProps {
   disabled?: boolean
   /** 禁用原因（优先展示在主胶囊与分段菜单的 Hover/Focus Tooltip 中） */
   disabledReason?: string | null
-  /** 右侧同胶囊分段下拉菜单（如「刷新识别 / 清空入口目录」） */
+  /** 右侧同胶囊分段下拉菜单（如「刷新机台列表 / 移除当前目录」） */
   menu?: TopbarPillMenuConfig
   onClick: () => void
 }
@@ -61,7 +52,6 @@ export interface TopbarPillProps {
 export const TopbarPill = ({
   icon,
   label,
-  fullText,
   actionHint,
   monospace = false,
   loading = false,
@@ -82,25 +72,9 @@ export const TopbarPill = ({
         ? (loadingHint ?? actionHint)
         : null
 
-  const hasStructuredTooltip = !isDisabled && Boolean(fullText)
-  const mainTooltipLabel: ReactNode = isDisabled ? (
-    lockTooltip ?? actionHint
-  ) : fullText ? (
-    <Stack gap={2}>
-      <Text
-        fz="xs"
-        ff={monospace ? 'monospace' : undefined}
-        className={classes.tooltipFullText}
-      >
-        {fullText}
-      </Text>
-      <Text fz="xs" className={classes.tooltipHint}>
-        {actionHint}
-      </Text>
-    </Stack>
-  ) : (
-    actionHint
-  )
+  const mainTooltipLabel: ReactNode = isDisabled
+    ? (lockTooltip ?? actionHint)
+    : actionHint
 
   const handleMainClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (isDisabled) {
@@ -111,11 +85,7 @@ export const TopbarPill = ({
   }
 
   const mainButton = (
-    <Tooltip
-      label={mainTooltipLabel}
-      multiline={hasStructuredTooltip}
-      maw={hasStructuredTooltip ? 480 : undefined}
-    >
+    <Tooltip label={mainTooltipLabel}>
       <Button
         type="button"
         variant="default"

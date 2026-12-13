@@ -3,8 +3,8 @@ import {
   ChevronDown,
   ChevronRight,
   FolderOpen,
+  FolderX,
   RefreshCw,
-  Trash2,
   TriangleAlert,
 } from 'lucide-react'
 import {
@@ -195,8 +195,7 @@ export const ScanEntryRootBar = ({
       <TopbarPill
         icon={<FolderOpen size={14} strokeWidth={1.75} />}
         label={displayPath}
-        fullText={configured && entryRoot ? entryRoot : undefined}
-        actionHint={configured ? '点击更换入口目录' : '点击选择入口目录'}
+        actionHint={configured ? '点击更换目录' : '点击选择目录'}
         monospace={configured}
         loading={saving}
         loadingHint="正在识别入口目录…"
@@ -211,14 +210,14 @@ export const ScanEntryRootBar = ({
                 items: [
                   {
                     key: 'refresh',
-                    label: '刷新识别',
+                    label: '刷新机台列表',
                     icon: <RefreshCw size={14} strokeWidth={1.75} />,
                     onClick: () => void runRefresh(),
                   },
                   {
                     key: 'clear',
-                    label: '清空入口目录',
-                    icon: <Trash2 size={14} strokeWidth={1.75} />,
+                    label: '移除当前目录',
+                    icon: <FolderX size={14} strokeWidth={1.75} />,
                     color: 'red',
                     onClick: openConfirmClear,
                   },
@@ -236,9 +235,9 @@ export const ScanEntryRootBar = ({
             closeConfirmClear()
             void runClear()
           }}
-          title="清空入口目录？"
-          description={`将清空${SCAN_CATEGORY_LABEL[category]}的入口目录配置与机台共享探测缓存，并回到初始配置状态。`}
-          confirmLabel="确认清空"
+          title="移除当前目录？"
+          description={`将清除${SCAN_CATEGORY_LABEL[category]}的入口目录配置与机台共享探测缓存，并回到初始配置状态（不会删除磁盘上的任何文件）。`}
+          confirmLabel="确认移除"
           confirmColor="red"
         />
       ) : null}

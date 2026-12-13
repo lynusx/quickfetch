@@ -164,7 +164,7 @@ describe('品类入口目录编排控制器 (entryRootController)', () => {
     })
     assert.equal(cleared.status, 'ok')
     assert.equal(cleared.kind, 'cleared')
-    assert.equal(cleared.toast.title, '已清空入口目录')
+    assert.equal(cleared.toast.title, '已移除当前目录')
     assert.deepEqual(okHarness.resetCategories, ['pl'])
 
     let failError: string | null = null
@@ -184,7 +184,7 @@ describe('品类入口目录编排控制器 (entryRootController)', () => {
     assert.equal(failed.status, 'error')
     assert.equal(failed.error, '磁盘写配置失败')
     assert.deepEqual(failed.toast, {
-      title: '清空入口目录失败',
+      title: '移除当前目录失败',
       message: '磁盘写配置失败',
       type: 'error',
     })
@@ -210,7 +210,7 @@ describe('品类入口目录编排控制器 (entryRootController)', () => {
     )
     assert.equal(workspaceRes.status, 'error')
     assert.deepEqual(workspaceRes.toast, {
-      title: '刷新识别失败',
+      title: '刷新机台列表失败',
       message: 'EL 共享目录不可达',
       type: 'error',
     })

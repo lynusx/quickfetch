@@ -19,7 +19,7 @@ const SIDEBAR_DEFAULT_WIDTH = SIDEBAR_WIDTH_RANGE.default
 const SIDEBAR_MIN_EXPANDED_WIDTH = SIDEBAR_WIDTH_RANGE.min
 const SIDEBAR_MAX_WIDTH = SIDEBAR_WIDTH_RANGE.max
 const SIDEBAR_COLLAPSED_WIDTH = 64
-const SIDEBAR_COLLAPSE_THRESHOLD = 112
+const SIDEBAR_COLLAPSE_THRESHOLD = 160
 
 const clampExpandedWidth = (value: number): number => {
   if (!Number.isFinite(value)) return SIDEBAR_DEFAULT_WIDTH
@@ -34,8 +34,8 @@ const clampExpandedWidth = (value: number): number => {
  *
  * - Header 承载 44 DIP 一体化顶栏（高度与右侧 `TopbarActionButton` 按 zoom 反向补偿以对齐 Windows 控制按钮，其余内部控件跟随缩放），采用三段式网格布局（左 BrandMark + 页面标题 / 中胶囊 / 右纯图标操作 + Windows 控制按钮避让区），由 PageShell 通过 createPortal 注入各页内容；
  * - Navbar 无右分割线，与顶栏共用 --app-shell-bg（外壳沉底），右侧悬浮 4 圆角内容大卡（--app-content-bg）；
- * - 内容大卡左边框支持 hover 高亮与 64px ~ 360px 全程 1:1 连续跟手拖拽（不响应双击重置）：
- *   宽度 <= 112px 时文字平滑淡出为纯图标态；松手时 < 112px 收拢到 64px，从折叠态拉出且落在 [112px, 220px) 自动展开到默认 220px，从展开态缩进 [112px, 160px) 回弹至最小可读宽 160px，160px ~ 360px 记忆自定义宽度；
+ * - 内容大卡左边框支持 hover 高亮与 64px ~ 280px 全程 1:1 连续跟手拖拽（不响应双击重置）：
+ *   宽度 <= 160px 时文字平滑淡出为纯图标态；松手时 < 160px 收拢到 64px，[160px, 220px) 无论展开还是折叠方向均统一吸附至默认 220px，220px ~ 280px 记忆自定义宽度；
  * - 单击顶栏左上角 BrandMark 或按 Ctrl/Cmd + B 切换折叠态，展开时重置为默认 220px，宽度与折叠态均持久化到 settings.json；
  * - Main 占满剩余视口高度并常驻承载 4 圆角悬浮内容大卡（`.surface`），切页时仅大卡内部正文由 PageShell 的 React `<ViewTransition enter="page-fade" exit="page-fade">` 原位淡入淡出，顶栏动态槽位走轻量 CSS 淡入（`app-fade-enter`），BrandMark、侧边栏与内容大卡外框保持静止不闪烁。
  */
@@ -90,7 +90,7 @@ const LayoutPage = () => {
       setPreviewCompact(null)
       if (navbar === undefined) return
 
-      // 键盘操作：从 64px 右移直接展开到默认 220px；在 160px 左移直接收拢到 64px，避免卡死在死区边界
+      // 键盘操作：从 64px 右移直接展开到默认 220px；在 220px 左移直接收拢到 64px，避免卡死在死区边界
       if (!fromPointerDrag) {
         if (collapsed && navbar > SIDEBAR_COLLAPSED_WIDTH) {
           void savePreferences({
@@ -113,16 +113,7 @@ const LayoutPage = () => {
         return
       }
 
-      // 从折叠态往右拉出且落在 [112px, 220px) 区间松手，自动展开为默认 220px
-      if (collapsed && navbar < SIDEBAR_DEFAULT_WIDTH) {
-        void savePreferences({
-          sidebarCollapsed: false,
-          sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-        })
-        resize.navbar.setSize(SIDEBAR_DEFAULT_WIDTH)
-        return
-      }
-
+      // [160px, 220px) 统一由 clampExpandedWidth 吸附至最小展开宽 220px，220px ~ 280px 保留自定义宽度
       const clamped = clampExpandedWidth(navbar)
       void savePreferences({ sidebarCollapsed: false, sidebarWidth: clamped })
       if (clamped !== navbar) {

@@ -634,8 +634,8 @@ export const EXCEL_LAYOUT_GROUP_SIZE_RANGE = {
 } as const
 
 export const SIDEBAR_WIDTH_RANGE = {
-  min: 160,
-  max: 360,
+  min: 220,
+  max: 280,
   default: 220,
 } as const
 

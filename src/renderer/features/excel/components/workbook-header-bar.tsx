@@ -8,7 +8,7 @@ import { useExcelUpload } from '../hooks/useExcelUpload'
 import { useExcelSessionStore } from '../stores/excelSessionStore'
 
 /**
- * Excel 解析页顶栏中段的工作簿胶囊（展示当前工作簿名，悬停可看全文，点击直接唤起文件选择框替换）。
+ * Excel 解析页顶栏中段的工作簿胶囊（展示当前工作簿名，点击直接唤起文件选择框替换）。
  */
 export const WorkbookCenterPill = () => {
   const file = useExcelSessionStore((state) => state.file)
@@ -23,7 +23,6 @@ export const WorkbookCenterPill = () => {
     <TopbarPill
       icon={<FileSpreadsheet size={14} strokeWidth={1.75} />}
       label={isProcess ? '解析中…' : displayName}
-      fullText={displayName}
       actionHint="点击选择新文件"
       loading={isProcess}
       loadingHint="正在解析工作簿…"
