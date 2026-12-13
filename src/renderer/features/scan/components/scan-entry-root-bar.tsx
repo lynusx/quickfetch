@@ -32,45 +32,16 @@ import {
   selectCategorySaving,
   useSettingsStore,
 } from '@/features/settings/settingsStore'
-import type { EntrySetupResult, ScanCategory, SkippedLink } from '@shared/ipc'
+import type { ScanCategory, SkippedLink } from '@shared/ipc'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 import {
-  formatEntryRefreshToast,
-  guardCategoryAction,
-} from '../networkGuardStore'
-import { scanStoreOf } from '../stores/scanStore'
+  ENTRY_ROOT_CATEGORY_CONFIG,
+  entryRootController,
+} from '../entryRootController'
+import type { EntryRootActionResult } from '../entryRootController'
 import classes from '../scan.module.css'
 
 const ENTRY_ROOT_LABEL = '入口目录'
-
-interface CategoryBarConfig {
-  placeholder: string
-  pickTitle: string
-  hint: string
-}
-
-const CATEGORY_CONFIG: Record<ScanCategory, CategoryBarConfig> = {
-  lxt: {
-    placeholder: 'D:\\快捷方式\\力禧特',
-    pickTitle: '选择力禧特快捷方式入口目录',
-    hint: '每个含 .lnk 的子目录识别为一个厂区，机台地址来自快捷方式目标。',
-  },
-  pl: {
-    placeholder: 'D:\\快捷方式\\利珀',
-    pickTitle: '选择利珀快捷方式入口目录',
-    hint: '每个含 .lnk 的子目录识别为一个厂区，机台地址来自快捷方式目标。',
-  },
-  aoi: {
-    placeholder: 'D:\\快捷方式\\森标-在线AOI',
-    pickTitle: '选择森标 AOI 快捷方式入口目录',
-    hint: '每个含 .lnk 的子目录识别为一个厂区，机台地址来自快捷方式目标。',
-  },
-  el: {
-    placeholder: '\\\\10.108.164.2\\qj-dc-el\\DC',
-    pickTitle: '选择 EL 入口目录',
-    hint: '目录层级需为 <机台>/EL/<日期>/<班次>/<时段>/<类型>。',
-  },
-}
 
 const SETUP_EMPTY_STATE_VARS = () => ({
   root: { '--empty-state-indicator-size': '2rem' },
@@ -94,89 +65,56 @@ const useEntryRootMutations = (
     (state) => selectCategoryConfig(category)(state).entryRoot,
   )
   const saving = useSettingsStore(selectCategorySaving(category))
-  const setupEntry = useSettingsStore((state) => state.setupEntry)
-  const refreshEntry = useSettingsStore((state) => state.refreshEntry)
-  const clearEntry = useSettingsStore((state) => state.clearEntry)
-  const clearError = useSettingsStore((state) => state.clearError)
 
-  const flushStoreError = (title: string) => {
-    if (!toastErrors) return
-    const latestError = selectCategoryError(category)(
-      useSettingsStore.getState(),
-    )
-    if (latestError) {
-      showToast(title, latestError, 'error')
-      clearError(category)
-    }
-  }
-
-  const announce = (result: EntrySetupResult | null, path?: string) => {
-    if (!result) return
-
-    const toast = formatEntryRefreshToast(category, result, {
-      changedPath: path,
-      fallbackPath: entryRoot,
-    })
-    showToast(toast.title, toast.message, 'info')
-    onChanged?.()
-  }
-
-  const runRefresh = async (): Promise<void> => {
-    if (!(await guardCategoryAction(category, 'refresh-entry'))) return
-    const result = await refreshEntry(category)
-    if (!result) {
-      flushStoreError('刷新识别失败')
+  const handleActionResult = (result: EntryRootActionResult): void => {
+    if (result.status === 'ok') {
+      showToast(result.toast.title, result.toast.message, result.toast.type)
+      onChanged?.()
       return
     }
-    announce(result)
+    if (result.status === 'error' && result.toast) {
+      showToast(result.toast.title, result.toast.message, result.toast.type)
+    }
   }
 
   const pickRoot = async () => {
-    if (!(await guardCategoryAction(category, 'setup-entry'))) return
-    const config = CATEGORY_CONFIG[category]
-    const picked = await window.electronAPI.pickDirectory({
-      title: config.pickTitle,
-      defaultPath: entryRoot ?? undefined,
+    const result = await entryRootController.pickEntryRoot(category, {
+      consumeErrorForToast: toastErrors,
+      onPicked,
     })
-    if (!picked) return
-
-    onPicked?.(picked.path)
-    const result = await setupEntry(category, picked.path)
-    if (!result) {
-      flushStoreError('更换入口目录失败')
-      return
-    }
-    announce(result, picked.path)
+    handleActionResult(result)
   }
 
-  const runClear = async (): Promise<boolean> => {
-    const ok = await clearEntry(category)
-    if (!ok) {
-      flushStoreError('清空入口目录失败')
-      return false
-    }
+  const runRefresh = async () => {
+    const result = await entryRootController.refreshEntryRoot(category, {
+      consumeErrorForToast: toastErrors,
+    })
+    handleActionResult(result)
+  }
 
-    scanStoreOf(category).getState().setTask(null)
-    scanStoreOf(category).getState().setError(null)
-    showToast(
-      '已清空入口目录',
-      `${SCAN_CATEGORY_LABEL[category]} 已回到未配置状态`,
-      'info',
+  const runClear = async () => {
+    const result = await entryRootController.clearEntryRoot(category, {
+      consumeErrorForToast: toastErrors,
+    })
+    handleActionResult(result)
+  }
+
+  const commitPath = async (rawPath: string) => {
+    const result = await entryRootController.commitEntryRoot(
+      category,
+      rawPath,
+      { consumeErrorForToast: toastErrors },
     )
-    onChanged?.()
-    return true
+    handleActionResult(result)
   }
 
   return {
     entryRoot,
     saving,
-    setupEntry,
-    clearError,
-    flushStoreError,
-    announce,
     pickRoot,
     runRefresh,
     runClear,
+    commitPath,
   }
 }
 
@@ -186,6 +124,7 @@ const useEntryRootSetup = (
 ) => {
   const categoryConfig = useSettingsStore(selectCategoryConfig(category))
   const error = useSettingsStore(selectCategoryError(category))
+  const clearError = useSettingsStore((state) => state.clearError)
   const entryRoot = categoryConfig.entryRoot
   const skipped: SkippedLink[] = category === 'el' ? [] : categoryConfig.skipped
 
@@ -197,45 +136,23 @@ const useEntryRootSetup = (
     setDraft(entryRoot ?? '')
   }
 
-  const {
-    saving,
-    setupEntry,
-    clearError,
-    flushStoreError,
-    announce,
-    pickRoot,
-    runRefresh,
-    runClear,
-  } = useEntryRootMutations(category, {
-    onChanged: options.onChanged,
-    onPicked: setDraft,
-  })
+  const { saving, pickRoot, runRefresh, commitPath } = useEntryRootMutations(
+    category,
+    {
+      onChanged: options.onChanged,
+      onPicked: setDraft,
+    },
+  )
 
   const updateDraft = (value: string) => {
     setDraft(value)
     if (error) clearError(category)
   }
 
-  const commitDraft = async (): Promise<'saved' | 'cleared' | 'noop'> => {
-    const trimmed = draft.trim()
-    if (!trimmed) {
-      if (error) clearError(category)
-      if (!entryRoot) return 'noop'
-      return (await runClear()) ? 'cleared' : 'noop'
-    }
-    if (trimmed === (entryRoot ?? '')) return 'noop'
-    if (!(await guardCategoryAction(category, 'setup-entry'))) return 'noop'
-    const result = await setupEntry(category, trimmed)
-    if (!result) {
-      flushStoreError('保存入口目录失败')
-      return 'noop'
-    }
-    announce(result, trimmed)
-    return 'saved'
-  }
+  const commitDraft = () => commitPath(draft)
 
   return {
-    config: CATEGORY_CONFIG[category],
+    config: ENTRY_ROOT_CATEGORY_CONFIG[category],
     entryRoot,
     skipped,
     saving,
