@@ -5,14 +5,16 @@ import {
   Box,
   Button,
   Collapse,
-  Divider,
   Group,
   Stack,
   Text,
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 
-import { PageShell } from '@/components/page-shell/page-shell'
+import {
+  PageSectionDivider,
+  PageShell,
+} from '@/components/page-shell/page-shell'
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
 import { SummaryHoverCard } from '@/components/summary-hover-card'
 import { StickyCopyBar } from '@/features/copy'
@@ -136,6 +138,15 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
       title={SCAN_CATEGORY_LABEL[category]}
       badge={task ? <ScanStatusBadge status={task.status} /> : null}
       fillViewport={showSetupCard}
+      center={
+        !showSetupCard ? (
+          <ScanEntryRootBar
+            category={category}
+            disabled={locked || creating}
+            disabledReason={lockReason}
+          />
+        ) : null
+      }
       footer={
         !showSetupCard ? (
           <StickyCopyBar
@@ -146,23 +157,14 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
         ) : null
       }
       actions={
-        <>
-          {!showSetupCard ? (
-            <ScanEntryRootBar
-              category={category}
-              disabled={locked || creating}
-              disabledReason={lockReason}
-            />
-          ) : null}
-          <HistoryPanel
-            category={category}
-            onRestore={handleRestore}
-            showToast={showToast}
-            activeId={task?.id ?? null}
-            activeStatus={task?.status ?? null}
-            disabledReason={lockReason}
-          />
-        </>
+        <HistoryPanel
+          category={category}
+          onRestore={handleRestore}
+          showToast={showToast}
+          activeId={task?.id ?? null}
+          activeStatus={task?.status ?? null}
+          disabledReason={lockReason}
+        />
       }
     >
       {showSetupCard ? (
@@ -183,7 +185,7 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
         </Box>
       ) : (
         <Stack key="workspace" gap="md" className="app-panel-enter">
-          <Panel>
+          <Panel variant="flat">
             <PanelHeader
               icon={<Search size={14} strokeWidth={1.75} />}
               title={
@@ -197,7 +199,6 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                   </SummaryHoverCard>
                 )
               }
-              pb={!isScopeExpanded ? 'md' : undefined}
               actions={
                 <>
                   {task ? (
@@ -284,31 +285,28 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                   </Box>
 
                   {!task && !locked ? (
-                    <>
-                      <Divider />
-                      <Group justify="space-between" gap="sm" wrap="wrap">
-                        {!configured ? (
-                          <Text fz="sm" c="dimmed">
-                            请先配置入口目录
-                          </Text>
-                        ) : !ready && missing.length ? (
-                          <Text fz="sm" c="dimmed">
-                            请先选择：{missing.join('、')}
-                          </Text>
-                        ) : (
-                          <Box />
-                        )}
-                        <Button
-                          type="button"
-                          disabled={!canStart}
-                          loading={creating}
-                          leftSection={<Play size={14} strokeWidth={1.75} />}
-                          onClick={() => void start()}
-                        >
-                          开始扫描
-                        </Button>
-                      </Group>
-                    </>
+                    <Group justify="space-between" gap="sm" wrap="wrap">
+                      {!configured ? (
+                        <Text fz="sm" c="dimmed">
+                          请先配置入口目录
+                        </Text>
+                      ) : !ready && missing.length ? (
+                        <Text fz="sm" c="dimmed">
+                          请先选择：{missing.join('、')}
+                        </Text>
+                      ) : (
+                        <Box />
+                      )}
+                      <Button
+                        type="button"
+                        disabled={!canStart}
+                        loading={creating}
+                        leftSection={<Play size={14} strokeWidth={1.75} />}
+                        onClick={() => void start()}
+                      >
+                        开始扫描
+                      </Button>
+                    </Group>
                   ) : null}
                 </Stack>
               </PanelBody>
@@ -316,25 +314,28 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
           </Panel>
 
           {task ? (
-            <Box key={task.id} className="app-panel-enter">
-              <ScanTaskPanel
-                category={category}
-                task={task}
-                creating={creating}
-                acting={acting}
-                busy={busy}
-                canStart={canStart}
-                startDisabledReason={startDisabledReason}
-                error={error}
-                otherLabel={otherLabel}
-                networkHint={networkResumeHint(category)}
-                onStart={() => void start()}
-                onPause={() => void pause()}
-                onResume={() => void resume()}
-                onCancel={() => void cancel()}
-                onClear={clearResult}
-              />
-            </Box>
+            <>
+              <PageSectionDivider />
+              <Box key={task.id} className="app-panel-enter">
+                <ScanTaskPanel
+                  category={category}
+                  task={task}
+                  creating={creating}
+                  acting={acting}
+                  busy={busy}
+                  canStart={canStart}
+                  startDisabledReason={startDisabledReason}
+                  error={error}
+                  otherLabel={otherLabel}
+                  networkHint={networkResumeHint(category)}
+                  onStart={() => void start()}
+                  onPause={() => void pause()}
+                  onResume={() => void resume()}
+                  onCancel={() => void cancel()}
+                  onClear={clearResult}
+                />
+              </Box>
+            </>
           ) : null}
         </Stack>
       )}

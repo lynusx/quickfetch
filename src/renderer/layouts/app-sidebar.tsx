@@ -14,19 +14,15 @@ import {
   Box,
   Divider,
   FloatingIndicator,
-  Group,
   NavLink,
   ScrollArea,
   Stack,
   Text,
   Tooltip,
   Transition,
-  UnstyledButton,
 } from '@mantine/core'
-import { useOs } from '@mantine/hooks'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 
-import { BrandMark } from '@/components/brand-mark/brand-mark'
 import { SidebarUpdateBanner } from '@/features/update'
 import { ROUTES } from '@/routes/paths'
 import classes from './app-sidebar.module.css'
@@ -251,54 +247,14 @@ const NavGroupSection = ({
 
 interface AppSidebarProps {
   collapsed: boolean
-  onToggleCollapsed: () => void
 }
 
-export const AppSidebar = ({
-  collapsed,
-  onToggleCollapsed,
-}: AppSidebarProps) => {
+export const AppSidebar = ({ collapsed }: AppSidebarProps) => {
   const { pathname } = useLocation()
-  const os = useOs()
-  const toggleShortcutLabel = os === 'macos' ? '⌘B' : 'Ctrl+B'
-
   const isSettingsActive = pathname === ROUTES.SETTINGS
-
-  const toggleLabel = collapsed ? '展开侧边栏' : '折叠侧边栏'
 
   return (
     <>
-      <AppShell.Section className={classes.brandSection}>
-        <Group gap="xs" wrap="nowrap" w="100%" miw={0}>
-          <Tooltip
-            label={`${toggleLabel} (${toggleShortcutLabel})`}
-            position={collapsed ? 'right' : 'bottom-start'}
-            openDelay={400}
-          >
-            <UnstyledButton
-              type="button"
-              className={classes.brandButton}
-              onClick={onToggleCollapsed}
-              aria-label={toggleLabel}
-            >
-              <BrandMark />
-            </UnstyledButton>
-          </Tooltip>
-          <Transition
-            mounted={!collapsed}
-            transition="fade"
-            duration={LABEL_TRANSITION_DURATION}
-            timingFunction="ease"
-          >
-            {(styles) => (
-              <Text fw={700} fz="md" truncate style={styles}>
-                秒取
-              </Text>
-            )}
-          </Transition>
-        </Group>
-      </AppShell.Section>
-
       <AppShell.Section grow component={ScrollArea} scrollbarSize={6} px="xs">
         <Stack gap="md" pt={4}>
           {NAV_GROUPS.map((group, groupIndex) => (

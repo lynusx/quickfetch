@@ -20,6 +20,7 @@ import {
 import { useDisclosure } from '@mantine/hooks'
 
 import { ConfirmModal } from '@/components/confirm-modal'
+import { TopbarActionButton } from '@/components/topbar-action-button/topbar-action-button'
 import { useSettingsStore } from '@/features/settings/settingsStore'
 import { DEFAULT_HISTORY_LIMIT } from '@shared/historyLimit'
 import { AOI_IMAGE_DIRS, DEFAULT_AOI_IMAGE_KIND } from '@shared/ipc'
@@ -227,23 +228,22 @@ const HistoryPanel = ({
 
   return (
     <>
-      <Button
-        type="button"
-        variant="light"
-        color="gray"
-        size="xs"
-        onClick={openDrawer}
-        leftSection={<History size={14} strokeWidth={1.75} />}
-        rightSection={
-          visible.length > 0 ? (
-            <Text fz="xs" c="dimmed" className="tabular">
-              {visible.length}
-            </Text>
-          ) : null
+      <Tooltip
+        label={
+          visible.length > 0
+            ? `扫描历史（${visible.length} 条）`
+            : '扫描历史'
         }
       >
-        历史
-      </Button>
+        <TopbarActionButton
+          active={open}
+          drawerToggle
+          aria-label="扫描历史"
+          onClick={() => (open ? handleCloseDrawer() : openDrawer())}
+        >
+          <History size={16} strokeWidth={1.75} />
+        </TopbarActionButton>
+      </Tooltip>
 
       <Drawer
         opened={open}

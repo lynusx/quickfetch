@@ -20,6 +20,7 @@ import {
 import { useDisclosure } from '@mantine/hooks'
 
 import { ConfirmModal } from '@/components/confirm-modal'
+import { TopbarActionButton } from '@/components/topbar-action-button/topbar-action-button'
 import { HistoryRenameInput } from '@/features/history/history-rename-input'
 import historyClasses from '@/features/history/history.module.css'
 import { useSettingsStore } from '@/features/settings/settingsStore'
@@ -174,23 +175,20 @@ const ExcelHistoryPanel = () => {
 
   return (
     <>
-      <Button
-        type="button"
-        variant="light"
-        color="gray"
-        size="xs"
-        onClick={openDrawer}
-        leftSection={<History size={14} strokeWidth={1.75} />}
-        rightSection={
-          items.length > 0 ? (
-            <Text fz="xs" c="dimmed" className="tabular">
-              {items.length}
-            </Text>
-          ) : null
+      <Tooltip
+        label={
+          items.length > 0 ? `解析历史（${items.length} 条）` : '解析历史'
         }
       >
-        历史
-      </Button>
+        <TopbarActionButton
+          active={open}
+          drawerToggle
+          aria-label="解析历史"
+          onClick={() => (open ? handleCloseDrawer() : openDrawer())}
+        >
+          <History size={16} strokeWidth={1.75} />
+        </TopbarActionButton>
+      </Tooltip>
 
       <Drawer
         opened={open}

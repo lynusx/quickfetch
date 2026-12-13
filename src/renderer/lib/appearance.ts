@@ -75,7 +75,7 @@ export const useApplyDensity = (density: UiDensity, ready: boolean): void => {
 }
 
 /**
- * 直接调用 `webFrame.setZoomFactor` 并同步 `--app-zoom` 反向补偿 40 DIP 顶带高度，
+ * 直接调用 `webFrame.setZoomFactor` 并同步 `--app-zoom` 反向补偿 44 DIP 顶栏高度，
  * 避免 60fps 连续缩放导致整页光栅化重排与标题栏按钮抖动。
  */
 export const useApplyScale = (scale: UiScale, ready: boolean): void => {

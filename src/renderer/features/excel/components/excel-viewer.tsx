@@ -14,12 +14,11 @@ import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
 import { useDisclosure, useTimeout } from '@mantine/hooks'
 import { useShallow } from 'zustand/react/shallow'
 
+import { PageSectionDivider } from '@/components/page-shell/page-shell'
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
-import {
-  selectPreferences,
-  useSettingsStore,
-} from '@/features/settings/settingsStore'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import { useToast } from '@/hooks/useToast'
+import { DEFAULT_PREFERENCES } from '@shared/ipc'
 import { showExportSuccessNotification } from './export-success-notification'
 import SheetFilterPanel from './sheet-filter-panel'
 import SheetTablePreview from './sheet-table-preview'
@@ -44,9 +43,16 @@ const ExcelViewer = () => {
     COPIED_FEEDBACK_MS,
   )
 
-  const preferences = useSettingsStore(selectPreferences)
-  const layoutDirection = preferences.excelLayoutDirection
-  const layoutGroupSize = preferences.excelLayoutGroupSize
+  const layoutDirection = useSettingsStore(
+    (state) =>
+      state.settings?.preferences.excelLayoutDirection ??
+      DEFAULT_PREFERENCES.excelLayoutDirection,
+  )
+  const layoutGroupSize = useSettingsStore(
+    (state) =>
+      state.settings?.preferences.excelLayoutGroupSize ??
+      DEFAULT_PREFERENCES.excelLayoutGroupSize,
+  )
 
   const {
     file,
@@ -174,15 +180,29 @@ const ExcelViewer = () => {
     hasProcessStructure &&
     (lines.size > 0 || defects.size > 0 || processes.length > 0)
 
+  const showFilterPanel =
+    file.sheets.length > 0 &&
+    (file.sheets.length > 1 ||
+      lines.size > 0 ||
+      defects.size > 0 ||
+      processes.length > 0 ||
+      hasProcessStructure)
+
   return (
     <>
       <Stack gap="md" miw={0} style={{ flex: 1, minHeight: 0 }}>
-        <SheetFilterPanel
-          expanded={filterExpanded}
-          onExpandedChange={(next) => (next ? openFilter() : closeFilter())}
-        />
+        {showFilterPanel ? (
+          <>
+            <SheetFilterPanel
+              expanded={filterExpanded}
+              onExpandedChange={(next) => (next ? openFilter() : closeFilter())}
+            />
+            <PageSectionDivider />
+          </>
+        ) : null}
 
         <Panel
+          variant="flat"
           style={{
             flex: 1,
             minHeight: 0,

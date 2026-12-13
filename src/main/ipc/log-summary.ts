@@ -140,7 +140,12 @@ const SUMMARIZERS: ArgSummarizers = {
   cancelCopyTask: ([copyId]) => ({ copyId }),
   retryCopyFailures: ([copyId]) => ({ copyId }),
   getCopyTask: ([copyId]) => ({ copyId }),
-  pickDirectory: ([options]) => ({ title: options?.title }),
+  pickDirectory: ([options]) => ({
+    title: options?.title,
+    defaultPath: options?.defaultPath
+      ? truncatePath(options.defaultPath)
+      : undefined,
+  }),
   pickExcel: emptySummary,
   readExcelFile: ([filePath]) => ({ filePath: truncatePath(filePath) }),
   readExcel: ([params]) => ({

@@ -3,13 +3,11 @@ import {
   ChevronDown,
   ChevronRight,
   FolderOpen,
-  Monitor,
   RefreshCw,
   Trash2,
   TriangleAlert,
 } from 'lucide-react'
 import {
-  ActionIcon,
   Alert,
   Box,
   Button,
@@ -18,15 +16,15 @@ import {
   Collapse,
   EmptyState,
   Group,
-  Popover,
   ScrollArea,
   Stack,
   Text,
   TextInput,
-  Tooltip,
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 
+import { ConfirmModal } from '@/components/confirm-modal'
+import { TopbarPill } from '@/components/topbar-pill'
 import { useToast } from '@/hooks/useToast'
 import {
   selectCategoryConfig,
@@ -53,17 +51,17 @@ interface CategoryBarConfig {
 
 const CATEGORY_CONFIG: Record<ScanCategory, CategoryBarConfig> = {
   lxt: {
-    placeholder: '\\\\10.108.x.x\\share\\力禧特',
+    placeholder: 'D:\\快捷方式\\力禧特',
     pickTitle: '选择力禧特快捷方式入口目录',
     hint: '每个含 .lnk 的子目录识别为一个厂区，机台地址来自快捷方式目标。',
   },
   pl: {
-    placeholder: '\\\\10.108.x.x\\share\\利珀',
+    placeholder: 'D:\\快捷方式\\利珀',
     pickTitle: '选择利珀快捷方式入口目录',
     hint: '每个含 .lnk 的子目录识别为一个厂区，机台地址来自快捷方式目标。',
   },
   aoi: {
-    placeholder: '\\\\10.108.x.x\\share\\森标-在线AOI',
+    placeholder: 'D:\\快捷方式\\森标-在线AOI',
     pickTitle: '选择森标 AOI 快捷方式入口目录',
     hint: '每个含 .lnk 的子目录识别为一个厂区，机台地址来自快捷方式目标。',
   },
@@ -74,44 +72,42 @@ const CATEGORY_CONFIG: Record<ScanCategory, CategoryBarConfig> = {
   },
 }
 
-const extractDirTail = (path: string): string => {
-  const segments = path.split(/[\\/]+/).filter(Boolean)
-  return segments[segments.length - 1] ?? path
+const SETUP_EMPTY_STATE_VARS = () => ({
+  root: { '--empty-state-indicator-size': '2rem' },
+})
+
+interface EntryRootMutationOptions {
+  onChanged?: () => void
+  onPicked?: (path: string) => void
+  /** 工作区态无行内 Alert，失败时改走全局错误 Toast 并清理 store 报错 */
+  toastErrors?: boolean
 }
 
-const useEntryRootActions = (
+const useEntryRootMutations = (
   category: ScanCategory,
-  onChanged?: () => void,
+  options: EntryRootMutationOptions = {},
 ) => {
+  const { onChanged, onPicked, toastErrors = false } = options
   const { showToast } = useToast()
 
-  const categoryConfig = useSettingsStore(selectCategoryConfig(category))
+  const entryRoot = useSettingsStore(
+    (state) => selectCategoryConfig(category)(state).entryRoot,
+  )
   const saving = useSettingsStore(selectCategorySaving(category))
-  const error = useSettingsStore(selectCategoryError(category))
   const setupEntry = useSettingsStore((state) => state.setupEntry)
   const refreshEntry = useSettingsStore((state) => state.refreshEntry)
   const clearEntry = useSettingsStore((state) => state.clearEntry)
   const clearError = useSettingsStore((state) => state.clearError)
 
-  const entryRoot = categoryConfig.entryRoot
-  const skipped: SkippedLink[] = category === 'el' ? [] : categoryConfig.skipped
-
-  const [draft, setDraft] = useState(entryRoot ?? '')
-  const [prevEntryRoot, setPrevEntryRoot] = useState(entryRoot)
-
-  if (entryRoot !== prevEntryRoot) {
-    setPrevEntryRoot(entryRoot)
-    setDraft(entryRoot ?? '')
-  }
-
-  const updateDraft = (value: string) => {
-    setDraft(value)
-    if (error) clearError(category)
-  }
-
-  const resetDraft = () => {
-    setDraft(entryRoot ?? '')
-    if (error) clearError(category)
+  const flushStoreError = (title: string) => {
+    if (!toastErrors) return
+    const latestError = selectCategoryError(category)(
+      useSettingsStore.getState(),
+    )
+    if (latestError) {
+      showToast(title, latestError, 'error')
+      clearError(category)
+    }
   }
 
   const announce = (result: EntrySetupResult | null, path?: string) => {
@@ -127,7 +123,12 @@ const useEntryRootActions = (
 
   const runRefresh = async (): Promise<void> => {
     if (!(await guardCategoryAction(category, 'refresh-entry'))) return
-    announce(await refreshEntry(category))
+    const result = await refreshEntry(category)
+    if (!result) {
+      flushStoreError('刷新识别失败')
+      return
+    }
+    announce(result)
   }
 
   const pickRoot = async () => {
@@ -135,31 +136,25 @@ const useEntryRootActions = (
     const config = CATEGORY_CONFIG[category]
     const picked = await window.electronAPI.pickDirectory({
       title: config.pickTitle,
+      defaultPath: entryRoot ?? undefined,
     })
     if (!picked) return
 
-    setDraft(picked.path)
+    onPicked?.(picked.path)
     const result = await setupEntry(category, picked.path)
-    announce(result, picked.path)
-  }
-
-  const commitDraft = async (): Promise<'saved' | 'cleared' | 'noop'> => {
-    const trimmed = draft.trim()
-    if (!trimmed) {
-      if (error) clearError(category)
-      if (!entryRoot) return 'noop'
-      return (await runClear()) ? 'cleared' : 'noop'
+    if (!result) {
+      flushStoreError('更换入口目录失败')
+      return
     }
-    if (trimmed === (entryRoot ?? '')) return 'noop'
-    if (!(await guardCategoryAction(category, 'setup-entry'))) return 'noop'
-    const result = await setupEntry(category, trimmed)
-    announce(result, trimmed)
-    return result ? 'saved' : 'noop'
+    announce(result, picked.path)
   }
 
   const runClear = async (): Promise<boolean> => {
     const ok = await clearEntry(category)
-    if (!ok) return false
+    if (!ok) {
+      flushStoreError('清空入口目录失败')
+      return false
+    }
 
     scanStoreOf(category).getState().setTask(null)
     scanStoreOf(category).getState().setError(null)
@@ -173,6 +168,73 @@ const useEntryRootActions = (
   }
 
   return {
+    entryRoot,
+    saving,
+    setupEntry,
+    clearError,
+    flushStoreError,
+    announce,
+    pickRoot,
+    runRefresh,
+    runClear,
+  }
+}
+
+const useEntryRootSetup = (
+  category: ScanCategory,
+  options: { onChanged?: () => void } = {},
+) => {
+  const categoryConfig = useSettingsStore(selectCategoryConfig(category))
+  const error = useSettingsStore(selectCategoryError(category))
+  const entryRoot = categoryConfig.entryRoot
+  const skipped: SkippedLink[] = category === 'el' ? [] : categoryConfig.skipped
+
+  const [draft, setDraft] = useState(entryRoot ?? '')
+  const [prevEntryRoot, setPrevEntryRoot] = useState(entryRoot)
+
+  if (entryRoot !== prevEntryRoot) {
+    setPrevEntryRoot(entryRoot)
+    setDraft(entryRoot ?? '')
+  }
+
+  const {
+    saving,
+    setupEntry,
+    clearError,
+    flushStoreError,
+    announce,
+    pickRoot,
+    runRefresh,
+    runClear,
+  } = useEntryRootMutations(category, {
+    onChanged: options.onChanged,
+    onPicked: setDraft,
+  })
+
+  const updateDraft = (value: string) => {
+    setDraft(value)
+    if (error) clearError(category)
+  }
+
+  const commitDraft = async (): Promise<'saved' | 'cleared' | 'noop'> => {
+    const trimmed = draft.trim()
+    if (!trimmed) {
+      if (error) clearError(category)
+      if (!entryRoot) return 'noop'
+      return (await runClear()) ? 'cleared' : 'noop'
+    }
+    if (trimmed === (entryRoot ?? '')) return 'noop'
+    if (!(await guardCategoryAction(category, 'setup-entry'))) return 'noop'
+    const result = await setupEntry(category, trimmed)
+    if (!result) {
+      flushStoreError('保存入口目录失败')
+      return 'noop'
+    }
+    announce(result, trimmed)
+    return 'saved'
+  }
+
+  return {
     config: CATEGORY_CONFIG[category],
     entryRoot,
     skipped,
@@ -180,11 +242,9 @@ const useEntryRootActions = (
     error,
     draft,
     updateDraft,
-    resetDraft,
     pickRoot,
     commitDraft,
     runRefresh,
-    runClear,
   }
 }
 
@@ -196,7 +256,7 @@ interface ScanEntryRootBarProps {
 }
 
 /**
- * 扫描页吸顶标题栏右侧的紧凑「入口目录触发器」。
+ * 扫描页一体化顶栏中段的入口目录胶囊（点击直接唤起目录选择，已配置时附带刷新/清空分段菜单）。
  */
 export const ScanEntryRootBar = ({
   category,
@@ -204,199 +264,68 @@ export const ScanEntryRootBar = ({
   disabledReason,
   onChanged,
 }: ScanEntryRootBarProps) => {
-  const {
-    config,
-    entryRoot,
-    saving,
-    error,
-    draft,
-    updateDraft,
-    resetDraft,
-    pickRoot,
-    commitDraft,
-    runRefresh,
-    runClear,
-  } = useEntryRootActions(category, onChanged)
+  const { entryRoot, saving, pickRoot, runRefresh, runClear } =
+    useEntryRootMutations(category, { onChanged, toastErrors: true })
 
-  const [
-    open,
-    { open: openPopover, close: closePopover, toggle: togglePopover },
-  ] = useDisclosure(false)
-  const isDisabled = disabled || saving
+  const [confirmClear, { open: openConfirmClear, close: closeConfirmClear }] =
+    useDisclosure(false)
+
   const configured = Boolean(entryRoot)
-  const hasDraftChange =
-    draft.trim().length > 0 && draft.trim() !== (entryRoot ?? '')
-  const refreshLabel =
-    category === 'lxt' || category === 'pl'
-      ? '重新识别入口并探测共享'
-      : category === 'aoi'
-        ? '重新识别入口'
-        : '重新识别机台'
-
-  const triggerButton = (
-    <Button
-      type="button"
-      variant="light"
-      color={configured ? 'gray' : undefined}
-      size="xs"
-      disabled={isDisabled}
-      onClick={() => {
-        if (!isDisabled) togglePopover()
-      }}
-      leftSection={<Monitor size={14} strokeWidth={1.75} />}
-      rightSection={<ChevronDown size={12} strokeWidth={1.75} />}
-    >
-      <Text fz="xs" maw={160} truncate>
-        {configured && entryRoot
-          ? extractDirTail(entryRoot)
-          : `配置${ENTRY_ROOT_LABEL}`}
-      </Text>
-    </Button>
-  )
-
-  const tooltipContent =
-    isDisabled && disabledReason
-      ? disabledReason
-      : configured && entryRoot
-        ? entryRoot
-        : null
+  const displayPath = configured && entryRoot ? entryRoot : '选择入口目录…'
 
   return (
-    <Popover
-      opened={open}
-      onChange={(next) => {
-        if (next) {
-          openPopover()
-        } else {
-          closePopover()
-          resetDraft()
+    <>
+      <TopbarPill
+        icon={<FolderOpen size={14} strokeWidth={1.75} />}
+        label={displayPath}
+        fullText={configured && entryRoot ? entryRoot : undefined}
+        actionHint={configured ? '点击更换入口目录' : '点击选择入口目录'}
+        monospace={configured}
+        loading={saving}
+        loadingHint="正在识别入口目录…"
+        disabled={disabled}
+        disabledReason={disabledReason}
+        onClick={() => void pickRoot()}
+        menu={
+          configured
+            ? {
+                ariaLabel: '入口目录操作',
+                tooltip: '更多操作',
+                items: [
+                  {
+                    key: 'refresh',
+                    label: '刷新识别',
+                    icon: <RefreshCw size={14} strokeWidth={1.75} />,
+                    onClick: () => void runRefresh(),
+                  },
+                  {
+                    key: 'clear',
+                    label: '清空入口目录',
+                    icon: <Trash2 size={14} strokeWidth={1.75} />,
+                    color: 'red',
+                    onClick: openConfirmClear,
+                  },
+                ],
+              }
+            : undefined
         }
-      }}
-      width={420}
-      position="bottom-end"
-      shadow="md"
-    >
-      <Popover.Target>
-        {tooltipContent ? (
-          <Tooltip label={tooltipContent}>
-            <Box component="span" tabIndex={isDisabled ? 0 : undefined}>
-              {triggerButton}
-            </Box>
-          </Tooltip>
-        ) : (
-          triggerButton
-        )}
-      </Popover.Target>
+      />
 
-      <Popover.Dropdown>
-        <Stack gap="sm">
-          <Group justify="space-between" gap="xs">
-            <Text fz="sm" fw={500}>
-              {ENTRY_ROOT_LABEL}
-            </Text>
-            {configured ? (
-              <Group gap={4} wrap="nowrap">
-                <Tooltip label="清空入口目录">
-                  <ActionIcon
-                    type="button"
-                    variant="subtle"
-                    color="gray"
-                    size="sm"
-                    aria-label="清空入口目录"
-                    disabled={isDisabled}
-                    onClick={() => {
-                      void runClear().then((ok) => {
-                        if (ok) closePopover()
-                      })
-                    }}
-                  >
-                    <Trash2 size={13} strokeWidth={1.75} />
-                  </ActionIcon>
-                </Tooltip>
-                <Tooltip label={refreshLabel}>
-                  <ActionIcon
-                    type="button"
-                    variant="subtle"
-                    color="gray"
-                    size="sm"
-                    aria-label={refreshLabel}
-                    disabled={isDisabled}
-                    loading={saving}
-                    onClick={() => void runRefresh()}
-                  >
-                    <RefreshCw size={13} strokeWidth={1.75} />
-                  </ActionIcon>
-                </Tooltip>
-              </Group>
-            ) : null}
-          </Group>
-
-          <Group gap="xs" wrap="nowrap" miw={0}>
-            <TextInput
-              value={draft}
-              placeholder={config.placeholder}
-              disabled={isDisabled}
-              aria-label={ENTRY_ROOT_LABEL}
-              title={draft || undefined}
-              onChange={(event) => updateDraft(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  void commitDraft().then((outcome) => {
-                    if (outcome === 'cleared') closePopover()
-                  })
-                }
-              }}
-              size="xs"
-              styles={{
-                input: { fontFamily: 'var(--mantine-font-family-monospace)' },
-              }}
-              style={{ flex: '1 1 0', minWidth: 0 }}
-            />
-            {hasDraftChange ? (
-              <Button
-                type="button"
-                size="xs"
-                disabled={isDisabled}
-                onClick={() => void commitDraft()}
-                style={{ flexShrink: 0 }}
-              >
-                应用
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="light"
-              color="gray"
-              size="xs"
-              disabled={isDisabled}
-              onClick={() => void pickRoot()}
-              style={{ flexShrink: 0 }}
-            >
-              {configured ? '更换目录' : '选择目录'}
-            </Button>
-          </Group>
-        </Stack>
-
-        <Collapse
-          expanded={Boolean(error)}
-          keepMounted={false}
-          transitionDuration={160}
-        >
-          {error ? (
-            <Box pt="xs">
-              <Alert
-                color="red"
-                variant="light"
-                py="xs"
-                icon={<TriangleAlert size={14} strokeWidth={1.75} />}
-              >
-                <Text fz="xs">{error}</Text>
-              </Alert>
-            </Box>
-          ) : null}
-        </Collapse>
-      </Popover.Dropdown>
-    </Popover>
+      {configured ? (
+        <ConfirmModal
+          opened={confirmClear}
+          onClose={closeConfirmClear}
+          onConfirm={() => {
+            closeConfirmClear()
+            void runClear()
+          }}
+          title="清空入口目录？"
+          description={`将清空${SCAN_CATEGORY_LABEL[category]}的入口目录配置与机台共享探测缓存，并回到初始配置状态。`}
+          confirmLabel="确认清空"
+          confirmColor="red"
+        />
+      ) : null}
+    </>
   )
 }
 
@@ -426,7 +355,7 @@ export const ScanEntrySetupCard = ({
     pickRoot,
     commitDraft,
     runRefresh,
-  } = useEntryRootActions(category, onChanged)
+  } = useEntryRootSetup(category, { onChanged })
 
   const [skippedOpen, { toggle: toggleSkipped }] = useDisclosure(true)
 
@@ -451,9 +380,7 @@ export const ScanEntrySetupCard = ({
           variant="light"
           color={noMachines ? 'yellow' : undefined}
           classNames={{ indicator: classes.setupIndicator }}
-          vars={() => ({
-            root: { '--empty-state-indicator-size': '2rem' },
-          })}
+          vars={SETUP_EMPTY_STATE_VARS}
           icon={
             noMachines ? (
               <TriangleAlert strokeWidth={1.5} />

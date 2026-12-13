@@ -163,7 +163,7 @@ export const ScanTaskPanel = ({
   )
 
   return (
-    <Panel p="md">
+    <Panel variant="flat">
       <Stack gap="md">
         <Box>
           <Collapse

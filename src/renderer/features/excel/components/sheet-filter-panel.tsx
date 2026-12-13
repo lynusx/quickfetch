@@ -35,13 +35,11 @@ import {
   useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
-import {
-  selectPreferences,
-  useSettingsStore,
-} from '@/features/settings/settingsStore'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import {
   DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE,
   DEFAULT_EXCEL_VERTICAL_GROUP_SIZE,
+  DEFAULT_PREFERENCES,
   EXCEL_LAYOUT_GROUP_SIZE_RANGE,
 } from '@shared/ipc'
 import { useShallow } from 'zustand/react/shallow'
@@ -215,10 +213,17 @@ const SheetFilterPanel = ({
   const hasProcessStructure = useExcelSessionStore(
     (state) => state.hasProcessStructure,
   )
-  const preferences = useSettingsStore(selectPreferences)
+  const layoutDirection = useSettingsStore(
+    (state) =>
+      state.settings?.preferences.excelLayoutDirection ??
+      DEFAULT_PREFERENCES.excelLayoutDirection,
+  )
+  const layoutGroupSize = useSettingsStore(
+    (state) =>
+      state.settings?.preferences.excelLayoutGroupSize ??
+      DEFAULT_PREFERENCES.excelLayoutGroupSize,
+  )
   const savePreferences = useSettingsStore((state) => state.savePreferences)
-  const layoutDirection = preferences.excelLayoutDirection
-  const layoutGroupSize = preferences.excelLayoutGroupSize
   const {
     sheetIndex,
     lines,
@@ -327,7 +332,7 @@ const SheetFilterPanel = ({
   }
 
   return (
-    <Panel>
+    <Panel variant="flat">
       <PanelHeader
         icon={<Filter size={14} strokeWidth={1.75} />}
         title={
@@ -341,7 +346,6 @@ const SheetFilterPanel = ({
             </SummaryHoverCard>
           )
         }
-        pb={!expanded ? 'md' : undefined}
         actions={
           <Button
             type="button"

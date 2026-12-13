@@ -634,7 +634,7 @@ export const EXCEL_LAYOUT_GROUP_SIZE_RANGE = {
 } as const
 
 export const SIDEBAR_WIDTH_RANGE = {
-  min: 100,
+  min: 160,
   max: 360,
   default: 220,
 } as const
@@ -1023,7 +1023,10 @@ export interface ElectronAPI {
   /** 订阅更新状态变化，返回取消订阅函数 */
   onUpdateState: (listener: (state: UpdateState) => void) => () => void
   /** 打开系统目录选择框；用户取消时返回 null */
-  pickDirectory: (options?: { title?: string }) => Promise<DirectoryInfo | null>
+  pickDirectory: (options?: {
+    title?: string
+    defaultPath?: string
+  }) => Promise<DirectoryInfo | null>
 
   /** 读取持久化配置；文件不存在时返回默认值 */
   readSettings: () => Promise<AppSettings>

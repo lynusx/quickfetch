@@ -37,16 +37,14 @@ pre,
 /* 全局应用令牌、基线与共享工具类 */
 
 :root {
-  /* 应用外壳统一底色（顶栏、侧边栏、右侧页面标题区），与内部内容区 --app-content-bg 形成层次 */
-  --app-shell-bg: var(--mantine-color-body);
-  /* 右侧内容区画布底色，使白色 Paper 面板与画布自然分离 */
-  --app-content-bg: #f4f5f7;
-  /* 当前界面缩放倍率，用于反向补偿系统窗口顶带高度 */
+  /* 应用外壳统一底色（一体化顶栏、侧边栏、底部/右侧外边距），沉底承托悬浮内容大卡 */
+  --app-shell-bg: #f4f5f7;
+  /* 右侧内容大卡底色，悬浮于外壳之上 */
+  --app-content-bg: var(--mantine-color-body);
+  /* 当前界面缩放倍率，用于反向补偿系统窗口顶带高度与右侧原生控制按钮避让区 */
   --app-zoom: 1;
-  /* 窗口顶部系统控件区高度：按 zoomFactor 反向补偿，保持与主进程 40 DIP 严格对齐 */
-  --app-topbar-height: calc(40px / var(--app-zoom));
-  /* 导航栏 Logo 区与右侧页面标题区共用高度 */
-  --app-page-header-height: 56px;
+  /* 一体化顶栏高度：按 zoomFactor 反向补偿，保持与主进程 44 DIP 严格对齐 */
+  --app-topbar-height: calc(44px / var(--app-zoom));
   /* 设置行最小高度：随界面密度切换 */
   --app-settings-row-min-height: 52px;
   /* 侧边栏导航项固定高度：随界面密度切换，确保折叠/展开时图标零垂直位移 */
@@ -55,11 +53,12 @@ pre,
 }
 
 :root[data-mantine-color-scheme='dark'] {
-  --app-content-bg: var(--mantine-color-dark-8);
+  --app-shell-bg: var(--mantine-color-dark-8);
+  --app-content-bg: var(--mantine-color-dark-7);
 }
 
 /*
- * 紧凑界面密度：直接收紧 Mantine 间距阶梯及页头/设置行纵深，
+ * 紧凑界面密度：直接收紧 Mantine 间距阶梯及设置行/导航项纵深，
  * 不改变字号（字号与整体比例由「界面缩放」控制）。
  */
 :root[data-density='compact'] {
@@ -68,14 +67,13 @@ pre,
   --mantine-spacing-md: 0.75rem;
   --mantine-spacing-lg: 0.9rem;
   --mantine-spacing-xl: 1.5rem;
-  --app-page-header-height: 46px;
   --app-settings-row-min-height: 42px;
   --app-nav-item-height: 34px;
 }
 
 /*
- * 模态、抽屉与全屏拖拽遮罩层统一从系统顶带下沿开始：
- * 避免半透明遮罩与 Electron 40px 无边框顶带重叠，保证顶部窗口栏保持干净、可拖拽与点击控制按钮。
+ * 模态、抽屉与全屏拖拽遮罩层统一从一体化顶栏下沿开始：
+ * 避免半透明遮罩与 Electron 44 DIP 无边框顶栏重叠，保证顶部窗口栏保持干净、可拖拽与点击控制按钮。
  */
 .mantine-Modal-overlay,
 .mantine-Modal-inner,
@@ -88,6 +86,19 @@ pre,
 .mantine-Drawer-content {
   height: calc(100vh - var(--app-topbar-height));
   max-height: calc(100vh - var(--app-topbar-height));
+}
+
+/*
+ * 弹层期间顶栏交互互斥：任意 Modal 或 Drawer 打开（content 挂载）时锁定顶栏业务与品牌按钮，
+ * 仅在纯 Drawer（无 Modal 叠盖）时豁免当前正处于展开态的抽屉切换按钮用于关闭抽屉。
+ */
+body:has(.mantine-Modal-content, .mantine-Drawer-content) .app-topbar-actions {
+  pointer-events: none;
+}
+
+body:has(.mantine-Drawer-content):not(:has(.mantine-Modal-content))
+  [data-topbar-drawer-toggle='true'][aria-pressed='true'] {
+  pointer-events: auto;
 }
 
 /* 数字统一等宽，进度与统计不会跳动 */
@@ -134,6 +145,10 @@ pre,
 }
 
 /* Live Root：常规路由与面板 <ViewTransition> 保持顶带、侧边栏与指示器可交互不整屏快照 */
+::view-transition {
+  pointer-events: none;
+}
+
 ::view-transition-group(root) {
   animation: none;
 }

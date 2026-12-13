@@ -28,12 +28,13 @@ export const registerSettingsIpc = (): void => {
     'pickDirectory',
     async (
       event,
-      options: { title?: string } = {},
+      options: { title?: string; defaultPath?: string } = {},
     ): Promise<DirectoryInfo | null> => {
       const parent = getParentWindow(event.sender)
+      const defaultPath = options.defaultPath?.trim()
       const windowOptions: Electron.OpenDialogOptions = {
         title: options.title ?? '请选择目录',
-        defaultPath: app.getPath('desktop'),
+        defaultPath: defaultPath || app.getPath('desktop'),
         properties: ['openDirectory', 'createDirectory'],
       }
 

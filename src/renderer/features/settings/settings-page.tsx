@@ -23,12 +23,14 @@ import {
   Stack,
   Switch,
   Text,
+  Tooltip,
 } from '@mantine/core'
 import type { SegmentedControlProps } from '@mantine/core'
 import { useDisclosure, useReducedMotion } from '@mantine/hooks'
 
 import { ConfirmModal } from '@/components/confirm-modal'
 import { PageShell } from '@/components/page-shell/page-shell'
+import { TopbarActionButton } from '@/components/topbar-action-button/topbar-action-button'
 import { SettingsGroup } from './components/settings-group'
 import { SettingsRow } from './components/settings-row'
 import { StorageSettingsSection } from './components/storage-settings-section'
@@ -333,17 +335,15 @@ const SettingsPage = () => {
       title="设置"
       contentMaxWidth="clamp(760px, 68%, 1080px)"
       actions={
-        <Button
-          type="button"
-          variant="light"
-          color="gray"
-          size="xs"
-          loading={saving}
-          leftSection={<RotateCcw size={14} strokeWidth={1.75} />}
-          onClick={openConfirmReset}
-        >
-          重置
-        </Button>
+        <Tooltip label="重置所有设置">
+          <TopbarActionButton
+            loading={saving}
+            aria-label="重置所有设置"
+            onClick={openConfirmReset}
+          >
+            <RotateCcw size={16} strokeWidth={1.75} />
+          </TopbarActionButton>
+        </Tooltip>
       }
     >
       <Collapse

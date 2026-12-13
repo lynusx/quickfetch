@@ -26,7 +26,6 @@ import {
   TextInput,
   Tooltip,
   Transition,
-  useComputedColorScheme,
 } from '@mantine/core'
 import { useDisclosure, useReducedMotion } from '@mantine/hooks'
 
@@ -43,6 +42,7 @@ import { networkHintFor } from '@shared/networkHint'
 
 import { previewSizeLabel, previewSizeNumeric } from './copyReadModel'
 import { useImageCopy } from './useImageCopy'
+import classes from './sticky-copy-bar.module.css'
 
 interface StickyCopyBarProps {
   category: ScanCategory
@@ -91,7 +91,6 @@ export const StickyCopyBar = ({
     { open: openConfirmOverwrite, close: closeConfirmOverwrite },
   ] = useDisclosure(false)
   const reducedMotion = useReducedMotion()
-  const isDark = useComputedColorScheme('light') === 'dark'
 
   const {
     selectedCount,
@@ -145,21 +144,33 @@ export const StickyCopyBar = ({
   }
 
   const startButton = (
-    <Button
-      type="button"
-      size="sm"
-      disabled={startDisabled}
-      onClick={handleStartClick}
-      leftSection={
-        copyBusy ? (
-          <Loader size={13} color="white" />
-        ) : (
-          <Download size={14} strokeWidth={1.75} />
-        )
-      }
+    <Tooltip
+      label={startDisabledReason}
+      disabled={!startDisabled || !startDisabledReason}
     >
-      {copyFinished ? '重新复制' : '开始复制'}
-    </Button>
+      <Button
+        type="button"
+        size="sm"
+        data-disabled={startDisabled || undefined}
+        aria-disabled={startDisabled || undefined}
+        onClick={(event) => {
+          if (startDisabled) {
+            event.preventDefault()
+            return
+          }
+          handleStartClick()
+        }}
+        leftSection={
+          copyBusy ? (
+            <Loader size={13} color="white" />
+          ) : (
+            <Download size={14} strokeWidth={1.75} />
+          )
+        }
+      >
+        {copyFinished ? '重新复制' : '开始复制'}
+      </Button>
+    </Tooltip>
   )
 
   return (
@@ -173,20 +184,11 @@ export const StickyCopyBar = ({
         {(transitionStyles) => (
           <Box style={{ ...transitionStyles, zIndex: 1 }}>
             <Paper
-              shadow="sm"
+              shadow="xs"
+              radius="md"
               py="sm"
               px="md"
-              bg="var(--mantine-color-body)"
-              style={{
-                borderRadius:
-                  'var(--mantine-radius-sm) var(--mantine-radius-sm) 0 0',
-                ...(isDark
-                  ? {
-                      border: '1px solid var(--mantine-color-dark-5)',
-                      borderBottom: 'none',
-                    }
-                  : {}),
-              }}
+              className={classes.card}
             >
               <Box
                 key={copyRunning || copyPaused ? 'progress' : 'idle'}
@@ -195,75 +197,6 @@ export const StickyCopyBar = ({
                 {!copyRunning && !copyPaused ? (
                   <>
                     <Stack gap="sm">
-                      <Group gap="xs" wrap="wrap" miw={0}>
-                        <TextInput
-                          value={activeDir ?? ''}
-                          placeholder="点击选择复制目标目录…"
-                          aria-label="复制目标目录"
-                          variant="filled"
-                          readOnly
-                          title={activeDir || undefined}
-                          disabled={copyBusy}
-                          leftSection={
-                            <FolderOpen size={14} strokeWidth={1.75} />
-                          }
-                          leftSectionPointerEvents="none"
-                          onClick={() => void handlePickTarget()}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault()
-                              void handlePickTarget()
-                            }
-                          }}
-                          styles={{
-                            input: {
-                              fontFamily:
-                                'var(--mantine-font-family-monospace)',
-                              cursor: copyBusy ? 'not-allowed' : 'pointer',
-                            },
-                          }}
-                          style={{ flex: '1 1 220px', minWidth: 0 }}
-                        />
-
-                        <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
-                          <Button
-                            variant="light"
-                            color="gray"
-                            type="button"
-                            disabled={copyBusy}
-                            onClick={() => void handlePickTarget()}
-                          >
-                            {activeDir ? '更换目录' : '选择目录'}
-                          </Button>
-
-                          {activeDir && copyFinished ? (
-                            <Tooltip label="在文件资源管理器中打开目标目录">
-                              <Button
-                                variant="light"
-                                color="gray"
-                                type="button"
-                                onClick={() => void handleReveal()}
-                                leftSection={
-                                  <ExternalLink size={14} strokeWidth={1.75} />
-                                }
-                              >
-                                打开
-                              </Button>
-                            </Tooltip>
-                          ) : null}
-
-                          {startDisabled && startDisabledReason ? (
-                            <Tooltip label={startDisabledReason}>
-                              <Box component="span" tabIndex={0}>
-                                {startButton}
-                              </Box>
-                            </Tooltip>
-                          ) : (
-                            startButton
-                          )}
-                        </Group>
-                      </Group>
-
                       <Group justify="space-between" gap="xs" wrap="wrap">
                         <Group gap="xs" wrap="wrap">
                           <Text fz="sm" c="dimmed" className="tabular">
@@ -341,6 +274,59 @@ export const StickyCopyBar = ({
                         >
                           设置
                         </Button>
+                      </Group>
+
+                      <Group gap="xs" wrap="wrap" miw={0}>
+                        <TextInput
+                          value={activeDir ?? ''}
+                          placeholder="点击选择复制目标目录…"
+                          aria-label="复制目标目录"
+                          variant="default"
+                          readOnly
+                          title={activeDir || undefined}
+                          disabled={copyBusy}
+                          leftSection={
+                            <FolderOpen size={14} strokeWidth={1.75} />
+                          }
+                          leftSectionPointerEvents="none"
+                          onClick={() => void handlePickTarget()}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault()
+                              void handlePickTarget()
+                            }
+                          }}
+                          classNames={{ input: classes.targetInput }}
+                          style={{ flex: '1 1 220px', minWidth: 0 }}
+                        />
+
+                        <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+                          <Button
+                            variant="default"
+                            type="button"
+                            disabled={copyBusy}
+                            onClick={() => void handlePickTarget()}
+                          >
+                            {activeDir ? '更换目录' : '选择目录'}
+                          </Button>
+
+                          {activeDir && copyFinished ? (
+                            <Tooltip label="在文件资源管理器中打开目标目录">
+                              <Button
+                                variant="default"
+                                type="button"
+                                onClick={() => void handleReveal()}
+                                leftSection={
+                                  <ExternalLink size={14} strokeWidth={1.75} />
+                                }
+                              >
+                                打开
+                              </Button>
+                            </Tooltip>
+                          ) : null}
+
+                          {startButton}
+                        </Group>
                       </Group>
                     </Stack>
 
