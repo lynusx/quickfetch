@@ -43,6 +43,7 @@ src/
     │   ├── confirm-modal/
     │   ├── field/
     │   ├── help-tip/
+    │   ├── history-drawer/ # 扫描历史与 Excel 解析历史共用的右侧抽屉原语
     │   ├── page-shell/   # 统一页面滚动容器、页头 Portal 注入与全宽分割带
     │   ├── panel/
     │   ├── summary-hover-card/
