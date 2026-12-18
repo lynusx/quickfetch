@@ -225,3 +225,6 @@ export const reduceUpdateState = (
       return initialState(event.currentVersion, event.installMode)
   }
 }
+
+export const describeUnpackagedDisabledMessage = (isDev: boolean): string =>
+  isDev ? '开发模式不支持自动更新' : '未打包版本不支持自动更新'

@@ -10,6 +10,7 @@ import {
 import { detectInstallModeFromDir } from '../../src/main/services/update/installMode'
 import {
   describeTaskBlock,
+  describeUnpackagedDisabledMessage,
   initialState,
   reduceUpdateState,
 } from '../../src/main/services/update/state'
@@ -116,6 +117,17 @@ describe('自动更新', () => {
     assert.match(describeTaskBlock(true, false).reason ?? '', /扫描任务/)
     assert.match(describeTaskBlock(false, true).reason ?? '', /复制任务/)
     assert.match(describeTaskBlock(true, true).reason ?? '', /扫描和复制/)
+  })
+
+  it('自动更新: 未打包禁用文案区分开发模式与未打包版本', () => {
+    assert.equal(
+      describeUnpackagedDisabledMessage(true),
+      '开发模式不支持自动更新',
+    )
+    assert.equal(
+      describeUnpackagedDisabledMessage(false),
+      '未打包版本不支持自动更新',
+    )
   })
 
   it('自动更新: IPC 摘要不记录参数', async () => {

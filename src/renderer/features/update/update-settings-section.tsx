@@ -4,7 +4,6 @@ import {
   Alert,
   Box,
   Button,
-  Code,
   Collapse,
   Group,
   Loader,
@@ -90,10 +89,11 @@ export const UpdateSettingsSection = () => {
   }
 
   const version = state?.currentVersion ? `v${state.currentVersion}` : 'v…'
-  const installModeLabel = installed ? '安装版' : portable ? '免安装版' : null
-  const versionLabel = installModeLabel
-    ? `${version} · ${installModeLabel}`
-    : version
+  const autoCheckHelp = installed
+    ? '启动时自动检查并在后台下载新版本，就绪后提示重启安装'
+    : portable
+      ? '启动时自动检查新版本，发现后提示前往下载'
+      : undefined
 
   const statusText = (() => {
     switch (phase) {
@@ -163,10 +163,7 @@ export const UpdateSettingsSection = () => {
     <>
       <SettingsGroup id="update" title="更新">
         <Box aria-live="polite">
-          <SettingsRow
-            label={versionLabel}
-            help="安装版基于 blockmap 支持增量下载（失败时自动回退全量）与重启安装；免安装版仅检查新版本，需手动下载全量压缩包覆盖原目录。"
-          >
+          <SettingsRow label={version}>
             <Group gap="sm" wrap="wrap" justify="flex-end">
               {statusText ? (
                 <Group gap={6} wrap="nowrap">
@@ -274,9 +271,7 @@ export const UpdateSettingsSection = () => {
                 icon={<Info size={14} strokeWidth={1.75} />}
               >
                 <Text fz="xs">
-                  当前为免安装版，无法自动安装。请下载
-                  zip，关闭应用后覆盖原目录； 数据保存在{' '}
-                  <Code fz="xs">%APPDATA%\QuickFetch</Code>，不会丢失。
+                  下载 zip 后关闭应用覆盖原目录即可更新，数据不会丢失。
                 </Text>
               </Alert>
             </Box>
@@ -322,10 +317,7 @@ export const UpdateSettingsSection = () => {
           </Collapse>
         </Box>
 
-        <SettingsRow
-          label="自动更新"
-          help="启动时自动检查并在后台下载新版本，下载完成后提示重启安装（免安装版仅自动检查）。"
-        >
+        <SettingsRow label="自动更新" help={autoCheckHelp}>
           <Switch
             checked={preferences.updateAutoCheckEnabled}
             aria-label="自动更新"

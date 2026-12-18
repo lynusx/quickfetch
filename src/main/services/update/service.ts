@@ -15,7 +15,11 @@ import {
   isCancellationError,
   isTransientCheckError,
 } from './errors'
-import { initialState, reduceUpdateState } from './state'
+import {
+  describeUnpackagedDisabledMessage,
+  initialState,
+  reduceUpdateState,
+} from './state'
 import { getTaskBlock } from './taskGate'
 
 /** 启动后延迟检查：让窗口先完成首屏，避免和设置读盘、日志初始化抢资源 */
@@ -271,7 +275,9 @@ export const initUpdateService = (
   if (!app.isPackaged) {
     state = reduceUpdateState(state, {
       type: 'disabled',
-      message: '开发模式或未打包版本不支持自动更新',
+      message: describeUnpackagedDisabledMessage(
+        Boolean(process.env['ELECTRON_RENDERER_URL']),
+      ),
     })
     return
   }
@@ -334,7 +340,9 @@ export const checkForUpdates = async (
   if (!app.isPackaged) {
     state = reduceUpdateState(state, {
       type: 'disabled',
-      message: '开发模式或未打包版本不支持自动更新',
+      message: describeUnpackagedDisabledMessage(
+        Boolean(process.env['ELECTRON_RENDERER_URL']),
+      ),
     })
     broadcast()
     return state
