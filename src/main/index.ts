@@ -86,7 +86,11 @@ const WINDOW_EDGE_MARGIN = 64
  */
 const resolveWindowChrome = (dark: boolean): BrowserWindowConstructorOptions =>
   process.platform === 'darwin'
-    ? { titleBarStyle: 'hiddenInset' }
+    ? {
+        titleBarStyle: 'hiddenInset',
+        // 红绿灯高 12 DIP，在 44 DIP 顶栏中 y=16 严格垂直居中，水平占到约 68 DIP
+        trafficLightPosition: { x: 16, y: 16 },
+      }
     : {
         titleBarStyle: 'hidden',
         titleBarOverlay: resolveTitleBarOverlay(dark),

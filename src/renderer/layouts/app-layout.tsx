@@ -164,7 +164,8 @@ const LayoutPage = () => {
   useHotkeys([['mod+B', toggleCollapsed]])
 
   const os = useOs()
-  const toggleShortcutLabel = os === 'macos' ? '⌘B' : 'Ctrl+B'
+  const isMac = os === 'macos'
+  const toggleShortcutLabel = isMac ? '⌘B' : 'Ctrl+B'
   const [leftSlot, setLeftSlot] = useState<HTMLDivElement | null>(null)
   const [centerSlot, setCenterSlot] = useState<HTMLDivElement | null>(null)
   const [rightSlot, setRightSlot] = useState<HTMLDivElement | null>(null)
@@ -197,7 +198,10 @@ const LayoutPage = () => {
         }}
       >
         <AppShell.Header className={classes.header} withBorder={false}>
-          <div className={classes.headerGrid}>
+          <div
+            className={classes.headerGrid}
+            data-platform={isMac ? 'macos' : undefined}
+          >
             <div className={classes.headerLeft}>
               <div className={classes.brandSlot}>
                 <Tooltip

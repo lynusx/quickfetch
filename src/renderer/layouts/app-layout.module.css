@@ -83,6 +83,20 @@
   );
 }
 
+/* macOS 红绿灯位于左上角（x=16, 占宽约 68 DIP），按缩放反向补偿留出 80 DIP 避让区，并移除右侧 Windows 控制按钮留白 */
+.headerGrid[data-platform='macos'] .headerLeft {
+  padding-left: calc(80px / var(--app-zoom));
+}
+
+.headerGrid[data-platform='macos'] .brandSlot {
+  width: auto;
+  margin-right: var(--mantine-spacing-xs);
+}
+
+.headerGrid[data-platform='macos'] .headerRight {
+  padding-right: var(--mantine-spacing-xs);
+}
+
 .rightSlot {
   display: flex;
   align-items: stretch;
