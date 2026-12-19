@@ -57,7 +57,7 @@ const ExcelUploadZone = () => {
               void uploadFile(first.file)
             }
           }}
-          aria-label="点击或拖拽文件到这里"
+          aria-label="选择或拖入 .xlsx 文件"
         >
           <Center p="xl" style={{ pointerEvents: 'none' }}>
             <Dropzone.Accept>
@@ -65,8 +65,7 @@ const ExcelUploadZone = () => {
                 size="md"
                 variant="light"
                 icon={<Upload strokeWidth={1.5} />}
-                title="释放以上传 Excel 文件"
-                description="仅支持单个 .xlsx 文件，默认打开文件的第一个工作表"
+                title="释放以打开 .xlsx 文件"
               />
             </Dropzone.Accept>
 
@@ -86,8 +85,7 @@ const ExcelUploadZone = () => {
                 size="md"
                 variant="light"
                 icon={<Upload strokeWidth={1.5} />}
-                title="点击或拖拽文件到这里"
-                description="仅支持单个 .xlsx 文件，默认打开文件的第一个工作表"
+                title="选择或拖入 .xlsx 文件"
               />
             </Dropzone.Idle>
           </Center>

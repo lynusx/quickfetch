@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, startTransition, useMemo, useState } from 'react'
 import {
   Box,
   Button,
@@ -27,7 +27,7 @@ type DisplayRow =
 const isEmptyCell = (cell: string | number | null | undefined): boolean =>
   String(cell ?? '').trim() === ''
 
-const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
+const SheetTablePreview = memo(({ sheet }: SheetTablePreviewProps) => {
   const [prevSheet, setPrevSheet] = useState(sheet)
   const [rowLimit, setRowLimit] = useState(DEFAULT_PREVIEW_ROWS)
 
@@ -36,35 +36,36 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
     setRowLimit(DEFAULT_PREVIEW_ROWS)
   }
 
-  if (sheet.data.length === 0) return null
-
   const totalDataRows = sheet.data.length
-  let displayData = sheet.data
-  let showRowTruncation = false
-  let hiddenRowsCount = 0
+  const showRowTruncation = totalDataRows > rowLimit
+  const hiddenRowsCount = showRowTruncation ? totalDataRows - rowLimit : 0
 
-  if (totalDataRows > rowLimit) {
-    displayData = displayData.slice(0, rowLimit)
-    showRowTruncation = true
-    hiddenRowsCount = totalDataRows - rowLimit
-  }
+  const displayRows = useMemo<DisplayRow[]>(() => {
+    if (sheet.data.length === 0) return []
+    const slice =
+      sheet.data.length > rowLimit ? sheet.data.slice(0, rowLimit) : sheet.data
+    const rows: DisplayRow[] = []
+    let prevWasSpacer = false
 
-  const colCount = sheet.colCount || displayData[0]?.length || 0
-
-  const displayRows: DisplayRow[] = []
-  let prevWasSpacer = false
-  displayData.forEach((row, index) => {
-    const isRowEmpty = row.every((cell) => isEmptyCell(cell))
-    if (isRowEmpty) {
-      if (!prevWasSpacer) {
-        displayRows.push({ kind: 'spacer', key: `spacer-${index}` })
-        prevWasSpacer = true
+    slice.forEach((row, index) => {
+      const isRowEmpty = row.every((cell) => isEmptyCell(cell))
+      if (isRowEmpty) {
+        if (!prevWasSpacer) {
+          rows.push({ kind: 'spacer', key: `spacer-${index}` })
+          prevWasSpacer = true
+        }
+        return
       }
-      return
-    }
-    prevWasSpacer = false
-    displayRows.push({ kind: 'data', key: `row-${index}`, cells: row })
-  })
+      prevWasSpacer = false
+      rows.push({ kind: 'data', key: `row-${index}`, cells: row })
+    })
+
+    return rows
+  }, [sheet.data, rowLimit])
+
+  if (totalDataRows === 0) return null
+
+  const colCount = sheet.colCount || sheet.data[0]?.length || 0
 
   return (
     <Stack gap={0} w="100%" miw={0} style={{ flex: '1 1 0', minHeight: 0 }}>
@@ -126,7 +127,6 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
                       )
                     })}
                     <Table.Td className={classes.ghostCol} aria-hidden="true" />
-                    <Table.Td className={classes.ghostCol} aria-hidden="true" />
                   </Table.Tr>
                 ),
               )}
@@ -146,7 +146,7 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
           style={{ flexShrink: 0 }}
         >
           <Text fz="xs" c="dimmed" className="tabular">
-            当前预览前 {rowLimit} 行，还有 {hiddenRowsCount} 行未显示
+            已显示 {rowLimit} / {totalDataRows} 行
           </Text>
           <Group gap="xs">
             <Button
@@ -154,16 +154,22 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
               variant="light"
               color="gray"
               size="compact-xs"
-              onClick={() => setRowLimit((limit) => limit + LOAD_MORE_STEP)}
+              onClick={() =>
+                startTransition(() =>
+                  setRowLimit((limit) => limit + LOAD_MORE_STEP),
+                )
+              }
             >
-              多显示 {Math.min(LOAD_MORE_STEP, hiddenRowsCount)} 行
+              再显示 {Math.min(LOAD_MORE_STEP, hiddenRowsCount)} 行
             </Button>
             <Button
               type="button"
               variant="subtle"
               color="gray"
               size="compact-xs"
-              onClick={() => setRowLimit(totalDataRows)}
+              onClick={() =>
+                startTransition(() => setRowLimit(totalDataRows))
+              }
             >
               显示全部
             </Button>
@@ -172,6 +178,8 @@ const SheetTablePreview = ({ sheet }: SheetTablePreviewProps) => {
       ) : null}
     </Stack>
   )
-}
+})
+
+SheetTablePreview.displayName = 'SheetTablePreview'
 
 export default SheetTablePreview

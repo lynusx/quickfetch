@@ -29,11 +29,11 @@ export const useExcelUpload = () => {
 
   const validateFile = (file: File): string | null => {
     if (/\.xls$/i.test(file.name)) {
-      return '暂不支持旧版 .xls 格式，请先在 Excel 或 WPS 中另存为 .xlsx 后再上传。'
+      return '暂不支持旧版 .xls 格式，请先在 Excel 或 WPS 中另存为 .xlsx 后再打开。'
     }
 
     if (file.type !== XLSX_MIME && !/\.xlsx$/i.test(file.name)) {
-      return '不支持的文件格式，请上传 .xlsx 格式的 Excel 文件。'
+      return '不支持的文件格式，请打开 .xlsx 格式的 Excel 文件。'
     }
 
     return null
@@ -51,7 +51,6 @@ export const useExcelUpload = () => {
           ok: true,
           file: {
             id: Date.now().toString() + Math.random().toString(36).slice(2, 11),
-            file,
             name: file.name,
             size: formatFileSize(file.size),
             uploadTime: new Date().toLocaleString('zh-CN'),

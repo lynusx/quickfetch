@@ -480,10 +480,15 @@ export const filterRows = (
 export const buildProcessStatBlocks = (
   processes: readonly ProcessMeta[],
   rows: readonly ParsedRow[],
+  selectedProcessSet?: ReadonlySet<string>,
 ): ProcessStatBlock[] => {
   if (processes.length === 0 || rows.length === 0) return []
 
-  return processes.map((proc, procIndex) => {
+  const blocks: ProcessStatBlock[] = []
+
+  processes.forEach((proc, procIndex) => {
+    if (selectedProcessSet && !selectedProcessSet.has(proc.name)) return
+
     const counts = new Map<string, number>()
     let blankCount = 0
 
@@ -504,12 +509,14 @@ export const buildProcessStatBlocks = (
       items.push({ device: BLANK_DEVICE_LABEL, count: blankCount })
     }
 
-    return {
+    blocks.push({
       processName: proc.name,
       items,
       total: rows.length,
-    }
+    })
   })
+
+  return blocks
 }
 
 /** 将单个统计块转为 2 列矩阵：[工序名, 数量] -> 机台行 -> [总计, 总数] */
@@ -687,12 +694,12 @@ export const deriveExcelPreview = ({
       ? undefined
       : selectedDefects,
   })
-  // 数据处理阶段始终基于完整工序列表生成全部工序块，保证 ParsedRow.devices 下标严格对齐；
-  // 工序勾选仅决定哪些工序块合并进最终输出矩阵。
-  const allBlocks = buildProcessStatBlocks(parsed.processes, filteredRows)
+  // 仅对已勾选工序执行统计与排序，保留原始 procIndex 读取 row.devices[procIndex] 以保证下标对齐。
   const selectedProcessSet = new Set(selectedProcesses)
-  const blocks = allBlocks.filter((block) =>
-    selectedProcessSet.has(block.processName),
+  const blocks = buildProcessStatBlocks(
+    parsed.processes,
+    filteredRows,
+    selectedProcessSet,
   )
 
   return generateSheetData(blocks, sheetName, layout)

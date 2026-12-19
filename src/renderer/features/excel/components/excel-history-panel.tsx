@@ -120,7 +120,6 @@ const ExcelHistoryPanel = () => {
       activeId={activeId}
       restoringId={loadingRecordId}
       disabledReason={disabledReason}
-      emptyDescription="上传并解析 Excel 文件后，记录会自动保存在这里，支持随时恢复与重命名。"
       clearButtonLabel="清空历史"
       clearConfirmTitle="清空 Excel 解析历史？"
       clearConfirmDescription="将删除所有已保存的 Excel 解析记录，此操作无法撤销。"
