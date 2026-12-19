@@ -23,7 +23,7 @@ import {
 } from '@mantine/core'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 
-import { SidebarUpdateBanner } from '@/features/update'
+import { SidebarUpdateBanner } from '@/features/update/sidebar-update-banner'
 import { ROUTES } from '@/routes/paths'
 import classes from './app-sidebar.module.css'
 

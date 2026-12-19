@@ -2,18 +2,17 @@ import { useEffect } from 'react'
 import { MantineProvider } from '@mantine/core'
 import { DatesProvider } from '@mantine/dates'
 import { Notifications } from '@mantine/notifications'
+import { useShallow } from 'zustand/react/shallow'
 
 import { NetworkGuardModal } from '@/features/scan/networkGuard'
-import {
-  selectPreferences,
-  useSettingsStore,
-} from '@/features/settings/settingsStore'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import { useUpdateBridge } from '@/features/update/useUpdateBridge'
 import {
   useApplyDensity,
   useApplyScale,
   useResolvedAppearance,
 } from '@/lib/appearance'
+import { DEFAULT_PREFERENCES } from '@shared/ipc'
 import { AppRoutes } from './routes/app-routes'
 import { appTheme } from './theme'
 
@@ -23,7 +22,16 @@ import { appTheme } from './theme'
 function App() {
   const loadSettings = useSettingsStore((state) => state.load)
   const hydrated = useSettingsStore((state) => state.settings !== null)
-  const { appearance, density, scale } = useSettingsStore(selectPreferences)
+  const { appearance, density, scale } = useSettingsStore(
+    useShallow((state) => ({
+      appearance:
+        state.settings?.preferences.appearance ??
+        DEFAULT_PREFERENCES.appearance,
+      density:
+        state.settings?.preferences.density ?? DEFAULT_PREFERENCES.density,
+      scale: state.settings?.preferences.scale ?? DEFAULT_PREFERENCES.scale,
+    })),
+  )
   const resolvedAppearance = useResolvedAppearance(appearance, hydrated)
 
   useApplyDensity(density, hydrated)

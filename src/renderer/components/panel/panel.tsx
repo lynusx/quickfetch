@@ -78,18 +78,24 @@ export const PanelHeader = ({
       align={description ? 'flex-start' : 'center'}
       justify="space-between"
       gap="md"
+      wrap="nowrap"
       pt={isFlat ? 0 : 'md'}
       px={isFlat ? 0 : 'md'}
       pb={isFlat ? 0 : pb}
     >
-      <Stack gap={2} miw={0}>
-        <Group gap="xs" wrap="nowrap">
+      <Stack gap={2} miw={0} style={{ flex: '1 1 0' }}>
+        <Group gap="xs" wrap="nowrap" miw={0}>
           {icon ? (
-            <ThemeIcon variant="light" size="sm" radius="sm">
+            <ThemeIcon
+              variant="light"
+              size="sm"
+              radius="sm"
+              style={{ flexShrink: 0 }}
+            >
               {icon}
             </ThemeIcon>
           ) : null}
-          <Title order={4} fw={600}>
+          <Title order={4} fw={600} style={{ flex: '1 1 0', minWidth: 0 }}>
             {title}
           </Title>
         </Group>
