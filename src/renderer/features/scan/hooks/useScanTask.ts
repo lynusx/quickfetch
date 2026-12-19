@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 import { isFinalScanStatus } from '@shared/ipc'
 import type {
@@ -57,7 +58,16 @@ export const useScanTask = ({
 }: UseScanTaskProps) => {
   const store = scanStoreOf(category)
 
-  const { task, creating, error, setTask, setCreating, setError } = store()
+  const { task, creating, error, setTask, setCreating, setError } = store(
+    useShallow((state) => ({
+      task: state.task,
+      creating: state.creating,
+      error: state.error,
+      setTask: state.setTask,
+      setCreating: state.setCreating,
+      setError: state.setError,
+    })),
+  )
   const [acting, setActing] = useState(false)
 
   const toastRef = useRef(showToast)

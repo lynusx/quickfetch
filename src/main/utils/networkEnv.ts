@@ -268,7 +268,7 @@ export const evaluateCategoryNetwork = (
       wifiSsid: null,
       reason: 'offline',
       title: '当前未连接网络',
-      message: `访问机台图片需要连接质量专用内网 [${NETWORK_NAME}]，请先连接该网络后再重试。`,
+      message: `访问机台图片需要连接 [${NETWORK_NAME}]，请先连接该网络后再重试。`,
     }
   }
 

@@ -87,7 +87,7 @@ export const StorageSettingsSection = () => {
     <>
       <SettingsGroup id="storage" title="存储空间">
         <SettingsRow
-          label="清理缓存"
+          label="缓存"
           help="使用过程中产生的临时数据，清理不影响正常使用。"
         >
           <Group gap="sm" wrap="nowrap">
@@ -101,14 +101,14 @@ export const StorageSettingsSection = () => {
               size="xs"
               onClick={() => void openConfirm('cache')}
             >
-              清理缓存
+              清理
             </Button>
           </Group>
         </SettingsRow>
 
         <SettingsRow
-          label="清空数据"
-          help="使用过程中产生的全部数据，包括用户设置、历史记录、日志等，会将应用恢复到初始状态。"
+          label="应用数据"
+          help="使用过程中产生的全部数据，包括用户设置、各品类入口目录、历史记录与日志，清空后将恢复到初始状态。"
         >
           <Group gap="sm" wrap="nowrap">
             <Text fz="xs" c="dimmed" className="tabular">
@@ -121,7 +121,7 @@ export const StorageSettingsSection = () => {
               size="xs"
               onClick={() => void openConfirm('all')}
             >
-              清空数据
+              清空
             </Button>
           </Group>
         </SettingsRow>
@@ -134,9 +134,13 @@ export const StorageSettingsSection = () => {
         }}
         onConfirm={() => void handleConfirm()}
         title={pendingMode === 'all' ? '确认清空全部数据？' : '确认清理缓存？'}
-        description={`清理后，可释放 ${formatFileSize(releaseBytes)} 的存储空间，清理完成后将重启应用`}
+        description={
+          pendingMode === 'all'
+            ? `将清除全部设置、各品类入口目录、扫描与解析历史及日志并恢复初始状态，预计释放 ${formatFileSize(releaseBytes)}，完成后将重启应用。`
+            : `清理后可释放 ${formatFileSize(releaseBytes)} 存储空间，完成后将重启应用。`
+        }
         cancelLabel="取消"
-        confirmLabel="清理并重启"
+        confirmLabel={pendingMode === 'all' ? '清空并重启' : '清理并重启'}
         confirmColor={pendingMode === 'all' ? 'red' : 'blue'}
         loading={submitting}
       />

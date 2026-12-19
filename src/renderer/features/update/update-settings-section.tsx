@@ -15,6 +15,7 @@ import {
 import { useDisclosure } from '@mantine/hooks'
 
 import type { AppPreferences, UpdatePhase } from '@shared/ipc'
+import { DEFAULT_PREFERENCES } from '@shared/ipc'
 import { ConfirmModal } from '@/components/confirm-modal'
 import { SettingsGroup } from '@/features/settings/components/settings-group'
 import { SettingsRow } from '@/features/settings/components/settings-row'
@@ -24,10 +25,7 @@ import {
   formatFileSize,
   formatTransferSpeed,
 } from '@/utils/common'
-import {
-  selectPreferences,
-  useSettingsStore,
-} from '@/features/settings/settingsStore'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import { useUpdateStore } from './updateStore'
 
 /**
@@ -39,7 +37,11 @@ import { useUpdateStore } from './updateStore'
  * 免安装版只给下载页面入口，两种情况都不会绕过运行中任务的保护。
  */
 export const UpdateSettingsSection = () => {
-  const preferences = useSettingsStore(selectPreferences)
+  const updateAutoCheckEnabled = useSettingsStore(
+    (store) =>
+      store.settings?.preferences.updateAutoCheckEnabled ??
+      DEFAULT_PREFERENCES.updateAutoCheckEnabled,
+  )
   const savePreferences = useSettingsStore((store) => store.savePreferences)
   const state = useUpdateStore((store) => store.state)
   const actionError = useUpdateStore((store) => store.actionError)
@@ -319,7 +321,7 @@ export const UpdateSettingsSection = () => {
 
         <SettingsRow label="自动更新" help={autoCheckHelp}>
           <Switch
-            checked={preferences.updateAutoCheckEnabled}
+            checked={updateAutoCheckEnabled}
             aria-label="自动更新"
             onChange={(event) =>
               patch({ updateAutoCheckEnabled: event.currentTarget.checked })
@@ -333,7 +335,7 @@ export const UpdateSettingsSection = () => {
         onClose={closeConfirmInstall}
         onConfirm={runInstall}
         title="立即重启并安装更新？"
-        description={`应用将关闭并安装 v${state?.availableVersion ?? ''}；当前未导出的 Excel 解析结果会丢失，扫描历史与设置不受影响。`}
+        description={`应用将关闭并安装 v${state?.availableVersion ?? ''}，历史记录与设置不受影响。`}
         confirmLabel="确认重启安装"
       />
     </>

@@ -78,9 +78,6 @@ export const HelpTip = ({ title, children }: HelpTipProps) => {
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
       >
-        <Text fz="sm" fw={600} mb={4}>
-          {title}
-        </Text>
         <Text fz="xs" c="dimmed">
           {children}
         </Text>

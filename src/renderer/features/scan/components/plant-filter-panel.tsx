@@ -1,23 +1,18 @@
 import { useMemo } from 'react'
 import dayjs from 'dayjs'
-import {
-  Calendar,
-  CircleCheck,
-  Image as ImageIcon,
-  SunMoon,
-  TriangleAlert,
-} from 'lucide-react'
+import { Calendar, TriangleAlert } from 'lucide-react'
 import { Alert, Box, MultiSelect, Select, Stack, Text } from '@mantine/core'
 import { DatePickerInput } from '@mantine/dates'
 
 import { Field } from '@/components/field'
 import { treeSelectClasses } from '@/components/tree-select'
 import {
+  selectCategoryConfig,
   selectCategoryError,
   useSettingsStore,
 } from '@/features/settings/settingsStore'
 import type { AoiImageKind, ScanCategory } from '@shared/ipc'
-import { AOI_IMAGE_DIRS, PL_LEVELS } from '@shared/ipc'
+import { AOI_IMAGE_KIND_LABEL, PL_LEVELS } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
 import { scanScopeOf } from '../scanScope'
@@ -44,7 +39,7 @@ interface PlantFilterPanelProps {
 const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
   const scope = scanScopeOf(category)
   const meta = SCAN_CATEGORY_META[category]
-  const settings = useSettingsStore((state) => state.settings)
+  const categoryConfig = useSettingsStore(selectCategoryConfig(category))
   const settingsError = useSettingsStore(selectCategoryError(category))
 
   const { date, shift, levels, imageKind } = scope.useSlice((state) => ({
@@ -56,8 +51,12 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
 
   const isoDate = useMemo(() => toIsoDate(date), [date])
 
-  const { configured, activeMachines } = scope.projectMachines(settings)
-  const hasPlants = configured && activeMachines.length > 0
+  const hasPlants = Boolean(
+    categoryConfig.entryRoot &&
+      categoryConfig.machines.some(
+        (item) => !('stale' in item && item.stale),
+      ),
+  )
 
   return (
     <Stack gap="sm">
@@ -79,10 +78,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
           </Box>
 
           <Box className={treeSelectClasses.filterCell}>
-            <Field
-              label="日期"
-              icon={<Calendar size={15} strokeWidth={1.75} />}
-            >
+            <Field label="日期">
               <DatePickerInput
                 value={isoDate}
                 onChange={(next) => {
@@ -93,7 +89,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
                 valueFormat="YYYY-MM-DD"
                 leftSection={<Calendar size={14} strokeWidth={1.75} />}
                 leftSectionPointerEvents="none"
-                aria-label={`选择日期，当前 ${isoDate ?? '选择日期'}`}
+                aria-label={isoDate ? `选择日期，当前 ${isoDate}` : '选择日期'}
                 classNames={{ input: 'tabular' }}
               />
             </Field>
@@ -105,10 +101,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
             </Box>
           ) : (
             <Box className={treeSelectClasses.filterCell}>
-              <Field
-                label="班次"
-                icon={<SunMoon size={15} strokeWidth={1.75} />}
-              >
+              <Field label="班次">
                 <Select
                   value={shift}
                   onChange={(value) => {
@@ -128,10 +121,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
 
           {meta.requiresLevels ? (
             <Box className={treeSelectClasses.filterCell}>
-              <Field
-                label="等级"
-                icon={<CircleCheck size={15} strokeWidth={1.75} />}
-              >
+              <Field label="缺陷等级">
                 <MultiSelect
                   value={[...levels]}
                   onChange={(next) => {
@@ -141,7 +131,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
                     )
                   }}
                   data={[...PL_LEVELS]}
-                  placeholder={levels.length === 0 ? '选择等级' : undefined}
+                  placeholder={levels.length === 0 ? '选择缺陷等级' : undefined}
                   clearable
                   maxDropdownHeight={260}
                   classNames={{
@@ -152,7 +142,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
                         : treeSelectClasses.treeInputField,
                     pill: treeSelectClasses.treePill,
                   }}
-                  aria-label="等级"
+                  aria-label="缺陷等级"
                 />
               </Field>
             </Box>
@@ -160,10 +150,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
 
           {meta.hasImageKind && hasPlants ? (
             <Box className={treeSelectClasses.filterCell}>
-              <Field
-                label="图片类型"
-                icon={<ImageIcon size={15} strokeWidth={1.75} />}
-              >
+              <Field label="图片类型">
                 <Select
                   value={imageKind}
                   onChange={(value) => {
@@ -172,7 +159,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
                   data={(['whole', 'partial'] as AoiImageKind[]).map(
                     (value) => ({
                       value,
-                      label: AOI_IMAGE_DIRS[value],
+                      label: AOI_IMAGE_KIND_LABEL[value],
                     }),
                   )}
                   maxDropdownHeight={260}

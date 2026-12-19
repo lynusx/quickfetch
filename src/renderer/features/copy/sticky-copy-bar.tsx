@@ -38,7 +38,7 @@ import {
   COPY_LAYOUT_LABEL,
   canCopyScanStatus,
 } from '@shared/ipc'
-import { networkHintFor } from '@shared/networkHint'
+import { networkResumeHintFor } from '@shared/networkHint'
 
 import { previewSizeLabel, previewSizeNumeric } from './copyReadModel'
 import { useImageCopy } from './useImageCopy'
@@ -198,8 +198,13 @@ export const StickyCopyBar = ({
                   <>
                     <Stack gap="sm">
                       <Group justify="space-between" gap="xs" wrap="wrap">
-                        <Group gap="xs" wrap="wrap">
-                          <Text fz="sm" c="dimmed" className="tabular">
+                        <Group gap={4} align="center" wrap="wrap">
+                          <Text
+                            component="span"
+                            fz="sm"
+                            c="dimmed"
+                            className="tabular"
+                          >
                             已选{' '}
                             <RollingNumber
                               value={selectedCount}
@@ -243,9 +248,21 @@ export const StickyCopyBar = ({
                             ) : sizeLabel ? (
                               ` · 预估 ${sizeLabel}`
                             ) : null}{' '}
-                            · {COPY_LAYOUT_LABEL[layout]} ·{' '}
-                            {COPY_CONFLICT_LABEL[conflict]}
+                            ·
                           </Text>
+                          <Button
+                            component={Link}
+                            to={`${ROUTES.SETTINGS}?section=scan-copy`}
+                            variant="subtle"
+                            color="gray"
+                            size="compact-xs"
+                            px={6}
+                            fw={400}
+                            fz="sm"
+                          >
+                            {COPY_LAYOUT_LABEL[layout]} ·{' '}
+                            {COPY_CONFLICT_LABEL[conflict]}
+                          </Button>
                           {copySucceededClean && copyTask ? (
                             <Group gap={4}>
                               <CircleCheck
@@ -265,15 +282,6 @@ export const StickyCopyBar = ({
                             </Group>
                           ) : null}
                         </Group>
-                        <Button
-                          variant="subtle"
-                          color="gray"
-                          size="xs"
-                          component={Link}
-                          to={ROUTES.SETTINGS}
-                        >
-                          设置
-                        </Button>
                       </Group>
 
                       <Group gap="xs" wrap="wrap" miw={0}>
@@ -301,15 +309,6 @@ export const StickyCopyBar = ({
                         />
 
                         <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
-                          <Button
-                            variant="default"
-                            type="button"
-                            disabled={copyBusy}
-                            onClick={() => void handlePickTarget()}
-                          >
-                            {activeDir ? '更换目录' : '选择目录'}
-                          </Button>
-
                           {activeDir && copyFinished ? (
                             <Tooltip label="在文件资源管理器中打开目标目录">
                               <Button
@@ -508,17 +507,17 @@ export const StickyCopyBar = ({
                       >
                         <Text fz="xs">
                           <Text span fw={600}>
-                            网络中断，复制已暂停：
-                          </Text>{' '}
-                          {networkHintFor(category)}
-                          ；连接恢复后点「继续」即可接着复制，已复制的图片不会丢失
+                            网络中断：
+                          </Text>
+                          {networkResumeHintFor(category)}
+                          ，已复制的图片不会丢失
                         </Text>
                       </Alert>
                     ) : null}
 
                     <Group justify="space-between" gap="sm" className="tabular">
                       <Text fz="sm" c="dimmed">
-                        已复制 {copyDone}/
+                        已处理 {copyDone}/
                         {copyTask?.progress.total ??
                           preview?.total ??
                           pickedCount}{' '}

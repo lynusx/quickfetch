@@ -34,7 +34,8 @@ export interface HistoryDrawerProps<T extends HistoryDrawerItem> {
   /** 标题（如「扫描历史」/「解析历史」），同时用于顶栏按钮 Tooltip、抽屉标题与 aria-label */
   title: string
   items: T[]
-  limit: number
+  /** 仅在当前列表与保留上限 1:1 对应时传入；多品类共享上限时省略以避免分母误导 */
+  limit?: number
   loading: boolean
   error: string | null
   activeId: string | null
@@ -42,7 +43,7 @@ export interface HistoryDrawerProps<T extends HistoryDrawerItem> {
   restoringId: string | null
   /** 禁止恢复时的提示文案（如扫描/复制/解析进行中） */
   disabledReason?: string | null
-  emptyDescription: string
+  emptyDescription?: string
   clearButtonLabel: string
   clearConfirmTitle: string
   clearConfirmDescription: string
@@ -161,7 +162,9 @@ export const HistoryDrawer = <T extends HistoryDrawerItem>({
               {title}
             </Text>
             <Text fz="xs" fw={500} c="dimmed" className="tabular">
-              {items.length} / {limit}
+              {limit !== undefined
+                ? `${items.length} / ${limit}`
+                : `${items.length} 条`}
             </Text>
           </Group>
         }
@@ -310,8 +313,8 @@ export const HistoryDrawer = <T extends HistoryDrawerItem>({
           ) : null}
         </Box>
 
-        <Box className={classes.footer}>
-          {items.length > 0 ? (
+        {items.length > 0 ? (
+          <Box className={classes.footer}>
             <Button
               type="button"
               variant="light"
@@ -322,20 +325,8 @@ export const HistoryDrawer = <T extends HistoryDrawerItem>({
             >
               {clearButtonLabel}
             </Button>
-          ) : (
-            <Box />
-          )}
-
-          <Button
-            type="button"
-            variant="light"
-            color="gray"
-            size="xs"
-            onClick={handleCloseDrawer}
-          >
-            关闭
-          </Button>
-        </Box>
+          </Box>
+        ) : null}
       </Drawer>
 
       <ConfirmModal

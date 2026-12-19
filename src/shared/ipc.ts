@@ -91,6 +91,12 @@ export const AOI_IMAGE_DIRS: Record<AoiImageKind, string> = {
   partial: 'SaveSmallImages',
 }
 
+/** 森标 AOI 图片类型的界面展示名（与 GLOSSARY.md 对齐） */
+export const AOI_IMAGE_KIND_LABEL: Record<AoiImageKind, string> = {
+  whole: '整体',
+  partial: '局部',
+}
+
 /** 老历史记录没有这个字段，一律按整张扫描图处理 */
 export const DEFAULT_AOI_IMAGE_KIND: AoiImageKind = 'whole'
 
@@ -529,8 +535,8 @@ export type CopyLayout = 'flat' | 'machine' | 'type' | 'machine-type'
 export const COPY_LAYOUT_LABEL: Record<CopyLayout, string> = {
   flat: '完全平铺',
   machine: '按机台分组',
-  type: '按类型分组',
-  'machine-type': '按机台+类型分组',
+  type: '按不良类型分组',
+  'machine-type': '按机台+不良类型分组',
 }
 
 export type CopyStatus =

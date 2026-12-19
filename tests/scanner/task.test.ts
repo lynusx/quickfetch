@@ -279,7 +279,7 @@ describe('扫描任务端到端', () => {
 
     assert.deepEqual(
       branchSummary(make({ status: 'empty', brokenAt: '类型' }), undefined),
-      { statusText: '没有所选类型', imagesText: '0 张' },
+      { statusText: '无所选不良类型', imagesText: '0 张' },
     )
 
     assert.deepEqual(
@@ -295,7 +295,7 @@ describe('扫描任务端到端', () => {
         make({ status: 'empty', emptyReason: 'types-missing' }),
         undefined,
       ),
-      { statusText: '没有所选类型', imagesText: '0 张' },
+      { statusText: '无所选不良类型', imagesText: '0 张' },
     )
 
     assert.equal(emptyReasonOf({ emptyReason: 'no-images' }), 'no-images')

@@ -26,7 +26,11 @@ import {
   Tooltip,
 } from '@mantine/core'
 import type { SegmentedControlProps } from '@mantine/core'
-import { useDisclosure, useReducedMotion } from '@mantine/hooks'
+import {
+  useDebouncedCallback,
+  useDisclosure,
+  useReducedMotion,
+} from '@mantine/hooks'
 
 import { ConfirmModal } from '@/components/confirm-modal'
 import { PageShell } from '@/components/page-shell/page-shell'
@@ -35,7 +39,7 @@ import { SettingsGroup } from './components/settings-group'
 import { SettingsRow } from './components/settings-row'
 import { StorageSettingsSection } from './components/storage-settings-section'
 import { useToast } from '@/hooks/useToast'
-import { UpdateSettingsSection } from '@/features/update'
+import { UpdateSettingsSection } from '@/features/update/update-settings-section'
 import { toErrorMessage } from '@/utils/error'
 import {
   selectEnvOverrides,
@@ -87,8 +91,8 @@ const APPEARANCE_ICON: Record<ThemeAppearance, ReactNode> = {
 const LAYOUT_SHORT_LABEL: Record<CopyLayout, string> = {
   flat: '平铺',
   machine: '机台',
-  type: '类型',
-  'machine-type': '机台·类型',
+  type: '不良类型',
+  'machine-type': '机台·不良类型',
 }
 
 const CONFLICT_SHORT_LABEL: Record<CopyConflictPolicy, string> = {
@@ -239,10 +243,25 @@ const SettingsPage = () => {
   const { showToast } = useToast()
   const location = useLocation()
   const [searchParams] = useSearchParams()
-  const updateRequested = searchParams.get('section') === 'update'
+  const requestedSection = searchParams.get('section')
   const errorCalloutRef = useRef<HTMLDivElement>(null)
   const [confirmReset, { open: openConfirmReset, close: closeConfirmReset }] =
     useDisclosure(false)
+
+  const [draftGroupSize, setDraftGroupSize] = useState(
+    preferences.excelLayoutGroupSize,
+  )
+  const [syncedGroupSize, setSyncedGroupSize] = useState(
+    preferences.excelLayoutGroupSize,
+  )
+  if (preferences.excelLayoutGroupSize !== syncedGroupSize) {
+    setSyncedGroupSize(preferences.excelLayoutGroupSize)
+    setDraftGroupSize(preferences.excelLayoutGroupSize)
+  }
+
+  const commitGroupSize = useDebouncedCallback((next: number) => {
+    void save({ excelLayoutGroupSize: next })
+  }, 300)
 
   useEffect(() => {
     clearError()
@@ -258,10 +277,10 @@ const SettingsPage = () => {
   }, [error])
 
   useEffect(() => {
-    if (!updateRequested) return
+    if (!requestedSection) return
 
-    document.getElementById('update')?.scrollIntoView({ block: 'start' })
-  }, [updateRequested, location.key])
+    document.getElementById(requestedSection)?.scrollIntoView({ block: 'start' })
+  }, [requestedSection, location.key])
 
   const patch = (next: Partial<AppPreferences>) => {
     void save(next)
@@ -454,22 +473,33 @@ const SettingsPage = () => {
 
         <SettingsGroup id="excel" title="Excel 解析">
           <SettingsRow
-            label="结果排列方式"
-            help="控制工序统计块的排列方向与每组数量；在 Excel 解析页调整时也会自动同步保存。"
+            label="排列方式"
+            help="控制工序块的排列方向与每组行数/列数；在 Excel 解析页调整时也会自动同步保存。"
           >
             <Group gap="xs" wrap="nowrap">
               <SettingsSegmentedControl
-                aria-label="结果排列方向"
+                aria-label="排列方向"
                 value={preferences.excelLayoutDirection}
                 onChange={(value) => {
                   const direction = value as ExcelLayoutDirection
                   if (direction === preferences.excelLayoutDirection) return
+                  const prevDefault =
+                    preferences.excelLayoutDirection === 'horizontal'
+                      ? DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE
+                      : DEFAULT_EXCEL_VERTICAL_GROUP_SIZE
+                  const nextDefault =
+                    direction === 'horizontal'
+                      ? DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE
+                      : DEFAULT_EXCEL_VERTICAL_GROUP_SIZE
+                  const nextGroupSize =
+                    draftGroupSize === prevDefault
+                      ? nextDefault
+                      : draftGroupSize
+                  commitGroupSize.cancel()
+                  setDraftGroupSize(nextGroupSize)
                   patch({
                     excelLayoutDirection: direction,
-                    excelLayoutGroupSize:
-                      direction === 'horizontal'
-                        ? DEFAULT_EXCEL_HORIZONTAL_GROUP_SIZE
-                        : DEFAULT_EXCEL_VERTICAL_GROUP_SIZE,
+                    excelLayoutGroupSize: nextGroupSize,
                   })
                 }}
                 data={EXCEL_LAYOUT_DIRECTIONS.map((value) => ({
@@ -486,11 +516,15 @@ const SettingsPage = () => {
                 allowDecimal={false}
                 allowNegative={false}
                 clampBehavior="strict"
-                value={preferences.excelLayoutGroupSize}
+                value={draftGroupSize}
                 onChange={(value) => {
                   if (typeof value === 'number') {
-                    patch({ excelLayoutGroupSize: value })
+                    setDraftGroupSize(value)
+                    commitGroupSize(value)
                   }
+                }}
+                onBlur={() => {
+                  commitGroupSize.flush()
                 }}
                 suffix={
                   preferences.excelLayoutDirection === 'vertical'
@@ -587,7 +621,7 @@ const SettingsPage = () => {
               leftSection={<FolderOpen size={14} strokeWidth={1.75} />}
               onClick={() => void openLogDir()}
             >
-              打开日志目录
+              打开
             </Button>
           </SettingsRow>
         </SettingsGroup>
@@ -598,7 +632,7 @@ const SettingsPage = () => {
         onClose={closeConfirmReset}
         onConfirm={() => void resetAllSettings()}
         title="重置所有设置？"
-        description="将恢复本页全部外观、扫描与复制、Excel 解析、性能、更新与调试日志选项为默认值；历史记录与各类别的入口和类型清单不受影响。"
+        description="将恢复本页全部外观、扫描与复制、Excel 解析、性能、更新与调试日志选项为默认值；历史记录与各品类的入口目录和不良类型清单不受影响。"
         confirmLabel="确认重置"
         confirmColor="red"
         loading={saving}

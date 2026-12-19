@@ -216,7 +216,7 @@ export const ScanEntryRootBar = ({
                   },
                   {
                     key: 'clear',
-                    label: '移除当前目录',
+                    label: '移除入口目录',
                     icon: <FolderX size={14} strokeWidth={1.75} />,
                     color: 'red',
                     onClick: openConfirmClear,
@@ -235,8 +235,12 @@ export const ScanEntryRootBar = ({
             closeConfirmClear()
             void runClear()
           }}
-          title="移除当前目录？"
-          description={`将清除${SCAN_CATEGORY_LABEL[category]}的入口目录配置与机台共享探测缓存，并回到初始配置状态（不会删除磁盘上的任何文件）。`}
+          title="移除入口目录？"
+          description={
+            category === 'lxt' || category === 'pl'
+              ? `将清除${SCAN_CATEGORY_LABEL[category]}的入口目录配置与机台共享探测缓存，并回到初始配置状态（不会删除磁盘上的任何文件）。`
+              : `将清除${SCAN_CATEGORY_LABEL[category]}的入口目录配置，并回到初始配置状态（不会删除磁盘上的任何文件）。`
+          }
           confirmLabel="确认移除"
           confirmColor="red"
         />
@@ -279,7 +283,7 @@ export const ScanEntrySetupCard = ({
     draft.trim().length > 0 && draft.trim() !== (entryRoot ?? '')
 
   const title = noMachines
-    ? `${SCAN_CATEGORY_LABEL[category]}入口里没有可用机台`
+    ? `${SCAN_CATEGORY_LABEL[category]}入口目录下没有可用机台`
     : `配置${SCAN_CATEGORY_LABEL[category]}${ENTRY_ROOT_LABEL}`
 
   const description = noMachines

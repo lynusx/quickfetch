@@ -1,14 +1,5 @@
 import { useMemo } from 'react'
-import { Building2, RefreshCw } from 'lucide-react'
-import {
-  ActionIcon,
-  Badge,
-  Box,
-  Pill,
-  Text,
-  Tooltip,
-  TreeSelect,
-} from '@mantine/core'
+import { Badge, Box, Pill, Text, Tooltip, TreeSelect } from '@mantine/core'
 import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 
 import { Field } from '@/components/field'
@@ -20,19 +11,14 @@ import {
   useTreeSelectState,
 } from '@/components/tree-select'
 import {
-  selectCategorySaving,
+  selectCategoryConfig,
   useSettingsStore,
 } from '@/features/settings/settingsStore'
-import { useToast } from '@/hooks/useToast'
 import type { Plant, ScanCategory } from '@shared/ipc'
 import { plantLabel } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
 import { formatMachineName } from '../machineDisplay'
-import {
-  formatEntryRefreshToast,
-  guardCategoryAction,
-} from '../networkGuardStore'
 import { scanScopeOf } from '../scanScope'
 import type { AoiSideGroup, PickableMachine } from './plant-machine-model'
 import {
@@ -40,6 +26,9 @@ import {
   AOI_SIDE_GROUP_ORDER,
   aoiSideGroupOfKey,
   aoiSideGroupOfName,
+  compareMachineName,
+  compareNatural,
+  elPickableMachines,
   isLxMachine,
   machinePath,
 } from './plant-machine-model'
@@ -72,21 +61,48 @@ interface PlantMachinePickerProps {
  * - 勾选父级复选节点自动排除 LX 机台，取消勾选时清空该分组全部（含 LX）
  */
 const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
-  const { showToast } = useToast()
   const scope = scanScopeOf(category)
   const meta = SCAN_CATEGORY_META[category]
 
-  const settings = useSettingsStore((state) => state.settings)
-  const saving = useSettingsStore(selectCategorySaving(category))
-  const refreshEntry = useSettingsStore((state) => state.refreshEntry)
+  const categoryConfig = useSettingsStore(selectCategoryConfig(category))
 
   const { plant, selectedMachines } = scope.useSlice((state) => ({
     plant: state.plant,
     selectedMachines: state.selectedMachines,
   }))
 
-  const { configured, activeMachines, plants, activeGroupTotal } =
-    scope.projectMachines(settings)
+  const { configured, activeMachines, plants } = useMemo(() => {
+    const isConfigured = Boolean(categoryConfig.entryRoot)
+    const raw: PickableMachine[] =
+      category === 'el'
+        ? elPickableMachines(
+            categoryConfig.machines as Parameters<typeof elPickableMachines>[0],
+            categoryConfig.entryRoot,
+          )
+        : (categoryConfig.machines as PickableMachine[])
+    const active = raw
+      .filter((item) => !item.stale)
+      .sort((a, b) => compareMachineName(a.name, b.name))
+    const plantNames = [...new Set(active.map((item) => item.plant))].sort(
+      (a, b) => compareNatural(plantLabel(a), plantLabel(b)),
+    )
+    return {
+      configured: isConfigured,
+      activeMachines: active,
+      plants: plantNames.map((name) => ({
+        value: name,
+        label: plantLabel(name),
+      })),
+    }
+  }, [category, categoryConfig])
+
+  const activeGroupTotal = useMemo(
+    () =>
+      plant
+        ? activeMachines.filter((item) => item.plant === plant).length
+        : activeMachines.length,
+    [activeMachines, plant],
+  )
 
   const hasValue = selectedMachines.length > 0
   const {
@@ -232,26 +248,24 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
           )
           if (addedSides.size === 1) {
             const [targetSide] = addedSides
-            scope.toggleMachineGroup(targetPlant, settings, targetSide)
+            scope.toggleMachineGroup(
+              targetPlant,
+              useSettingsStore.getState().settings,
+              targetSide,
+            )
             return
           }
         }
 
-        scope.toggleMachineGroup(targetPlant, settings)
+        scope.toggleMachineGroup(
+          targetPlant,
+          useSettingsStore.getState().settings,
+        )
         return
       }
     }
 
     scope.setSelectedMachines(nextKeys)
-  }
-
-  const handleRefresh = async () => {
-    if (!(await guardCategoryAction(category, 'refresh-entry'))) return
-    const result = await refreshEntry(category)
-    if (!result) return
-
-    const toast = formatEntryRefreshToast(category, result)
-    showToast(toast.title, toast.message, 'info')
   }
 
   const renderNode = ({
@@ -284,7 +298,11 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
           totalCount={groupMeta.total}
           onExpand={expand}
           onToggleGroup={() =>
-            scope.toggleMachineGroup(groupMeta.plant, settings, groupMeta.side)
+            scope.toggleMachineGroup(
+              groupMeta.plant,
+              useSettingsStore.getState().settings,
+              groupMeta.side,
+            )
           }
         />
       )
@@ -325,7 +343,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
 
   if (!configured || activeMachines.length === 0) {
     return (
-      <Field label="厂区" icon={<Building2 size={15} strokeWidth={1.75} />}>
+      <Field label="厂区 / 机台">
         <Text fz="sm" c="dimmed">
           {configured ? meta.emptyMachinesText : meta.unconfiguredText}
         </Text>
@@ -334,26 +352,7 @@ const PlantMachinePicker = ({ category }: PlantMachinePickerProps) => {
   }
 
   return (
-    <Field
-      label="厂区"
-      icon={<Building2 size={15} strokeWidth={1.75} />}
-      count={countText}
-      actions={
-        <Tooltip label={meta.refreshLabel}>
-          <ActionIcon
-            type="button"
-            variant="light"
-            color="gray"
-            size="md"
-            aria-label={meta.refreshLabel}
-            loading={saving}
-            onClick={() => void handleRefresh()}
-          >
-            <RefreshCw size={14} strokeWidth={1.75} />
-          </ActionIcon>
-        </Tooltip>
-      }
-    >
+    <Field label="厂区 / 机台" count={countText}>
       <Tooltip
         label={selectedLabels.join('、')}
         disabled={!hasOverflow}

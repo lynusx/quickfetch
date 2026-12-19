@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ChevronDown, Info, Play, Search, TriangleAlert } from 'lucide-react'
+import { ChevronDown, Info, Play, TriangleAlert } from 'lucide-react'
 import {
   Alert,
   Box,
@@ -8,6 +8,8 @@ import {
   Group,
   Stack,
   Text,
+  Tooltip,
+  UnstyledButton,
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 
@@ -17,12 +19,12 @@ import {
 } from '@/components/page-shell/page-shell'
 import { Panel, PanelBody, PanelHeader } from '@/components/panel'
 import { SummaryHoverCard } from '@/components/summary-hover-card'
-import { StickyCopyBar } from '@/features/copy'
+import { StickyCopyBar } from '@/features/copy/sticky-copy-bar'
 import { HistoryPanel } from '@/features/history'
 import { useSettingsStore } from '@/features/settings/settingsStore'
 import { useToast } from '@/hooks/useToast'
 import type { ScanCategory, ScanHistoryItem } from '@shared/ipc'
-import { networkHintFor } from '@shared/networkHint'
+import { networkResumeHintFor } from '@shared/networkHint'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 
 import { useScanSession } from '../hooks/useScanSession'
@@ -34,7 +36,7 @@ import { ScanTaskPanel } from './scan-task-panel'
 import classes from '../scan.module.css'
 
 const networkResumeHint = (category: ScanCategory): string =>
-  `${networkHintFor(category)}；点「继续」即可接着扫，已扫到的结果不会丢`
+  `${networkResumeHintFor(category)}，已扫到的结果不会丢`
 
 interface PlantScanPageProps {
   category: ScanCategory
@@ -43,7 +45,6 @@ interface PlantScanPageProps {
 const PlantScanPage = ({ category }: PlantScanPageProps) => {
   const { showToast } = useToast()
   const settings = useSettingsStore((state) => state.settings)
-  const load = useSettingsStore((state) => state.load)
 
   const scope = scanScopeOf(category)
   const {
@@ -56,10 +57,6 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
     summarySegments,
     summaryItems,
   } = useScanScopeView(category, settings)
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   useEffect(() => {
     scope.reconcile(settings)
@@ -187,15 +184,25 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
         <Stack key="workspace" gap="md" className="app-panel-enter">
           <Panel variant="flat">
             <PanelHeader
-              icon={<Search size={14} strokeWidth={1.75} />}
               title={
                 isScopeExpanded ? (
                   '扫描范围'
                 ) : (
                   <SummaryHoverCard items={summaryItems}>
-                    <Text fz="sm" fw={500} truncate className="tabular">
-                      {summarySegments.join(' · ')}
-                    </Text>
+                    <UnstyledButton
+                      type="button"
+                      onClick={toggleScope}
+                      style={{
+                        display: 'block',
+                        maxWidth: '100%',
+                        minWidth: 0,
+                        textAlign: 'left',
+                      }}
+                    >
+                      <Text fz="sm" fw={500} truncate className="tabular">
+                        {summarySegments.join(' · ')}
+                      </Text>
+                    </UnstyledButton>
                   </SummaryHoverCard>
                 )
               }
@@ -254,12 +261,7 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                             py="xs"
                             icon={<Info size={14} strokeWidth={1.75} />}
                           >
-                            <Text fz="xs">
-                              <Text span fw={600}>
-                                另一类扫描正在进行：
-                              </Text>{' '}
-                              {otherLabel}
-                            </Text>
+                            <Text fz="xs">{otherLabel}</Text>
                           </Alert>
                         ) : null}
 
@@ -285,27 +287,28 @@ const PlantScanPage = ({ category }: PlantScanPageProps) => {
                   </Box>
 
                   {!task && !locked ? (
-                    <Group justify="space-between" gap="sm" wrap="wrap">
-                      {!configured ? (
-                        <Text fz="sm" c="dimmed">
-                          请先配置入口目录
-                        </Text>
-                      ) : !ready && missing.length ? (
-                        <Text fz="sm" c="dimmed">
-                          请先选择：{missing.join('、')}
-                        </Text>
-                      ) : (
-                        <Box />
-                      )}
-                      <Button
-                        type="button"
-                        disabled={!canStart}
-                        loading={creating}
-                        leftSection={<Play size={14} strokeWidth={1.75} />}
-                        onClick={() => void start()}
+                    <Group justify="flex-end" gap="sm">
+                      <Tooltip
+                        label={startDisabledReason}
+                        disabled={canStart || !startDisabledReason}
                       >
-                        开始扫描
-                      </Button>
+                        <Button
+                          type="button"
+                          data-disabled={!canStart || undefined}
+                          aria-disabled={!canStart || undefined}
+                          loading={creating}
+                          leftSection={<Play size={14} strokeWidth={1.75} />}
+                          onClick={(event) => {
+                            if (!canStart) {
+                              event.preventDefault()
+                              return
+                            }
+                            void start()
+                          }}
+                        >
+                          开始扫描
+                        </Button>
+                      </Tooltip>
                     </Group>
                   ) : null}
                 </Stack>

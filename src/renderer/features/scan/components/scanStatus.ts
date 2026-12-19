@@ -82,9 +82,9 @@ const layerName = (
     case '时段':
       return params?.slots.length ? params.slots.join('/') : '时段'
     case '等级':
-      return '等级'
+      return '缺陷等级'
     case '类型':
-      return '类型'
+      return '不良类型'
     default:
       return null
   }
@@ -181,7 +181,7 @@ export const branchSummary = (
     return {
       statusText:
         emptyReason === 'types-missing'
-          ? '没有所选类型'
+          ? '无所选不良类型'
           : emptyReason === 'no-images'
             ? '目录内无图片'
             : '无图片',

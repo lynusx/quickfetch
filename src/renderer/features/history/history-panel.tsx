@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Group, Stack, Text } from '@mantine/core'
 import { useShallow } from 'zustand/react/shallow'
 
@@ -6,15 +6,28 @@ import {
   HistoryDrawer,
   formatHistoryTime,
 } from '@/components/history-drawer'
-import { useSettingsStore } from '@/features/settings/settingsStore'
 import { formatDuration } from '@/utils/common'
 import { toErrorMessage } from '@/utils/error'
-import { DEFAULT_HISTORY_LIMIT } from '@shared/historyLimit'
-import { AOI_IMAGE_DIRS, DEFAULT_AOI_IMAGE_KIND } from '@shared/ipc'
+import {
+  AOI_IMAGE_KIND_LABEL,
+  DEFAULT_AOI_IMAGE_KIND,
+  elPlantOf,
+  plantLabel,
+} from '@shared/ipc'
 import type { ScanCategory, ScanHistoryItem, ScanTaskStatus } from '@shared/ipc'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 import { ScanStatusBadge } from '../scan/components/scan-status-badge'
 import { useHistoryStore } from './historyStore'
+
+const plantTextOf = (item: ScanHistoryItem): string => {
+  const first = item.params.machines[0]
+  if (!first) return ''
+  const raw =
+    item.category === 'el'
+      ? (elPlantOf(first) ?? '')
+      : (first.split('/')[0] ?? '')
+  return raw ? plantLabel(raw) : ''
+}
 
 const summarize = (item: ScanHistoryItem): string => {
   const { machines, date, shift, slots, types, levels, aoiImageKind } =
@@ -23,21 +36,31 @@ const summarize = (item: ScanHistoryItem): string => {
     date.length === 8
       ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}`
       : date
-  const parts = [`${machines.length} 台机台`, `${day} ${shift}`]
+  const plantText = plantTextOf(item)
+  const parts = [
+    plantText ? `${plantText} ${machines.length} 台` : `${machines.length} 台`,
+    `${day} ${shift}`,
+  ]
 
   if (item.category === 'pl' && levels?.length) {
-    parts.push(`等级 ${levels.join('/')}`)
+    parts.push(`缺陷等级 ${levels.join('/')}`)
   }
 
   if (item.category === 'aoi') {
-    parts.push(AOI_IMAGE_DIRS[aoiImageKind ?? DEFAULT_AOI_IMAGE_KIND])
+    parts.push(AOI_IMAGE_KIND_LABEL[aoiImageKind ?? DEFAULT_AOI_IMAGE_KIND])
   }
 
-  parts.push(
-    slots.length
-      ? `${slots.length} 时段 × ${types.length} 类型`
-      : `${types.length} 类型`,
-  )
+  if (slots.length > 0) {
+    parts.push(`${slots.length} 时段`)
+  }
+
+  if (types.length > 0) {
+    parts.push(
+      types.length <= 2
+        ? types.join('、')
+        : `${types.slice(0, 2).join('、')} 等 ${types.length} 类`,
+    )
+  }
 
   return parts.join(' · ')
 }
@@ -71,10 +94,6 @@ const HistoryPanel = ({
   activeStatus,
   disabledReason,
 }: HistoryPanelProps) => {
-  const limit = useSettingsStore(
-    (state) => state.settings?.historyLimit ?? DEFAULT_HISTORY_LIMIT,
-  )
-
   const {
     items,
     loaded,
@@ -101,12 +120,16 @@ const HistoryPanel = ({
     })),
   )
 
-  const visible = items.filter(
-    (item) =>
-      (item.totalImages > 0 ||
-        item.status === 'interrupted' ||
-        item.diagnosed) &&
-      item.category === category,
+  const visible = useMemo(
+    () =>
+      items.filter(
+        (item) =>
+          (item.totalImages > 0 ||
+            item.status === 'interrupted' ||
+            item.diagnosed) &&
+          item.category === category,
+      ),
+    [items, category],
   )
 
   const prevStatusRef = useRef<ScanTaskStatus | null>(activeStatus)
@@ -166,16 +189,14 @@ const HistoryPanel = ({
     <HistoryDrawer
       title="扫描历史"
       items={visible}
-      limit={limit}
       loading={loading}
       error={error}
       activeId={activeId}
       restoringId={loadingTaskId}
       disabledReason={disabledReason}
-      emptyDescription="完成一次扫描后，结果会自动出现在这里，退出前中断的任务也会被保存。"
-      clearButtonLabel="清空当前类别"
+      clearButtonLabel="清空当前品类"
       clearConfirmTitle={`清空${SCAN_CATEGORY_LABEL[category]}历史？`}
-      clearConfirmDescription="将删除当前类别下所有已保存的扫描记录（不影响其他扫描类别），此操作无法撤销。"
+      clearConfirmDescription={`将删除${SCAN_CATEGORY_LABEL[category]}下所有已保存的扫描记录，此操作无法撤销。`}
       getRenamePlaceholder={summarize}
       onRestore={handleRestore}
       onRename={(item, nextName) => rename(item.id, nextName)}

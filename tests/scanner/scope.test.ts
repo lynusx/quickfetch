@@ -441,7 +441,7 @@ describe('扫描范围', () => {
     ])
     assert.deepEqual(partialView.params.slots, [])
     assert.equal(partialView.params.aoiImageKind, 'partial')
-    assert.ok(partialView.summarySegments.includes('SaveSmallImages'))
+    assert.ok(partialView.summarySegments.includes('局部'))
 
     aoi.setImageKind('whole')
     assert.notEqual(
@@ -457,8 +457,8 @@ describe('扫描范围', () => {
     pl.setLevels([])
     const plView = pl.project(settings)
     assert.equal(plView.ready, false)
-    assert.ok(plView.missing.includes('等级'))
-    assert.ok(plView.missing.includes('类型（点「编辑」添加）'))
+    assert.ok(plView.missing.includes('缺陷等级'))
+    assert.ok(plView.missing.includes('不良类型（点「编辑」添加）'))
   })
 
   it('Scan Scope: settings 异步到达后准确恢复上次选中的不良类型，并尊重用户手动清空', async () => {

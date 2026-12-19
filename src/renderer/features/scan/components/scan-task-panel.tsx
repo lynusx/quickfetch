@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import {
   Info,
   Pause,
@@ -24,7 +25,7 @@ import {
 } from '@mantine/core'
 
 import { Panel } from '@/components/panel'
-import { useCopyTableSelection } from '@/features/copy'
+import { useCopyTableSelection } from '@/features/copy/useImageCopy'
 import type { ScanCategory, ScanTask } from '@shared/ipc'
 
 import { formatMachineKey } from '../machineDisplay'
@@ -83,7 +84,7 @@ export const ScanTaskPanel = ({
   onCancel,
   onClear,
 }: ScanTaskPanelProps) => {
-  const view = deriveScanTaskView(task)
+  const view = useMemo(() => deriveScanTaskView(task), [task])
   const {
     machines,
     selectableMachines,
@@ -94,8 +95,11 @@ export const ScanTaskPanel = ({
     toggleMachine,
   } = useCopyTableSelection(category, task)
 
-  const selectableSet = new Set(selectableMachines)
-  const checkedSet = new Set(machines)
+  const selectableSet = useMemo(
+    () => new Set(selectableMachines),
+    [selectableMachines],
+  )
+  const checkedSet = useMemo(() => new Set(machines), [machines])
 
   const metricsSummary = (
     <Group gap="sm" wrap="wrap" className="tabular">
@@ -108,11 +112,6 @@ export const ScanTaskPanel = ({
       <Text fz="sm" c="dimmed">
         用时 {elapsedLabel(task)}
       </Text>
-      {task.progress.dirsScanned > 0 ? (
-        <Text fz="sm" c="dimmed">
-          目录 {task.progress.dirsScanned.toLocaleString()}
-        </Text>
-      ) : null}
     </Group>
   )
 
@@ -130,36 +129,59 @@ export const ScanTaskPanel = ({
   const hasCallout = Boolean(
     otherLabel ||
     (error ?? task.error) ||
-    (task.status === 'completed' && task.totalImages === 0) ||
     (task.status === 'paused' && task.pauseReason === 'network'),
   )
 
   const rescanButton = (
-    <Button
-      type="button"
-      size="xs"
-      onClick={onStart}
-      disabled={!canStart}
-      loading={creating}
-      leftSection={<RefreshCw size={13} strokeWidth={1.75} />}
+    <Tooltip
+      label={startDisabledReason}
+      disabled={canStart || !startDisabledReason}
     >
-      重新扫描
-    </Button>
+      <Button
+        type="button"
+        size="xs"
+        data-disabled={!canStart || undefined}
+        aria-disabled={!canStart || undefined}
+        loading={creating}
+        leftSection={<RefreshCw size={13} strokeWidth={1.75} />}
+        onClick={(event) => {
+          if (!canStart) {
+            event.preventDefault()
+            return
+          }
+          onStart()
+        }}
+      >
+        重新扫描
+      </Button>
+    </Tooltip>
   )
 
   const clearButton = (
-    <Button
-      type="button"
-      size="xs"
-      variant="light"
-      color="gray"
-      disabled={copyLocked}
-      onClick={onClear}
-      aria-label="清除扫描结果"
-      leftSection={<Trash2 size={13} strokeWidth={1.75} />}
+    <Tooltip
+      label="复制进行中，请先等待或取消当前复制"
+      disabled={!copyLocked}
     >
-      清除
-    </Button>
+      <Button
+        type="button"
+        size="xs"
+        variant="light"
+        color="gray"
+        data-disabled={copyLocked || undefined}
+        aria-disabled={copyLocked || undefined}
+        onClick={(event) => {
+          if (copyLocked) {
+            event.preventDefault()
+            return
+          }
+          onClear()
+        }}
+        aria-label="清除扫描结果"
+        leftSection={<Trash2 size={13} strokeWidth={1.75} />}
+      >
+        清除
+      </Button>
+    </Tooltip>
   )
 
   return (
@@ -234,24 +256,8 @@ export const ScanTaskPanel = ({
               </Group>
             ) : (
               <Group gap="xs">
-                {!canStart && startDisabledReason ? (
-                  <Tooltip label={startDisabledReason}>
-                    <Box component="span" tabIndex={0}>
-                      {rescanButton}
-                    </Box>
-                  </Tooltip>
-                ) : (
-                  rescanButton
-                )}
-                {copyLocked ? (
-                  <Tooltip label="复制进行中，请先等待或取消当前复制">
-                    <Box component="span" tabIndex={0}>
-                      {clearButton}
-                    </Box>
-                  </Tooltip>
-                ) : (
-                  clearButton
-                )}
+                {rescanButton}
+                {clearButton}
               </Group>
             )}
           </Group>
@@ -265,28 +271,7 @@ export const ScanTaskPanel = ({
                   py="xs"
                   icon={<Info size={14} strokeWidth={1.75} />}
                 >
-                  <Text fz="xs">
-                    <Text span fw={600}>
-                      另一类扫描正在进行：
-                    </Text>{' '}
-                    {otherLabel}
-                  </Text>
-                </Alert>
-              ) : null}
-
-              {task.status === 'completed' && task.totalImages === 0 ? (
-                <Alert
-                  color="yellow"
-                  variant="light"
-                  py="xs"
-                  icon={<Info size={14} strokeWidth={1.75} />}
-                >
-                  <Text fz="xs">
-                    <Text span fw={600}>
-                      没有命中图片：
-                    </Text>
-                    请检查机台、日期、班次与类型；下方各机台列出了具体原因。
-                  </Text>
+                  <Text fz="xs">{otherLabel}</Text>
                 </Alert>
               ) : null}
 
