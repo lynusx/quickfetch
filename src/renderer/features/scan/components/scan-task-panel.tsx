@@ -46,6 +46,8 @@ const STATUS_TEXT_COLOR: Record<string, string> = {
   muted: 'dimmed',
 }
 
+const NO_WRAP_STYLE = { whiteSpace: 'nowrap' } as const
+
 interface ScanTaskPanelProps {
   category: ScanCategory
   task: ScanTask
@@ -311,7 +313,7 @@ export const ScanTaskPanel = ({
         </Box>
 
         {task.status !== 'pending' && view.rows.length > 0 ? (
-          <Table.ScrollContainer minWidth={480} className="app-fade-enter">
+          <Table.ScrollContainer minWidth={560} className="app-fade-enter">
             <Table withTableBorder highlightOnHover layout="fixed">
               <Table.Thead>
                 <Table.Tr>
@@ -337,13 +339,13 @@ export const ScanTaskPanel = ({
                   </Table.Th>
                   <Table.Th w="24%">机台</Table.Th>
                   <Table.Th>状态</Table.Th>
-                  <Table.Th ta="right" w={84}>
+                  <Table.Th ta="right" w={96} style={NO_WRAP_STYLE}>
                     数量
                   </Table.Th>
-                  <Table.Th ta="right" w={96}>
+                  <Table.Th ta="right" w={116} style={NO_WRAP_STYLE}>
                     大小
                   </Table.Th>
-                  <Table.Th ta="right" w={84}>
+                  <Table.Th ta="right" w={92} style={NO_WRAP_STYLE}>
                     用时
                   </Table.Th>
                 </Table.Tr>
@@ -424,18 +426,29 @@ export const ScanTaskPanel = ({
                           fz="sm"
                           fw={500}
                           className="tabular"
+                          style={NO_WRAP_STYLE}
                           c={hasImages ? undefined : 'dimmed'}
                         >
                           {row.imagesText}
                         </Text>
                       </Table.Td>
                       <Table.Td ta="right">
-                        <Text fz="sm" c="dimmed" className="tabular">
+                        <Text
+                          fz="sm"
+                          c="dimmed"
+                          className="tabular"
+                          style={NO_WRAP_STYLE}
+                        >
                           {row.sizeText}
                         </Text>
                       </Table.Td>
                       <Table.Td ta="right">
-                        <Text fz="sm" c="dimmed" className="tabular">
+                        <Text
+                          fz="sm"
+                          c="dimmed"
+                          className="tabular"
+                          style={NO_WRAP_STYLE}
+                        >
                           {row.elapsedText}
                         </Text>
                       </Table.Td>
