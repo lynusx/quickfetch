@@ -645,7 +645,9 @@ export class ScanTaskRunner {
     // 前缀层是「这台机台能不能读」的第一道门。AOI 用更短的超时：
     // 未认证时 SMB 只给 UNKNOWN，没必要等满自适应超时；深层的日期/班次
     // 只有在这次读通之后才会被拼接。
-    const baseRead = await this.read(base, this.shape.baseReadTimeoutMs)
+    const baseRead = await limiter(() =>
+      this.read(base, this.shape.baseReadTimeoutMs),
+    )
 
     if (baseRead.status !== 'ok') {
       this.markBroken(
@@ -676,12 +678,33 @@ export class ScanTaskRunner {
     // 第 3 层：日期与班次之间可能还有固定层（利珀的「机台名」大写）。
     // 没有这一层时，班次目录直接挂在日期下面。
     const afterDate = this.shape.betweenDateAndShift?.(machine) ?? []
-    const shiftBase = afterDate.length ? join(dateDir, ...afterDate) : dateDir
+    let shiftBase = afterDate.length ? join(dateDir, ...afterDate) : dateDir
 
     let shiftBaseDirs: string[]
 
     if (afterDate.length) {
-      const midRead = await this.read(shiftBase)
+      let midRead = await limiter(() => this.read(shiftBase))
+
+      // 仅在主路径明确 missing 时尝试兜底候选（如利珀 1C ↔ 01C），
+      // 既不增加正常机台的额外请求，也不扩大下层笛卡尔积。
+      if (midRead.status === 'missing') {
+        const fallbacks =
+          this.shape.betweenDateAndShiftFallbacks?.(machine) ?? []
+        for (const fallback of fallbacks) {
+          const fallbackDir = join(dateDir, ...fallback)
+          const fallbackRead = await limiter(() => this.read(fallbackDir))
+          if (fallbackRead.status === 'ok') {
+            shiftBase = fallbackDir
+            midRead = fallbackRead
+            break
+          }
+          if (fallbackRead.status !== 'missing') {
+            shiftBase = fallbackDir
+            midRead = fallbackRead
+            break
+          }
+        }
+      }
 
       if (midRead.status !== 'ok') {
         this.markBroken(
@@ -695,7 +718,7 @@ export class ScanTaskRunner {
 
       shiftBaseDirs = midRead.dirs
     } else {
-      const dateRead = await this.read(dateDir)
+      const dateRead = await limiter(() => this.read(dateDir))
 
       if (dateRead.status !== 'ok') {
         this.markBroken(branch, dateRead, '班次', `${base}/${dateName}`)
@@ -721,7 +744,7 @@ export class ScanTaskRunner {
     }
 
     const shiftDir = join(shiftBase, shiftName)
-    const shiftRead = await this.read(shiftDir)
+    const shiftRead = await limiter(() => this.read(shiftDir))
 
     if (shiftRead.status !== 'ok') {
       this.markBroken(
@@ -1159,6 +1182,7 @@ export class ScanTaskRunner {
       reason: string
       brokenAt?: ScanBranch['brokenAt']
       unreachable?: ScanBranch['unreachableReason']
+      missingName?: string
     },
   ): void {
     this.ledger.leavesConcluded(branch.machine, 0, this.leavesPerBranch)
@@ -1166,7 +1190,9 @@ export class ScanTaskRunner {
     branch.brokenAt = resolved.brokenAt ?? '共享名'
     branch.status = resolved.unreachable ? 'unreachable' : 'missing'
     branch.unreachableReason = resolved.unreachable
+    branch.missingName = resolved.missingName
     branch.message = resolved.reason
+    branch.detail = resolved.reason
 
     // 解析阶段的不可达也要计入熔断；否则整片断网时会逐台等超时
     if (resolved.unreachable === 'network') {

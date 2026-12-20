@@ -4,29 +4,136 @@
   background-color: var(--app-shell-bg);
 }
 
+.headerGrid {
+  height: 100%;
+  display: grid;
+  grid-template-columns:
+    minmax(252px, 1fr) minmax(0, clamp(260px, 42vw, 740px))
+    minmax(180px, 1fr);
+  align-items: center;
+  column-gap: var(--mantine-spacing-xs);
+}
+
+.headerLeft {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+}
+
+/* 64px 固定槽位，与侧边栏折叠态（64px）导航图标严格垂直对齐 */
+.brandSlot {
+  flex-shrink: 0;
+  width: 64px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brandButton {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.brandButton:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+.leftSlot {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.headerCenter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 100%;
+}
+
+.centerSlot {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 右列内置 Windows 原生窗口控制按钮安全避让区，保证中段相对整个窗口水平居中 */
+.headerRight {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  height: 100%;
+  padding-right: max(
+    calc(138px / var(--app-zoom)),
+    calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))
+  );
+}
+
+/* macOS 红绿灯位于左上角（x=16, 占宽约 68 DIP），按缩放反向补偿留出 80 DIP 避让区，并移除右侧 Windows 控制按钮留白 */
+.headerGrid[data-platform='macos'] .headerLeft {
+  padding-left: calc(80px / var(--app-zoom));
+}
+
+.headerGrid[data-platform='macos'] .brandSlot {
+  width: auto;
+  margin-right: var(--mantine-spacing-xs);
+}
+
+.headerGrid[data-platform='macos'] .headerRight {
+  padding-right: var(--mantine-spacing-xs);
+}
+
+.rightSlot {
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  min-width: 0;
+  height: 100%;
+}
+
 .navbar {
   background-color: var(--app-shell-bg);
   transition-property: width, transform, top, height;
 }
 
-/* 对齐内容区卡片（PageShell .surface）左侧边框线，并通过 ::before 贴合左上角圆角弧线 */
+/* 对齐悬浮内容大卡（.surface）左侧边框线，单 ::before 连续贴合左上与左下圆角弧线 */
 .resizeHandle[data-orientation='vertical'] {
   --_highlight-width: calc(0.125rem * var(--mantine-scale));
   --_highlight-half: calc(0.0625rem * var(--mantine-scale));
 
-  top: var(--app-page-header-height);
+  top: 0;
+  bottom: var(--mantine-spacing-xs);
 }
 
 .resizeHandle[data-orientation='vertical']::before {
   content: '';
   position: absolute;
   top: calc(-1 * var(--_highlight-half));
+  bottom: calc(-1 * var(--_highlight-half));
   left: calc(50% - var(--_highlight-half));
   width: calc(var(--mantine-radius-md) + var(--_highlight-half));
-  height: calc(var(--mantine-radius-md) + var(--_highlight-half));
   border-top: var(--_highlight-width) solid transparent;
   border-left: var(--_highlight-width) solid transparent;
+  border-bottom: var(--_highlight-width) solid transparent;
   border-top-left-radius: calc(
+    var(--mantine-radius-md) + var(--_highlight-half)
+  );
+  border-bottom-left-radius: calc(
     var(--mantine-radius-md) + var(--_highlight-half)
   );
   pointer-events: none;
@@ -34,7 +141,7 @@
 }
 
 .resizeHandle[data-orientation='vertical']::after {
-  top: var(--mantine-radius-md);
+  display: none;
 }
 
 .resizeHandle[data-orientation='vertical']:where(
@@ -44,6 +151,7 @@
   )::before {
   border-top-color: var(--mantine-primary-color-filled);
   border-left-color: var(--mantine-primary-color-filled);
+  border-bottom-color: var(--mantine-primary-color-filled);
 }
 
 .main {
@@ -53,4 +161,18 @@
   overflow: hidden;
   min-width: 0;
   background-color: var(--app-shell-bg);
+}
+
+.surface {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin-right: var(--mantine-spacing-xs);
+  margin-bottom: var(--mantine-spacing-xs);
+  background-color: var(--app-content-bg);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  overflow: hidden;
 }

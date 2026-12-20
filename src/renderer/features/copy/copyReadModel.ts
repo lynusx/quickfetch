@@ -111,8 +111,9 @@ export const deriveCopyReadModel = (
   input: CopyReadModelInput,
 ): CopyReadModel => {
   const { task, scanTask, machines, machineStats, targetDir, busy } = input
+  const machineSet = new Set(machines)
   const selectedStats = machineStats.filter((item) =>
-    machines.includes(item.machine),
+    machineSet.has(item.machine),
   )
   const selectedCount = selectedStats.length
   const pickedCount = selectedStats.reduce((sum, item) => sum + item.images, 0)

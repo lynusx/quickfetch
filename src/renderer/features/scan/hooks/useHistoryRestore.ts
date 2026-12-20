@@ -1,11 +1,11 @@
 import { useCallback } from 'react'
 
 import { useToast } from '@/hooks/useToast'
-import { useSettingsStore } from '@/features/settings'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import { scanScopeOf } from '../scanScope'
 import { scanStoreOf } from '../stores/scanStore'
 import type { ScanCategory, ScanHistoryItem } from '@shared/ipc'
-import { canCopyScanStatus } from '@shared/ipc'
+import { canCopyScanStatus, isFinalScanStatus } from '@shared/ipc'
 import { toErrorMessage } from '@/utils/error'
 
 /**
@@ -52,10 +52,17 @@ export const useHistoryRestore = (
           return
         }
 
-        scanScopeOf(category).restore(
-          item,
-          useSettingsStore.getState().settings,
-        )
+        // 异步读取历史期间用户可能已开始新一轮扫描或清空了入口目录，此时放弃回填以免覆盖活跃任务
+        const liveTask = scanStoreOf(category).getState().task
+        if (liveTask && !isFinalScanStatus(liveTask.status)) {
+          return
+        }
+        const currentSettings = useSettingsStore.getState().settings
+        if (!currentSettings?.categories[category]?.entryRoot) {
+          return
+        }
+
+        scanScopeOf(category).restore(item, currentSettings)
 
         // 指纹基线推进到恢复后的范围；这一步必须仍在同步块里，
         // 否则 React 可能先跑一次 effect，把恢复当成用户改范围
@@ -66,11 +73,13 @@ export const useHistoryRestore = (
 
         showToast(
           '已载入历史记录',
-          `${item.totalImages} 张图片，${
-            canCopyScanStatus(item.status)
-              ? '可直接查看或复制'
-              : '可查看历史结果'
-          }`,
+          item.totalImages === 0
+            ? '0 张图片，可查看各机台诊断结果'
+            : `${item.totalImages} 张图片，${
+                canCopyScanStatus(item.status)
+                  ? '可直接查看或复制'
+                  : '可查看历史结果'
+              }`,
           'info',
         )
       } catch (cause) {

@@ -1,59 +1,44 @@
-import { X } from 'lucide-react'
-import { Box, Button, Group, Text, Tooltip } from '@mantine/core'
+import { FileSpreadsheet, X } from 'lucide-react'
 
-import { useExcelStore } from '../stores/excelStore'
-import { useSheetFilterStore } from '../stores/sheetFilterStore'
+import { TopbarPill } from '@/components/topbar-pill'
+
+import { useExcelUpload } from '../hooks/useExcelUpload'
+import { useExcelSessionStore } from '../stores/excelSessionStore'
 
 /**
- * Excel 页吸顶标题栏右侧的工作簿信息与清空操作（Page Header Actions）。
+ * Excel 解析页顶栏中段的工作簿胶囊（展示当前工作簿名，点击直接唤起文件选择框替换，分段菜单提供关闭当前文件）。
  */
-const WorkbookHeaderBar = () => {
-  const { file, isProcess, setFile } = useExcelStore()
-  const resetFilters = useSheetFilterStore((state) => state.reset)
+export const WorkbookCenterPill = () => {
+  const displayName = useExcelSessionStore((state) =>
+    state.file ? (state.file.customName ?? state.file.name) : null,
+  )
+  const isProcess = useExcelSessionStore((state) => state.isProcess)
+  const clearWorkbook = useExcelSessionStore((state) => state.clearWorkbook)
+  const { pickFile } = useExcelUpload()
 
-  if (!file) return null
-
-  const handleClearFile = () => {
-    resetFilters()
-    setFile(null)
-  }
-
-  const displayName = file.customName ?? file.name
-  const fileTooltip = `${file.customName ? `${file.customName}（原文件：${file.name}）` : file.name} · ${file.size} · ${file.sheets.length} 个工作表`
+  if (!displayName) return null
 
   return (
-    <Group gap="xs" wrap="nowrap" justify="flex-end" miw={0}>
-      <Tooltip label={isProcess ? '正在解析工作簿…' : fileTooltip}>
-        <Text
-          component="span"
-          fz="xs"
-          fw={500}
-          c="dimmed"
-          truncate
-          miw={0}
-          style={{ flex: '0 1 auto', cursor: 'default' }}
-        >
-          {isProcess ? '解析中…' : displayName}
-        </Text>
-      </Tooltip>
-
-      <Tooltip label={isProcess ? '正在解析工作簿…' : '清除当前文件'}>
-        <Box component="span" style={{ display: 'inline-flex', flexShrink: 0 }}>
-          <Button
-            type="button"
-            variant="light"
-            color="gray"
-            size="xs"
-            disabled={isProcess}
-            onClick={handleClearFile}
-            leftSection={<X size={14} strokeWidth={1.75} />}
-          >
-            清空
-          </Button>
-        </Box>
-      </Tooltip>
-    </Group>
+    <TopbarPill
+      icon={<FileSpreadsheet size={14} strokeWidth={1.75} />}
+      label={isProcess ? '解析中…' : displayName}
+      actionHint="点击选择新文件"
+      loading={isProcess}
+      loadingHint="正在解析工作簿…"
+      onClick={() => void pickFile()}
+      menu={{
+        ariaLabel: '工作簿操作',
+        tooltip: '更多操作',
+        items: [
+          {
+            key: 'close',
+            label: '关闭当前文件',
+            icon: <X size={14} strokeWidth={1.75} />,
+            color: 'red',
+            onClick: clearWorkbook,
+          },
+        ],
+      }}
+    />
   )
 }
-
-export default WorkbookHeaderBar

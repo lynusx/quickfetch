@@ -1,0 +1,56 @@
+.group {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.mainButton {
+  height: 28px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--mantine-color-dimmed);
+  transition:
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.mainButton[data-with-menu='true'] {
+  flex: 1 1 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.mainButtonInner {
+  width: 100%;
+  min-width: 0;
+}
+
+.mainButtonLabel {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.menuTrigger {
+  height: 28px;
+  flex-shrink: 0;
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  color: var(--mantine-color-dimmed);
+  transition:
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.mainButton:not([data-disabled]):where(:hover, :focus-visible),
+.menuTrigger:not([data-disabled]):where(:hover, :focus-visible),
+.menuTrigger[data-expanded] {
+  color: var(--mantine-color-text);
+}
+
+.mainButton:focus-visible,
+.menuTrigger:focus-visible {
+  position: relative;
+  z-index: 1;
+}

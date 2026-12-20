@@ -228,6 +228,7 @@ export const createTaskLifecycle = (
       flushPaused(Date.now())
       paused = false
       stopTicker()
+      releaseWaiters()
 
       status = next
       finishedAt = Date.now()

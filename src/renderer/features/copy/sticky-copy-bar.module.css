@@ -1,0 +1,22 @@
+.card {
+  background-color: var(--app-shell-bg);
+  border: 1px solid var(--mantine-color-default-border);
+}
+
+:global([data-mantine-color-scheme='dark']) .card {
+  background-color: var(--mantine-color-dark-6);
+  border-color: var(--mantine-color-dark-4);
+}
+
+.targetInput {
+  font-family: var(--mantine-font-family-monospace);
+  cursor: pointer;
+}
+
+.targetInput:disabled {
+  cursor: not-allowed;
+}
+
+:global([data-mantine-color-scheme='dark']) .targetInput {
+  --input-bg: var(--mantine-color-dark-7);
+}

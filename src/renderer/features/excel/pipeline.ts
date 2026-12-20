@@ -480,10 +480,15 @@ export const filterRows = (
 export const buildProcessStatBlocks = (
   processes: readonly ProcessMeta[],
   rows: readonly ParsedRow[],
+  selectedProcessSet?: ReadonlySet<string>,
 ): ProcessStatBlock[] => {
   if (processes.length === 0 || rows.length === 0) return []
 
-  return processes.map((proc, procIndex) => {
+  const blocks: ProcessStatBlock[] = []
+
+  processes.forEach((proc, procIndex) => {
+    if (selectedProcessSet && !selectedProcessSet.has(proc.name)) return
+
     const counts = new Map<string, number>()
     let blankCount = 0
 
@@ -504,12 +509,14 @@ export const buildProcessStatBlocks = (
       items.push({ device: BLANK_DEVICE_LABEL, count: blankCount })
     }
 
-    return {
+    blocks.push({
       processName: proc.name,
       items,
       total: rows.length,
-    }
+    })
   })
+
+  return blocks
 }
 
 /** 将单个统计块转为 2 列矩阵：[工序名, 数量] -> 机台行 -> [总计, 总数] */
@@ -639,6 +646,63 @@ export interface PreviewResult {
   nextSelectedProcesses?: string[]
   /** 表格生成失败时带出原因；此时 sheet 为空，可选项仍然有效 */
   error?: unknown
+}
+
+export interface DerivedPreviewInput {
+  parsed: ParsedSheet | null
+  sheetName: string
+  selectedLines: string[]
+  selectedDefects: string[]
+  selectedProcesses: string[]
+  layout?: LayoutConfig
+}
+
+/**
+ * 基于已缓存的 ParsedSheet 同步派生结果表矩阵：
+ * 筛选勾选或切换排布时不再重复执行 parseSheet 扫描原始二维数组。
+ */
+export const deriveExcelPreview = ({
+  parsed,
+  sheetName,
+  selectedLines,
+  selectedDefects,
+  selectedProcesses,
+  layout = DEFAULT_LAYOUT,
+}: DerivedPreviewInput): ExcelSheet => {
+  if (!parsed || parsed.processes.length === 0) {
+    return { ...emptySheet(), name: sheetName }
+  }
+
+  const allProcesses = Array.from(
+    new Set(parsed.processes.map((item) => item.name)),
+  )
+
+  const hasClearedDimension =
+    (parsed.lines.size > 0 && selectedLines.length === 0) ||
+    (parsed.defects.size > 0 && selectedDefects.length === 0) ||
+    (allProcesses.length > 0 && selectedProcesses.length === 0)
+
+  if (hasClearedDimension) {
+    return { ...emptySheet(), name: sheetName }
+  }
+
+  const filteredRows = filterRows(parsed.rows, {
+    selectedLines: isFullSelection(parsed.lines, selectedLines)
+      ? undefined
+      : selectedLines,
+    selectedDefects: isFullSelection(parsed.defects, selectedDefects)
+      ? undefined
+      : selectedDefects,
+  })
+  // 仅对已勾选工序执行统计与排序，保留原始 procIndex 读取 row.devices[procIndex] 以保证下标对齐。
+  const selectedProcessSet = new Set(selectedProcesses)
+  const blocks = buildProcessStatBlocks(
+    parsed.processes,
+    filteredRows,
+    selectedProcessSet,
+  )
+
+  return generateSheetData(blocks, sheetName, layout)
 }
 
 /**

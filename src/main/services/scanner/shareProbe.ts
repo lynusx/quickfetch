@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 
 import { logger } from '../log'
-import { readDirSafe } from './fsx'
+import { DEFAULT_TIMEOUT_MS, readDirSafe } from './fsx'
 import type { DirReadResult, DirReadStatus, ScanFs } from './fsx'
 
 /**
@@ -17,6 +17,8 @@ import type { DirReadResult, DirReadStatus, ScanFs } from './fsx'
  */
 
 export const PROBE_TIMEOUT_MS = 8_000
+/** 共享根已确认可达后，子目录（如含数百日期目录的 Matting）给足标准读取超时，避免大目录被短探测超时误杀 */
+export const PROBE_CHILD_TIMEOUT_MS = DEFAULT_TIMEOUT_MS
 export const RECENT_DAYS = 30
 export const DAY_MS = 86_400_000
 
@@ -51,8 +53,9 @@ export const parseCalendarDate = (
 export const probeSharePath = async (
   path: string,
   read: DirectoryReader = readDirSafe,
+  timeoutMs = PROBE_TIMEOUT_MS,
 ): Promise<DirReadResult> => {
-  const first = await read(path, { timeoutMs: PROBE_TIMEOUT_MS })
+  const first = await read(path, { timeoutMs })
 
   if (first.status !== 'unreachable') return first
 
@@ -66,7 +69,7 @@ export const probeSharePath = async (
 
   await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
 
-  const second = await read(path, { timeoutMs: PROBE_TIMEOUT_MS })
+  const second = await read(path, { timeoutMs })
 
   logger.debug('resolver', 'probe.retry.result', {
     path,
@@ -89,6 +92,8 @@ export interface ShareCandidateInput<Share extends string> {
   parseDate: DateParser
   /** 多个候选的优先级，力禧特不需要，利珀用 */
   order?: number
+  /** 首候选命中任务日期时是否提前短路后续候选（利珀多候选按优先级短路，力禧特双候选保持全探择优） */
+  shortCircuitOnTaskDate?: boolean
   read?: DirectoryReader
 }
 
@@ -136,19 +141,24 @@ export const readShareCandidate = async <Share extends string>(
 ): Promise<ShareCandidate<Share>> => {
   const { host, share, child, read = readDirSafe } = input
 
-  const root = await probeSharePath(join(host, share), read)
+  const root = await probeSharePath(join(host, share), read, PROBE_TIMEOUT_MS)
   const result =
     root.status === 'ok'
-      ? await probeSharePath(join(host, share, child), read)
+      ? await probeSharePath(
+          join(host, share, child),
+          read,
+          PROBE_CHILD_TIMEOUT_MS,
+        )
       : { ...root, dirs: [] as string[] }
 
   return buildCandidate(input, root.status, result)
 }
 
 /**
- * 批量探测同一主机上的多个候选共享：
- * 首轮并行探各候选共享根；若全部 `unreachable`，只对首候选做一次复探以确认
- * 主机是否恢复，仍不可达则直接短路其余候选，避免死机台按候选数成倍放大超时。
+ * 按候选顺序受控探测同一主机上的多个候选共享：
+ * 1. 逐个候选串行探测，不在同一台机上瞬间并发丢出 4 个 SMB 请求冲垮 libuv 线程池；
+ * 2. 若首个候选经过重试后仍为 `unreachable`（主机网络不通），立即短路其余候选，避免死机台成倍放大超时；
+ * 3. 若调用方启用 `shortCircuitOnTaskDate`（如利珀优先级列表），一旦当前高优先级候选已包含本次任务日期，立即采信返回，不再对不存在的备用共享名发无效 SMB 请求。
  */
 export const probeShareCandidates = async <Share extends string>(
   inputs: readonly ShareCandidateInput<Share>[],
@@ -156,113 +166,36 @@ export const probeShareCandidates = async <Share extends string>(
   if (!inputs.length) return []
   if (inputs.length === 1) return [await readShareCandidate(inputs[0])]
 
-  const firstRoots = await Promise.all(
-    inputs.map((input) =>
-      (input.read ?? readDirSafe)(join(input.host, input.share), {
-        timeoutMs: PROBE_TIMEOUT_MS,
-      }),
-    ),
-  )
+  const results: ShareCandidate<Share>[] = []
 
-  // 若同一主机上所有候选首轮都不可达，只复探第一个候选确认主机存活
-  if (firstRoots.every((root) => root.status === 'unreachable')) {
-    const firstInput = inputs[0]
-    const firstPath = join(firstInput.host, firstInput.share)
-    const firstRead = firstInput.read ?? readDirSafe
+  for (let index = 0; index < inputs.length; index += 1) {
+    const input = inputs[index]
+    const candidate = await readShareCandidate(input)
+    results.push(candidate)
 
-    logger.debug('resolver', 'probe.retry', {
-      path: firstPath,
-      status: firstRoots[0].status,
-      code: firstRoots[0].code,
-      elapsedMs: firstRoots[0].elapsedMs,
-      error: firstRoots[0].raw,
-    })
-
-    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
-
-    const retriedFirst = await firstRead(firstPath, {
-      timeoutMs: PROBE_TIMEOUT_MS,
-    })
-
-    logger.debug('resolver', 'probe.retry.result', {
-      path: firstPath,
-      status: retriedFirst.status,
-      code: retriedFirst.code,
-      elapsedMs: retriedFirst.elapsedMs,
-      error: retriedFirst.raw,
-    })
-
-    if (retriedFirst.status === 'unreachable') {
-      return inputs.map((input, index) => {
-        const root = index === 0 ? retriedFirst : firstRoots[index]
-        return buildCandidate(input, root.status, {
-          ...root,
-          dirs: [] as string[],
-        })
-      })
-    }
-
-    // 主机已恢复：首候选直接用复探结果，其余候选正常走单次复探
-    const restRoots = await Promise.all(
-      inputs.slice(1).map((input) =>
-        (input.read ?? readDirSafe)(join(input.host, input.share), {
-          timeoutMs: PROBE_TIMEOUT_MS,
-        }),
-      ),
-    )
-
-    const allRoots = [retriedFirst, ...restRoots]
-    return Promise.all(
-      inputs.map(async (input, index) => {
-        const root = allRoots[index]
-        const read = input.read ?? readDirSafe
-        const result =
-          root.status === 'ok'
-            ? await probeSharePath(
-                join(input.host, input.share, input.child),
-                read,
-              )
-            : { ...root, dirs: [] as string[] }
-        return buildCandidate(input, root.status, result)
-      }),
-    )
-  }
-
-  // 部分候选可达或为非网络错误：各自按原规则完成复探与子目录读取
-  return Promise.all(
-    inputs.map(async (input, index) => {
-      const read = input.read ?? readDirSafe
-      let root = firstRoots[index]
-
-      if (root.status === 'unreachable') {
-        const rootPath = join(input.host, input.share)
-        logger.debug('resolver', 'probe.retry', {
-          path: rootPath,
-          status: root.status,
-          code: root.code,
-          elapsedMs: root.elapsedMs,
-          error: root.raw,
-        })
-        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
-        root = await read(rootPath, { timeoutMs: PROBE_TIMEOUT_MS })
-        logger.debug('resolver', 'probe.retry.result', {
-          path: rootPath,
-          status: root.status,
-          code: root.code,
-          elapsedMs: root.elapsedMs,
-          error: root.raw,
+    // 首候选确认主机网络不可达：其余同主机候选无需再探，直接复制不可达状态
+    if (index === 0 && candidate.rootStatus === 'unreachable') {
+      for (const rest of inputs.slice(1)) {
+        results.push({
+          share: rest.share,
+          order: rest.order ?? 0,
+          status: 'unreachable',
+          rootStatus: 'unreachable',
+          hasTaskDate: false,
+          hasRecentDate: false,
         })
       }
+      break
+    }
 
-      const result =
-        root.status === 'ok'
-          ? await probeSharePath(
-              join(input.host, input.share, input.child),
-              read,
-            )
-          : { ...root, dirs: [] as string[] }
+    if (
+      input.shortCircuitOnTaskDate &&
+      candidate.status === 'ok' &&
+      candidate.hasTaskDate
+    ) {
+      break
+    }
+  }
 
-      return buildCandidate(input, root.status, result)
-    }),
-  )
+  return results
 }

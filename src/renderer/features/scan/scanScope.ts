@@ -12,7 +12,7 @@ import type {
   ScanTaskParams,
 } from '@shared/ipc'
 import {
-  AOI_IMAGE_DIRS,
+  AOI_IMAGE_KIND_LABEL,
   DEFAULT_AOI_IMAGE_KIND,
   elPlantOf,
   PL_LEVELS,
@@ -176,12 +176,12 @@ export const deriveScopeView = (
         slice.selectedMachines.length ? '' : '机台',
         slice.date ? '' : '日期',
         meta.hasSlots && !slice.slots.length ? '时段' : '',
-        meta.requiresLevels && !slice.levels.length ? '等级' : '',
+        meta.requiresLevels && !slice.levels.length ? '缺陷等级' : '',
         slice.types.length
           ? ''
           : typeCatalog.length
-            ? '类型'
-            : '类型（点「编辑」添加）',
+            ? '不良类型'
+            : '不良类型（点「编辑」添加）',
       ].filter(Boolean)
     : []
 
@@ -220,11 +220,11 @@ export const deriveScopeView = (
   }
 
   if (meta.requiresLevels && slice.levels.length > 0) {
-    summarySegments.push(`等级 ${slice.levels.join('/')}`)
+    summarySegments.push(`缺陷等级 ${slice.levels.join('/')}`)
   }
 
   if (meta.hasImageKind) {
-    summarySegments.push(AOI_IMAGE_DIRS[slice.imageKind])
+    summarySegments.push(AOI_IMAGE_KIND_LABEL[slice.imageKind])
   }
 
   if (meta.hasSlots && slice.slots.length > 0) {
@@ -243,7 +243,7 @@ export const deriveScopeView = (
     slice.selectedMachines.length > 0
       ? `机台：${slice.selectedMachines.map((item) => formatMachineKey(category, item)).join('、')}`
       : null,
-    slice.types.length > 0 ? `类型：${slice.types.join('、')}` : null,
+    slice.types.length > 0 ? `不良类型：${slice.types.join('、')}` : null,
   ]
     .filter(Boolean)
     .join('\n')
@@ -266,12 +266,12 @@ export const deriveScopeView = (
     summaryItems.push({ label: '时段', value: slice.slots.join('、') })
   }
   if (meta.requiresLevels && slice.levels.length > 0) {
-    summaryItems.push({ label: '等级', value: slice.levels.join('、') })
+    summaryItems.push({ label: '缺陷等级', value: slice.levels.join('、') })
   }
   if (meta.hasImageKind) {
     summaryItems.push({
       label: '图片类型',
-      value: AOI_IMAGE_DIRS[slice.imageKind],
+      value: AOI_IMAGE_KIND_LABEL[slice.imageKind],
     })
   }
   if (machineDisplayNames.length > 0) {
@@ -281,7 +281,7 @@ export const deriveScopeView = (
     })
   }
   if (slice.types.length > 0) {
-    summaryItems.push({ label: '类型', value: slice.types.join('、') })
+    summaryItems.push({ label: '不良类型', value: slice.types.join('、') })
   }
 
   return {
@@ -365,6 +365,7 @@ export const createScanScope = (
 
   let dateSeeded = false
   let levelsSeeded = false
+  let typesHydrated = false
 
   const store = create<ScanScopeState>()(
     devtools(
@@ -469,8 +470,16 @@ export const createScanScope = (
     }
 
     if (settings !== null) {
-      const catalog = settings.categories[category].typeCatalog
-      const aliveTypes = cur.types.filter((type) => catalog.includes(type))
+      const catalogSet = new Set(settings.categories[category].typeCatalog)
+      let baseTypes = cur.types
+      if (!typesHydrated) {
+        typesHydrated = true
+        const saved = settings.preferences.scanSelectedTypes[category]
+        if (baseTypes.length === 0 && saved && saved.length > 0) {
+          baseTypes = saved
+        }
+      }
+      const aliveTypes = baseTypes.filter((type) => catalogSet.has(type))
       if (!sameList(aliveTypes, cur.types)) {
         patch.types = aliveTypes
       }
@@ -525,6 +534,7 @@ export const createScanScope = (
     restore: (item, settings) => {
       dateSeeded = true
       levelsSeeded = true
+      typesHydrated = true
 
       const cur = store.getState()
       const {
@@ -551,8 +561,8 @@ export const createScanScope = (
 
       let nextTypes = [...types]
       if (settings !== null) {
-        const catalog = settings.categories[category].typeCatalog
-        nextTypes = nextTypes.filter((type) => catalog.includes(type))
+        const catalogSet = new Set(settings.categories[category].typeCatalog)
+        nextTypes = nextTypes.filter((type) => catalogSet.has(type))
 
         const allowed = new Set(
           activeMachinesOf(category, settings).map((machine) => machine.key),
@@ -585,7 +595,8 @@ export const createScanScope = (
         return
       }
 
-      const added = unique.filter((slot) => !cur.slots.includes(slot))
+      const curSlotSet = new Set(cur.slots)
+      const added = unique.filter((slot) => !curSlotSet.has(slot))
       const crossShiftSlot =
         cur.slots.length === 0
           ? unique[0]
@@ -625,20 +636,26 @@ export const createScanScope = (
         levels: cur.levels.length === PL_LEVELS.length ? [] : [...PL_LEVELS],
       })
     },
-    setTypes: (types) => store.setState({ types }),
+    setTypes: (types) => {
+      typesHydrated = true
+      store.setState({ types })
+    },
     toggleAllTypes: (catalog) => {
+      typesHydrated = true
       const cur = store.getState()
       store.setState({
         types: cur.types.length === catalog.length ? [] : [...catalog],
       })
     },
     addSelectedType: (type) => {
+      typesHydrated = true
       const cur = store.getState()
       if (!cur.types.includes(type)) {
         store.setState({ types: [...cur.types, type] })
       }
     },
     removeSelectedType: (type) => {
+      typesHydrated = true
       const cur = store.getState()
       if (cur.types.includes(type)) {
         store.setState({ types: cur.types.filter((item) => item !== type) })
@@ -654,7 +671,8 @@ export const createScanScope = (
         return
       }
 
-      const added = unique.filter((key) => !cur.selectedMachines.includes(key))
+      const curSelectedSet = new Set(cur.selectedMachines)
+      const added = unique.filter((key) => !curSelectedSet.has(key))
       const crossPlantKey =
         cur.selectedMachines.length === 0
           ? unique[0]
@@ -686,14 +704,15 @@ export const createScanScope = (
         .filter((item) => !isLxMachine(item.name))
         .map((item) => item.key)
 
+      const curSelectedSet = new Set(cur.selectedMachines)
       const isSamePlant = cur.plant === targetPlant
       const hasSelectedInGroup = groupMachines.some((item) =>
-        cur.selectedMachines.includes(item.key),
+        curSelectedSet.has(item.key),
       )
       const allNonLxSelected =
         isSamePlant &&
         (nonLxKeys.length > 0
-          ? nonLxKeys.every((key) => cur.selectedMachines.includes(key))
+          ? nonLxKeys.every((key) => curSelectedSet.has(key))
           : hasSelectedInGroup)
 
       if (!effectiveSide || !isSamePlant) {
@@ -770,12 +789,15 @@ const createPersistedScope = (category: ScanCategory): ScanScope => {
     hydrated = true
     if (touchedByUser) return
 
-    const saved = settings.preferences.scanSelectedTypes[category]
-    if (!saved || saved.length === 0) return
-
     hydrating = true
     try {
-      scope.setTypes(saved)
+      const catalogSet = new Set(settings.categories[category].typeCatalog)
+      const saved = (
+        settings.preferences.scanSelectedTypes[category] ?? []
+      ).filter((type) => catalogSet.has(type))
+      if (saved.length > 0) {
+        scope.setTypes(saved)
+      }
     } finally {
       hydrating = false
     }

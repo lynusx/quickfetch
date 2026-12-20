@@ -1,5 +1,4 @@
 import { useMemo } from 'react'
-import { SunMoon } from 'lucide-react'
 import { Box, Pill, Tooltip, TreeSelect } from '@mantine/core'
 import type { TreeNodeData, TreeSelectRenderNodePayload } from '@mantine/core'
 
@@ -156,11 +155,7 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
       : `0/${activeShiftTotal}`
 
   return (
-    <Field
-      label="班次"
-      icon={<SunMoon size={15} strokeWidth={1.75} />}
-      count={countText}
-    >
+    <Field label="班次 / 时段" count={countText}>
       <Tooltip
         label={slots.join('、')}
         disabled={!hasOverflow}
@@ -189,7 +184,7 @@ const ShiftSlotPicker = ({ category }: ShiftSlotPickerProps) => {
               <Pill className={treeSelectClasses.treePill}>{node.label}</Pill>
             )}
             renderNode={renderNode}
-            placeholder={!hasValue ? '选择班次与时段，支持搜索' : undefined}
+            placeholder={!hasValue ? '选择班次与时段' : undefined}
             nothingFoundMessage="没有匹配的班次或时段"
             chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
             aria-label="选择班次与时段"

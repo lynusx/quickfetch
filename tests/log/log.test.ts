@@ -229,9 +229,10 @@ describe('日志运行时与清理', () => {
 
     assert.deepEqual(summarizeIpcResult('pickExcel', null), { cancelled: true })
     assert.deepEqual(
-      summarizeIpcResult('readExcel', {
-        sheets: [{ name: 'S1' }, { name: 'S2' }],
-      }),
+      summarizeIpcResult('readExcel', [
+        { name: 'S1', data: [], rowCount: 0, colCount: 0 },
+        { name: 'S2', data: [], rowCount: 0, colCount: 0 },
+      ]),
       { sheetCount: 2 },
     )
   })
@@ -239,8 +240,8 @@ describe('日志运行时与清理', () => {
 
 describe('日志 IPC 摘要与设置归一化', () => {
   it('log: IPC 参数摘要不输出大字节/大数组', async () => {
-    const excel = summarizeIpcArgs('saveExcel', [
-      { defaultName: 'a.xlsx', data: new Uint8Array(1024 * 1024) },
+    const excel = summarizeIpcArgs('readExcel', [
+      { data: new Uint8Array(1024 * 1024) },
     ])
     assert.equal(excel.dataBytes, 1024 * 1024)
     assert.ok(JSON.stringify(excel).length < 500)
@@ -270,7 +271,13 @@ describe('日志 IPC 摘要与设置归一化', () => {
 
     const circular: Record<string, unknown> = {}
     circular.self = circular
-    assert.doesNotThrow(() => summarizeIpcArgs('setTypeCatalog', [circular]))
+    assert.doesNotThrow(() =>
+      summarizeIpcArgs('setTypeCatalog', [
+        'el',
+        [],
+        circular as Record<string, string>,
+      ]),
+    )
   })
 
   it('settings: debugLogEnabled 只认严格布尔值', async () => {
@@ -390,5 +397,34 @@ describe('日志 IPC 摘要与设置归一化', () => {
         else process.env[k] = saved[k]
       }
     }
+  })
+
+  it('IPC 强类型日志摘要: saveExcel 与 previewCopyPlan 返回值字段与 ElectronAPI 契约对齐', async () => {
+    const { summarizeIpcArgs, summarizeIpcResult } =
+      await import('../../src/main/ipc/log-summary')
+
+    assert.deepEqual(
+      summarizeIpcArgs('saveExcel', [
+        { defaultName: 'out.xlsx', rows: [['A', 1]], sheetName: '结果' },
+      ]),
+      { defaultName: 'out.xlsx', rowCount: 1, sheetName: '结果' },
+    )
+    assert.deepEqual(summarizeIpcResult('saveExcel', 'D:\\out.xlsx'), {
+      saved: true,
+      filePath: 'D:\\out.xlsx',
+    })
+    assert.deepEqual(summarizeIpcResult('saveExcel', null), { saved: false })
+    assert.deepEqual(
+      summarizeIpcResult('previewCopyPlan', {
+        machines: ['A'],
+        total: 20,
+        perMachine: [{ machine: 'A', images: 20 }],
+        folders: [],
+        conflicts: 0,
+        totalBytes: 369_394,
+        sizeUnknown: 0,
+      }),
+      { total: 20, totalBytes: 369_394, sizeUnknown: 0 },
+    )
   })
 })

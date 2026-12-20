@@ -19,7 +19,7 @@ src/
 │   │   ├── settings/     # 配置管理与环境变量覆盖持久化（userData/settings.json）
 │   │   ├── storage/      # 存储空间占用统计与重启启动期无锁清理（见 ADR-0005）
 │   │   └── update/       # 自动更新（electron-updater 接线、状态机、安装前任务闸门）
-│   └── utils/            # 通用工具（自适应并发采样、并发闸门、原子写、UNC 路径规范化）
+│   └── utils/            # 通用工具（自适应并发采样、并发闸门、原子写、通用文件归档 recordArchive、UNC 路径规范化）
 ├── preload/index.ts      # contextBridge 暴露 window.electronAPI
 ├── shared/               # 主进程 ↔ preload ↔ 渲染层共用的类型契约与常量
 │                         # （ipc.ts、excelExport.ts、imageExtensions.ts、historyLimit.ts、networkHint.ts、scanCategories.ts）
@@ -35,7 +35,7 @@ src/
     │   ├── scan/         # 图片扫描（EL / 力禧特EL / 利珀PL / 森标 AOI 页面、组件与状态）
     │   ├── copy/         # 复制管理（复制面板、任务控制与状态）
     │   ├── history/      # 历史记录（面板与状态）
-    │   ├── excel/        # Excel 解析（上传、解析、筛选、表格与状态）
+    │   ├── excel/        # Excel 解析（上传、解析、筛选、表格与统一会话 excelSessionStore）
     │   ├── update/       # 自动更新（设置分区、侧边栏标记、状态同步）
     │   └── settings/     # 应用设置（设置页与偏好状态）
     ├── components/       # 全局跨模块组件（kebab-case 目录 + 同名组件与 CSS Modules）
@@ -43,9 +43,12 @@ src/
     │   ├── confirm-modal/
     │   ├── field/
     │   ├── help-tip/
-    │   ├── page-shell/   # 统一页面滚动容器与页头骨架
+    │   ├── history-drawer/ # 扫描历史与 Excel 解析历史共用的右侧抽屉原语
+    │   ├── page-shell/   # 统一页面滚动容器、页头 Portal 注入与全宽分割带
     │   ├── panel/
     │   ├── summary-hover-card/
+    │   ├── topbar-action-button/
+    │   ├── topbar-pill/
     │   └── tree-select/
     ├── hooks/            # 全局 UI 辅助 Hook（useToast）
     ├── lib/              # 外观/缩放/密度 Hook（appearance.ts）与 cn()（utils.ts）
@@ -72,11 +75,12 @@ tests/                    # Vitest 逻辑级回归测试（按功能域组织，
 
 - **文件系统隔离**：渲染层不做任何文件系统操作，全部经 `window.electronAPI` 走 IPC，由主进程使用 `node:fs` 执行。
 - **配置单一真相**：配置（入口目录、机台列表、偏好）只有主进程一份，落盘在 `userData/settings.json`；渲染层只持有镜像。
-- **全量结果留主进程**：扫描结果全量留在主进程，按 `taskId` 引用；渲染层只接收统计与前 200 条预览，复制时传 `taskId` 让主进程取全量，避免上万条路径在 IPC 上来回搬运。
+- **全量结果留主进程与归档拆分**：扫描结果全量留在主进程，按 `taskId` 引用；渲染层只接收统计与前 200 条预览，复制时传 `taskId` 让主进程取全量，避免上万条路径在 IPC 上来回搬运。扫描历史与 Excel 解析历史共用 `src/main/utils/recordArchive.ts` 归档内核，采用不可变详情主体 + 轻量可变 `.summary.json` sidecar（详见 [ADR-0006](./adr/0006-immutable-history-payload-with-mutable-sidecar.md)）。
+- **IPC 摘要与网络守卫收口**：`src/main/ipc/log-summary.ts` 直接绑定 `ElectronAPI` 编译期穷举；渲染层品类动作的网络前置校验统一收口在 `src/renderer/features/scan/networkGuardStore.ts` 的 `guardCategoryAction`（遵循 [ADR-0001](./adr/0001-network-precheck-guard.md)）。
 - **模块格式**：主进程与 preload 打包为 CommonJS（`.cjs`），渲染层为 ESM；仓库本身是 `"type": "module"`。
 - **路由模式**：使用 `HashRouter`（生产环境通过 `file://` 加载，history 路由会 404）。
 - **路径别名**：渲染层配置 `@/*` → `src/renderer/*` 与 `@shared/*` → `src/shared/*`（`tsconfig.app.json` 与 `electron.vite.config.ts` 同步配置）；主进程与 preload 使用相对路径导入。
-- **Excel 解析纯逻辑与样本夹具**：Excel 表头识别、筛选与工序块排布全部收拢在纯函数模块 `src/renderer/features/excel/pipeline.ts`，按「双行表头 → 标准单行表头 → 无名工序单行表头」顺序识别；`docs/samples/excel/` 存放三类真实样本文件，同时作为 Vitest 回归测试夹具。`.xlsx` 读取与带样式导出均由主进程 `src/main/services/excel/` 使用 `exceljs` 完成，渲染层不引入 Excel 依赖（详见 [ADR-0002](./adr/0002-exceljs-in-main-for-excel-io.md)）。
+- **Excel 解析纯逻辑与样本夹具**：Excel 表头识别、筛选、预览派生（`deriveExcelPreview`）与工序块排布全部收拢在纯函数模块 `src/renderer/features/excel/pipeline.ts`，渲染层状态统一由 `src/renderer/features/excel/stores/excelSessionStore.ts` 维护；按「双行表头 → 标准单行表头 → 无名工序单行表头」顺序识别，`docs/samples/excel/` 存放三类真实样本文件，同时作为 Vitest 回归测试夹具。`.xlsx` 读取与带样式导出均由主进程 `src/main/services/excel/` 使用 `exceljs` 完成，渲染层不引入 Excel 依赖（详见 [ADR-0002](./adr/0002-exceljs-in-main-for-excel-io.md)）。
 - **回归测试**：统一使用 Vitest + Electron alias stub 运行逻辑级回归测试（`pnpm verify`），详见 [ADR-0003](./adr/0003-vitest-with-electron-stub.md)。
 
 ## 并发与资源硬约束
@@ -94,8 +98,9 @@ tests/                    # Vitest 逻辑级回归测试（按功能域组织，
   - 支持在设置页切换「明暗外观」（跟随系统 / 浅色 / 深色）、「界面密度」（通过 `:root[data-density='compact']` 调整间距变量）与「界面缩放」（`--app-zoom` 反向补偿顶带高度）。
 - **样式组织**：全局令牌与工具类放在 `src/renderer/index.css`，组件和布局样式采用 CSS Modules（`*.module.css`）与组件同目录存放，kebab-case 命名；不引入 Tailwind 或其它组件库。
 - **窗口顶带与布局**：
-  - 窗口顶部 40 DIP 为系统控件与拖拽区（`--app-topbar-height: calc(40px / var(--app-zoom))`），Modal / Drawer / 全屏 Dropzone 遮罩统一从顶带下沿开始，避免遮挡窗口控制按钮。
-  - 外壳（顶栏、侧边栏、页头）使用 `--app-shell-bg`，内容区画布使用 `--app-content-bg`。
-  - 新增页面统一使用 `components/page-shell` 承载骨架与滚动区。
+  - 窗口顶部 44 DIP 为一体化顶栏（`WINDOW_CHROME_HEIGHT = 44`，顶栏高度 `--app-topbar-height: calc(44px / var(--app-zoom))` 与右侧纯图标操作按钮 `TopbarActionButton` 36×32 DIP 按 `--app-zoom` 反向补偿以对齐原生窗口控制按钮，其余标题/BrandMark/中段胶囊 `TopbarPill` 跟随界面缩放），采用三段式网格布局（左 64px 槽位 `BrandMark` + 页面标题与状态徽标 / 中段相对窗口居中的 `TopbarPill` 胶囊触发器 / 右段 `TopbarActionButton` 纯图标操作 + 右列内置 Windows 原生控制按钮避让区）；`PageShell` 通过 `createPortal` 将 `title / help / badge / center / actions` 注入顶栏槽位。
+  - 弹层遮罩（Modal / Drawer / 全屏 Dropzone）统一从顶栏下沿开始，打开期间通过 CSS `:has()` 锁定顶栏交互控件（纯 Drawer 时仅豁免当前处于展开态的 `drawerToggle` 抽屉切换按钮）。
+  - 色层遵循「外壳沉底、内容浮起」：外壳（顶栏、侧边栏、底部与右侧外边距及主进程窗口启动底色）使用 `--app-shell-bg`（浅 `#f4f5f7` / 深 `dark-8 #1f1f1f`），`AppLayout` 常驻的右侧 4 圆角悬浮内容大卡使用 `--app-content-bg`（浅 `#ffffff` / 深 `dark-7 #242424`）。
+  - 新增页面统一使用 `components/page-shell` 承载默认 `py="md" px="md"` 内边距、滚动区与全宽 `<PageSectionDivider />`；跨页切换时正文在滚动区外层裁剪视口由 React 19.3 非具名 `<ViewTransition enter="page-fade" exit="page-fade">` 接管，顶栏动态槽位使用轻量 CSS 淡入（`app-fade-enter`），明暗主题切换通过 `theme-switch` 过渡类型隔离。
 - **图标与提示**：图标统一使用 `lucide-react`，全局轻提示通过 `@mantine/notifications`（封装在 `hooks/useToast.ts`），设置项说明统一放在名称旁的 `components/help-tip`。
 - **品牌资源**：Windows 图标取 `build/icon.ico`（16–256 多尺寸）；标志源文件、配色版本（靛蓝 / 墨黑）与使用规范见 [`brand/brand-guidelines.md`](../brand/brand-guidelines.md)。

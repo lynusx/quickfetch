@@ -80,9 +80,11 @@ export const pickableMachinesFromSettings = (
   return settings.categories[category].machines
 }
 
+const zhNumericCollator = new Intl.Collator('zh-CN', { numeric: true })
+
 /** 机台名按自然序升序：7A 排在 10A 之前，跟现场习惯一致 */
 export const compareNatural = (a: string, b: string): number =>
-  a.localeCompare(b, 'zh-CN', { numeric: true })
+  zhNumericCollator.compare(a, b)
 
 /** 是否为 LX 类机台（如 A-LXJC-01、LX2）；自动默认选中与全选时均排除、排序置后，仅手动勾选 */
 export const isLxMachine = (name: string): boolean => /lx/i.test(name)

@@ -12,9 +12,7 @@ interface HistoryRenameInputProps {
 }
 
 /**
- * 历史抽屉行内重命名输入框（扫描历史与 Excel 解析历史共用）。
- *
- * 自动聚焦并全选；Enter 或失焦提交，Esc 取消；兼容中文输入法回车选词。
+ * 历史抽屉行内重命名输入框（自动聚焦全选；Enter/失焦提交，Esc 取消，兼容中文输入法）。
  */
 export const HistoryRenameInput = ({
   initialValue,

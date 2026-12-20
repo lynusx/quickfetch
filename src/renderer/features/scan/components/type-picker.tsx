@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Layers, Pencil, Plus } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import {
   ActionIcon,
   Autocomplete,
@@ -27,14 +27,13 @@ import {
   useTreeSelectCapacity,
   useTreeSelectState,
 } from '@/components/tree-select'
-import { useSettingsStore } from '@/features/settings'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import type { ScanCategory } from '@shared/ipc'
 import { SCAN_CATEGORY_META } from '@shared/scanCategories'
 
 import { scanScopeOf } from '../scanScope'
 import classes from '../scan.module.css'
 
-const ALL_TYPES_NODE = 'group:all-types'
 const TYPE_GROUP_PREFIX = 'type-group:'
 const EMPTY_CATALOG: string[] = []
 const EMPTY_TYPE_GROUPS: Record<string, string> = {}
@@ -53,10 +52,10 @@ interface TypePickerProps {
 }
 
 /**
- * Type Picker（类型 TreeSelect 选择器）。
+ * Type Picker（不良类型 TreeSelect 选择器）。
  *
- * - 顶层「全部类型」父节点下挂各分组节点（可展开、整组勾选）与未分组类型（视为单独分组）
- * - 右上角保留编辑图标按钮，弹窗维护类型清单与可选分组
+ * - 一级节点直接平铺各自定义分组节点（可展开、整组勾选）与未分组不良类型
+ * - 右上角保留编辑图标按钮，弹窗维护不良类型清单与可选分组
  */
 const TypePicker = ({ category }: TypePickerProps) => {
   const scope = scanScopeOf(category)
@@ -137,30 +136,21 @@ const TypePicker = ({ category }: TypePickerProps) => {
       }
     }
 
-    const data: TreeNodeData[] =
-      catalog.length === 0
-        ? []
-        : [
-            {
-              value: ALL_TYPES_NODE,
-              label: '全部类型',
-              children: topEntries.map((entry) =>
-                entry.kind === 'group'
-                  ? {
-                      value: entry.bucket.nodeValue,
-                      label: entry.bucket.name,
-                      children: entry.bucket.types.map((type) => ({
-                        value: type,
-                        label: type,
-                      })),
-                    }
-                  : {
-                      value: entry.type,
-                      label: entry.type,
-                    },
-              ),
-            },
-          ]
+    const data: TreeNodeData[] = topEntries.map((entry) =>
+      entry.kind === 'group'
+        ? {
+            value: entry.bucket.nodeValue,
+            label: entry.bucket.name,
+            children: entry.bucket.types.map((type) => ({
+              value: type,
+              label: type,
+            })),
+          }
+        : {
+            value: entry.type,
+            label: entry.type,
+          },
+    )
 
     return {
       treeData: data,
@@ -177,7 +167,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
       return
     }
 
-    const nextExpanded = [ALL_TYPES_NODE]
+    const nextExpanded: string[] = []
 
     for (const group of namedGroups) {
       if (group.types.some((type) => selectedSet.has(type))) {
@@ -251,28 +241,6 @@ const TypePicker = ({ category }: TypePickerProps) => {
     checked,
     expand,
   }: TreeSelectRenderNodePayload) => {
-    if (node.value === ALL_TYPES_NODE) {
-      const selectedCount = catalog.filter((type) =>
-        selectedSet.has(type),
-      ).length
-      const allSelected = catalog.length > 0 && selectedCount === catalog.length
-      const isIndeterminate = selectedCount > 0 && !allSelected
-
-      return (
-        <TreeGroupRow
-          label={node.label}
-          expanded={expanded}
-          hasChildren={hasChildren}
-          checked={allSelected}
-          indeterminate={isIndeterminate}
-          selectedCount={selectedCount}
-          totalCount={catalog.length}
-          onExpand={expand}
-          onToggleGroup={() => scope.toggleAllTypes(catalog)}
-        />
-      )
-    }
-
     const groupBucket = groupMetaMap.get(node.value)
     if (groupBucket) {
       const selectedInGroup = groupBucket.types.filter((type) =>
@@ -337,17 +305,16 @@ const TypePicker = ({ category }: TypePickerProps) => {
   return (
     <>
       <Field
-        label="类型"
-        icon={<Layers size={15} strokeWidth={1.75} />}
+        label="不良类型"
         count={`${selectedTypes.length}/${catalog.length}`}
         actions={
-          <Tooltip label="编辑类型">
+          <Tooltip label="编辑不良类型">
             <ActionIcon
               type="button"
               variant="light"
               color="gray"
               size="md"
-              aria-label="编辑类型"
+              aria-label="编辑不良类型"
               onClick={openEditModal}
             >
               <Pencil size={14} strokeWidth={1.75} />
@@ -386,17 +353,17 @@ const TypePicker = ({ category }: TypePickerProps) => {
               placeholder={
                 !hasValue
                   ? catalog.length > 0
-                    ? '选择类型，支持搜索'
+                    ? '选择不良类型'
                     : `点右上角添加（如 ${meta.typeExample}）`
                   : undefined
               }
               nothingFoundMessage={
                 catalog.length > 0
-                  ? '没有匹配的类型'
-                  : '还没有类型，点右上角编辑添加'
+                  ? '没有匹配的不良类型'
+                  : '还没有不良类型，点右上角编辑添加'
               }
               chevronAriaLabels={{ expand: '展开', collapse: '收起' }}
-              aria-label="选择类型"
+              aria-label="选择不良类型"
             />
           </Box>
         </Tooltip>
@@ -408,10 +375,10 @@ const TypePicker = ({ category }: TypePickerProps) => {
         title={
           <Group gap="xs" wrap="nowrap">
             <Text fw={600} fz="md">
-              编辑类型
+              编辑不良类型
             </Text>
-            <HelpTip title="编辑类型">
-              类型名需与目录名完全一致；分组仅用于筛选归类，留空视为独立分组，点击已有类型可调整分组。
+            <HelpTip title="编辑不良类型">
+              名称需与目录名完全一致；分组仅用于筛选归类，留空为未分组，点击已有项可调整分组。
             </HelpTip>
           </Group>
         }
@@ -436,7 +403,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
                 <Stack gap={4}>
                   {namedGroups.length > 0 ? (
                     <Text fz="xs" fw={500} c="dimmed">
-                      独立分组
+                      未分组
                     </Text>
                   ) : null}
                   <Pill.Group gap="xs">
@@ -447,7 +414,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
             </Stack>
           ) : (
             <Text fz="sm" c="dimmed">
-              还没有类型，在下面输入后回车添加
+              还没有不良类型，在下面输入后回车添加
             </Text>
           )}
         </Box>
@@ -464,7 +431,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
                   autoFocus
                   size="xs"
                   style={{ flex: 1 }}
-                  placeholder="输入或选择分组，留空为独立分组"
+                  placeholder="输入或选择分组，留空为未分组"
                   aria-label={`调整 ${editingType} 的分组`}
                   data={existingGroups}
                   value={editingGroup}
@@ -539,7 +506,7 @@ const TypePicker = ({ category }: TypePickerProps) => {
               type="button"
               size="input-sm"
               variant="light"
-              aria-label="添加类型"
+              aria-label="添加不良类型"
               disabled={!trimmedNewType || isDuplicateType}
               onClick={handleAddType}
             >
@@ -548,21 +515,10 @@ const TypePicker = ({ category }: TypePickerProps) => {
           </Group>
           {isDuplicateType ? (
             <Text fz="xs" c="yellow">
-              该类型已存在
+              该不良类型已存在
             </Text>
           ) : null}
         </Stack>
-
-        <Group justify="flex-end" mt="md">
-          <Button
-            type="button"
-            variant="light"
-            color="gray"
-            onClick={closeEditModal}
-          >
-            关闭
-          </Button>
-        </Group>
       </Modal>
     </>
   )

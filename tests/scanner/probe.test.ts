@@ -655,10 +655,64 @@ describe('resolver read seam', () => {
 
     assert.equal(resolved.ok, false)
     assert.equal(resolved.unreachable, 'share')
+    assert.equal(resolved.missingName, 'A-01-B')
     assert.deepEqual(persisted, [''])
 
     const probed = await probeLxtShare(host, '20261209', reader)
     assert.equal(probed, '')
+  })
+
+  it('PL: 日期下层机台名支持 1C ↔ 01C 双向补零兜底，不膨胀笛卡尔积', async () => {
+    const { ScanTaskRunner } =
+      await import('../../src/main/services/scanner/task')
+    const root = await makeTempDir('qf-pl-zero-pad-')
+
+    const leaf = join(
+      root,
+      'm1',
+      'pl-1c',
+      'Matting',
+      '2026.12.10',
+      '01C',
+      '夜班',
+      '20',
+      'Fail',
+      'A',
+      '脏污',
+    )
+    await mkdirP(leaf, { recursive: true })
+    await writeFile(join(leaf, 'a.jpg'), 'img')
+
+    const runner = new ScanTaskRunner(
+      {
+        category: 'pl',
+        machines: ['西区/1C'],
+        date: '20261210',
+        shift: '夜班',
+        slots: ['20'],
+        levels: ['A'],
+        types: ['脏污'],
+      },
+      {
+        category: 'pl',
+        resolver: createPlResolver({
+          hosts: new Map([['西区/1C', join(root, 'm1')]]),
+          shares: new Map([['西区/1C', 'pl-1c']]),
+          date: '20261210',
+          onShare: () => undefined,
+        }),
+        load: { readConcurrency: 2, machineBatchSize: 2 },
+      },
+      () => undefined,
+    )
+
+    runner.start()
+    await runner.waitSettled()
+
+    const snap = runner.snapshot()
+    assert.equal(snap.branches[0].status, 'hit')
+    assert.equal(snap.branches[0].images, 1)
+    assert.equal(snap.progress.dirsScanned, 1)
   })
 
   it('resolver: PL 已有候选共享根可读（Matting 超时）时，不因其他不存在候选的 unreadable 误判为 auth', async () => {
@@ -688,5 +742,88 @@ describe('resolver read seam', () => {
 
     const probed = await probePlShare(host, '3A', '东区', '20261209', reader)
     assert.equal(probed, null)
+  })
+
+  it('resolver: 某候选共享根可读但另一候选根超时时，不落盘 share: ""', async () => {
+    const host = '\\\\10.0.0.8'
+    const persisted: Array<string | null> = []
+
+    const reader = async (path: string) => {
+      const p = asPosix(path).replace(/\/+$/, '')
+      if (p.endsWith('/el')) return result('ok', ['other'])
+      if (p.endsWith('/el/A-01-B')) return result('missing')
+      if (p.endsWith('/SaveImages')) return result('unreachable')
+      return result('unreachable')
+    }
+
+    const resolver = createLxtResolver({
+      hosts: new Map([['东区/3A', host]]),
+      shares: new Map<string, ShareState<LxtShare>>([['东区/3A', null]]),
+      date: '20261210',
+      onShare: (_machine, share) => persisted.push(share),
+      read: reader,
+    })
+
+    const resolved = await resolver.resolve('东区/3A')
+    assert.equal(resolved.ok, false)
+    assert.equal(resolved.unreachable, 'network')
+    assert.deepEqual(persisted, [], '另一候选根超时时不得把 share 永久写成空串')
+  })
+
+  it('resolver: EL 未规范化 entryRoot（含重复/尾随斜杠）不截断机台名', async () => {
+    const { createElResolver } =
+      await import('../../src/main/services/scanner/resolver')
+    const root = '/tmp/el-share//DC//'
+    const resolver = createElResolver(root, 'EL')
+    const segs = resolver.segments(
+      'A03-B',
+      '/tmp/el-share/DC/A03-B/EL/20261210/白班/19/NG_脏污_B',
+    )
+    assert.equal(segs[0], 'A03-B')
+    assert.equal(segs[1], 'EL')
+  })
+
+  it('resolver: PL 顺序探测命中本次日期即短路，且首候选不可达时立即短路剩余候选', async () => {
+    const hitCalls: string[] = []
+    const hitResolver = createPlResolver({
+      hosts: new Map([['东区/1B', '\\\\10.108.9.133']]),
+      shares: new Map<string, ShareState>([['东区/1B', null]]),
+      date: '20261212',
+      onShare: () => undefined,
+      read: async (path) => {
+        hitCalls.push(asPosix(path))
+        return path.endsWith('Matting')
+          ? result('ok', ['2026.12.12'])
+          : result('ok')
+      },
+    })
+
+    const hitRes = await hitResolver.resolve('东区/1B')
+    assert.equal(hitRes.ok, true)
+    assert.equal(
+      hitCalls.length,
+      2,
+      '首候选 pl-1b 命中本次日期后不应继续探测 pl-01b / 东区pl-1b 等冗余候选',
+    )
+
+    const offlineCalls: string[] = []
+    const offlineResolver = createPlResolver({
+      hosts: new Map([['东区/1A', '\\\\10.108.9.131']]),
+      shares: new Map<string, ShareState>([['东区/1A', null]]),
+      date: '20261212',
+      onShare: () => undefined,
+      read: async (path) => {
+        offlineCalls.push(asPosix(path))
+        return result('unreachable')
+      },
+    })
+
+    const offlineRes = await offlineResolver.resolve('东区/1A')
+    assert.equal(offlineRes.ok, false)
+    assert.equal(offlineRes.unreachable, 'network')
+    assert.ok(
+      offlineCalls.every((p) => p.includes('/pl-1a')),
+      `首候选主机不可达时应短路，实际调用: ${offlineCalls.join(', ')}`,
+    )
   })
 })

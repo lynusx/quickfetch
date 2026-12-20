@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import {
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -15,7 +16,10 @@ import type {
   StorageUsage,
 } from '../../../shared/ipc'
 import { resolveSessionDataDir } from '../../utils/runtimePaths'
+import { getExcelHistoryStore } from '../excel'
 import { logger } from '../log'
+import { flushScanPersistence } from '../scanner/registry'
+import { flushSettingsWrites } from '../settings'
 import { getUpdateState, isInstallingUpdate } from '../update'
 import { getTaskBlock } from '../update/taskGate'
 
@@ -23,7 +27,7 @@ import { getTaskBlock } from '../update/taskGate'
  * 存储空间统计与重启无锁清理（见 ADR-0005）。
  *
  * - 清理缓存：Chromium 各类缓存 + electron-updater 下载缓存 + 残留 `.tmp`；
- *   明确保留 `Local Storage`（保存扫描页已选不良类型）、`settings.json`、`history/`、`logs/`。
+ *   明确保留 `Local Storage`、`settings.json`、`history/`、`logs/`（应用偏好与已选不良类型均已统一持久化在 `settings.json`）。
  * - 清空数据：连同 `userData` 与整个 `sessionData`、`updaterCache` 一并删除，恢复初始态。
  */
 
@@ -67,12 +71,10 @@ export const resolveUpdaterCacheDir = (): string => {
 }
 
 export const resolveStorageDirs = (): StorageDirs => {
-  let sessionDataDir: string
-  try {
-    sessionDataDir = app.getPath('sessionData')
-  } catch {
-    sessionDataDir = resolveSessionDataDir()
-  }
+  const customUserDataDir = process.env['QUICKFETCH_USER_DATA_DIR']?.trim()
+  const sessionDataDir = customUserDataDir
+    ? join(customUserDataDir, 'chromium')
+    : resolveSessionDataDir()
 
   return {
     userDataDir: app.getPath('userData'),
@@ -113,39 +115,64 @@ const measureTempFilesInDir = async (dir: string): Promise<number> => {
   }
 }
 
+const CHROMIUM_CACHE_SET = new Set<string>(CHROMIUM_CACHE_ENTRIES)
+
+/** 单遍遍历 sessionDataDir：把 Chromium 缓存目录与其余运行态目录一次分流，避免重复遍历数千缓存文件 */
+const measureSessionDataSplit = async (
+  sessionDataDir: string,
+): Promise<{ chromiumCacheBytes: number; sessionDataBytes: number }> => {
+  try {
+    const entries = await readdir(sessionDataDir, { withFileTypes: true })
+    let chromiumCacheBytes = 0
+    let otherBytes = 0
+
+    await Promise.all(
+      entries.map(async (entry) => {
+        const bytes = await measurePathBytes(join(sessionDataDir, entry.name))
+        if (CHROMIUM_CACHE_SET.has(entry.name)) {
+          chromiumCacheBytes += bytes
+        } else {
+          otherBytes += bytes
+        }
+      }),
+    )
+
+    return {
+      chromiumCacheBytes,
+      sessionDataBytes: chromiumCacheBytes + otherBytes,
+    }
+  } catch {
+    return { chromiumCacheBytes: 0, sessionDataBytes: 0 }
+  }
+}
+
 export const computeStorageUsage = async (
   dirs: StorageDirs,
 ): Promise<StorageUsage> => {
   const [
-    chromiumCacheSizes,
+    sessionSplit,
     updaterCacheBytes,
     rootTmpBytes,
     scanTmpBytes,
     excelTmpBytes,
     userDataBytes,
-    sessionDataBytes,
   ] = await Promise.all([
-    Promise.all(
-      CHROMIUM_CACHE_ENTRIES.map((name) =>
-        measurePathBytes(join(dirs.sessionDataDir, name)),
-      ),
-    ),
+    measureSessionDataSplit(dirs.sessionDataDir),
     measurePathBytes(dirs.updaterCacheDir),
     measureTempFilesInDir(dirs.userDataDir),
     measureTempFilesInDir(join(dirs.userDataDir, 'history', 'scan')),
     measureTempFilesInDir(join(dirs.userDataDir, 'history', 'excel')),
     measurePathBytes(dirs.userDataDir),
-    measurePathBytes(dirs.sessionDataDir),
   ])
 
-  const chromiumCacheBytes = chromiumCacheSizes.reduce((sum, n) => sum + n, 0)
   const cacheBytes =
-    chromiumCacheBytes +
+    sessionSplit.chromiumCacheBytes +
     updaterCacheBytes +
     rootTmpBytes +
     scanTmpBytes +
     excelTmpBytes
-  const allDataBytes = userDataBytes + sessionDataBytes + updaterCacheBytes
+  const allDataBytes =
+    userDataBytes + sessionSplit.sessionDataBytes + updaterCacheBytes
 
   return { cacheBytes, allDataBytes }
 }
@@ -154,6 +181,7 @@ export const writePendingCleanupMarker = (
   userDataDir: string,
   mode: StorageCleanupMode,
 ): void => {
+  mkdirSync(userDataDir, { recursive: true })
   const markerPath = join(userDataDir, PENDING_CLEANUP_FILE)
   writeFileSync(
     markerPath,
@@ -257,6 +285,8 @@ export const getStorageUsage = (): Promise<StorageUsage> =>
 export const cleanupStorageAndRelaunch = async (
   mode: StorageCleanupMode,
 ): Promise<StorageCleanupResult> => {
+  if (relaunchingForCleanup) return { ok: true }
+
   const taskBlock = getTaskBlock()
   if (taskBlock.blocked) {
     return {
@@ -275,6 +305,20 @@ export const cleanupStorageAndRelaunch = async (
     }
   }
 
+  relaunchingForCleanup = true
+
+  // 「清理缓存」承诺保留历史与配置，退出前先等在途写盘收尾，避免 .tmp 残片被启动清理误删
+  if (mode === 'cache') {
+    await Promise.race([
+      Promise.all([
+        flushScanPersistence(3000),
+        getExcelHistoryStore().flush(),
+        flushSettingsWrites(),
+      ]),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+    ]).catch(() => undefined)
+  }
+
   const dirs = resolveStorageDirs()
   logger.info('storage', 'storage.cleanup.scheduled', {
     mode,
@@ -284,7 +328,6 @@ export const cleanupStorageAndRelaunch = async (
   })
 
   writePendingCleanupMarker(dirs.userDataDir, mode)
-  relaunchingForCleanup = true
   await logger.close(500).catch(() => undefined)
 
   // 延迟 150ms 确保 IPC 返回值先送达渲染层，再直接 exit(0) 避免与新进程竞争单实例锁

@@ -3,10 +3,15 @@ import { useDebouncedCallback } from '@mantine/hooks'
 import { useShallow } from 'zustand/react/shallow'
 
 import type { CopyTask, ScanCategory, ScanTask } from '@shared/ipc'
-import { isFinalCopyStatus } from '@shared/ipc'
-import { ensureCategoryNetwork } from '@/features/scan/networkGuardStore'
+import {
+  DEFAULT_PREFERENCES,
+  canCopyScanStatus,
+  isFinalCopyStatus,
+} from '@shared/ipc'
+import { compareNatural } from '@/features/scan/components/plant-machine-model'
+import { guardCategoryAction } from '@/features/scan/networkGuardStore'
 import { scanStoreOf } from '@/features/scan/stores/scanStore'
-import { selectPreferences, useSettingsStore } from '@/features/settings'
+import { useSettingsStore } from '@/features/settings/settingsStore'
 import { formatFileSize } from '@/utils/common'
 import { toErrorMessage } from '@/utils/error'
 
@@ -45,11 +50,13 @@ export const useCopyTableSelection = (
 
   const selectableMachines = useMemo(() => hitMachinesOf(scanTask), [scanTask])
 
+  const machineSet = useMemo(() => new Set(machines), [machines])
+
   const allSelectableChecked =
     selectableMachines.length > 0 &&
-    selectableMachines.every((machine) => machines.includes(machine))
+    selectableMachines.every((machine) => machineSet.has(machine))
   const someSelectableChecked = selectableMachines.some((machine) =>
-    machines.includes(machine),
+    machineSet.has(machine),
   )
 
   const toggleAll = useCallback(
@@ -96,9 +103,15 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
   const task = scanStore((state) => state.task)
   const copying = copyStore((state) => state.task)
   const machines = copyStore((state) => state.machines)
-  const preferences = useSettingsStore(selectPreferences)
-  const layout = preferences.copyLayout
-  const conflict = preferences.copyConflict
+  const layout = useSettingsStore(
+    (state) =>
+      state.settings?.preferences.copyLayout ?? DEFAULT_PREFERENCES.copyLayout,
+  )
+  const conflict = useSettingsStore(
+    (state) =>
+      state.settings?.preferences.copyConflict ??
+      DEFAULT_PREFERENCES.copyConflict,
+  )
   const targetDir = copyStore((state) => state.targetDir)
   const targetName = copyStore((state) => state.targetName)
   const preview = copyStore((state) => state.preview)
@@ -145,16 +158,21 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
       const existsText = alreadyExists ? `，${alreadyExists} 张目标已存在` : ''
       const skippedText = skipped ? `，${skipped} 张源内重名跳过` : ''
       const sizeText =
-        totalBytes > 0 ? `，共 ${formatFileSize(totalBytes)}` : ''
+        copied > 0 && totalBytes > 0 ? `（${formatFileSize(totalBytes)}）` : ''
       const title = failed
         ? '复制完成但有条目失败'
         : !copied && existsText
           ? '目标目录已存在同名文件'
           : '复制完成'
 
+      const head =
+        copied > 0
+          ? `已复制 ${copied} 张${sizeText}`
+          : `共 ${total} 张，已复制 0 张`
+
       showToast(
         title,
-        `共 ${total} 张${sizeText}，已复制 ${copied} 张${renamed}${existsText}${skippedText}${
+        `${head}${renamed}${existsText}${skippedText}${
           failed ? `，${failed} 张失败` : ''
         }`,
         failed ? 'error' : 'success',
@@ -173,9 +191,7 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
     return [...counts.entries()]
       .filter(([, images]) => images > 0)
       .map(([machine, images]) => ({ machine, images }))
-      .sort((a, b) =>
-        a.machine.localeCompare(b.machine, 'zh-CN', { numeric: true }),
-      )
+      .sort((a, b) => compareNatural(a.machine, b.machine))
   }, [task])
 
   const readModel = useMemo(
@@ -193,10 +209,19 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
 
   const previewSeq = useRef(0)
 
+  const taskId = task?.id ?? null
+  const canPreviewTask = Boolean(task && canCopyScanStatus(task.status))
+
   const refreshPreview = useCallback(async () => {
     const seq = (previewSeq.current += 1)
 
-    if (!task || !machineStats.length || !machines.length) {
+    // 扫描进行中/暂停/失败时禁止触发 copy:preview，避免高频进度刷新引发上百次 netsh 子进程检测
+    if (
+      !taskId ||
+      !canPreviewTask ||
+      !machineStats.length ||
+      !machines.length
+    ) {
       setPreview(null)
       setPreviewing(false)
       return
@@ -206,7 +231,7 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
 
     try {
       const result = await window.electronAPI.previewCopyPlan(
-        task.id,
+        taskId,
         { machines, layout, conflict },
         targetDir || undefined,
       )
@@ -223,7 +248,8 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
       if (seq === previewSeq.current) setPreviewing(false)
     }
   }, [
-    task,
+    taskId,
+    canPreviewTask,
     machineStats.length,
     machines,
     layout,
@@ -262,7 +288,7 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
     const dir = readModel.revealDir
     if (!dir) return
 
-    if (!(await ensureCategoryNetwork(category))) return
+    if (!(await guardCategoryAction(category, 'copy'))) return
 
     setBusy(true)
     setError(null)
@@ -299,12 +325,13 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
       action: (id: string) => Promise<CopyTask | null>,
       label: string,
     ): Promise<void> => {
-      if (!copying) return
+      const copyId = copyStore.getState().task?.id
+      if (!copyId) return
 
       setBusy(true)
 
       try {
-        const next = await action(copying.id)
+        const next = await action(copyId)
 
         if (next) patchTask(next)
       } catch (cause) {
@@ -317,7 +344,7 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
         setBusy(false)
       }
     },
-    [copying, patchTask, setBusy, showToast],
+    [copyStore, patchTask, setBusy, showToast],
   )
 
   const handlePause = useCallback(
@@ -326,7 +353,7 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
   )
 
   const handleResume = useCallback(async () => {
-    if (!(await ensureCategoryNetwork(category))) return
+    if (!(await guardCategoryAction(category, 'copy'))) return
     await run((id) => window.electronAPI.resumeCopyTask(id), '继续')
   }, [category, run])
 
@@ -336,7 +363,7 @@ export const useImageCopy = ({ category, showToast }: UseImageCopyProps) => {
   )
 
   const handleRetry = useCallback(async () => {
-    if (!(await ensureCategoryNetwork(category))) return
+    if (!(await guardCategoryAction(category, 'copy'))) return
     await run((id) => window.electronAPI.retryCopyFailures(id), '重试')
   }, [category, run])
 

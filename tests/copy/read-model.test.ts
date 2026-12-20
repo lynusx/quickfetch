@@ -2,9 +2,20 @@ import assert from 'node:assert/strict'
 import {
   copyTaskMatchesCategory,
   deriveCopyReadModel,
+  previewSizeLabel,
+  previewSizeNumeric,
 } from '../../src/renderer/features/copy/copyReadModel'
-import type { CopyTask } from '../../src/shared/ipc'
-import type { ScanTask } from '../../src/shared/ipc'
+import {
+  formatFileSize,
+  formatTransferSpeed,
+} from '../../src/renderer/utils/common'
+import { branchSummary } from '../../src/renderer/features/scan/components/scanStatus'
+import type {
+  CopyPlanPreview,
+  CopyTask,
+  ScanBranch,
+  ScanTask,
+} from '../../src/shared/ipc'
 import { canCopyScanStatus } from '../../src/shared/ipc'
 import { copyStoreOf } from '../../src/renderer/features/copy/copyStore'
 import { describe, it } from 'vitest'
@@ -180,5 +191,44 @@ describe('复制 read model', () => {
 
     el.getState().reset()
     lxt.getState().reset()
+  })
+
+  it('体积与网速格式化: 统一 B / KB / MB / GB 单位，与扫描表及复制预估一致', () => {
+    assert.equal(formatFileSize(0), '0 B')
+    assert.equal(formatFileSize(5), '5 B')
+    assert.equal(formatFileSize(73_400), '71.68 KB')
+    assert.equal(formatFileSize(369_394), '360.74 KB')
+    assert.equal(formatFileSize(2 * 1024 * 1024), '2.00 MB')
+    assert.equal(formatFileSize(1.5 * 1024 * 1024 * 1024), '1.50 GB')
+    assert.equal(formatTransferSpeed(45.49 * 1024 * 1024), '45.49 MB/s')
+
+    const preview: CopyPlanPreview = {
+      machines: ['A'],
+      total: 20,
+      perMachine: [{ machine: 'A', images: 20 }],
+      folders: [],
+      conflicts: 0,
+      totalBytes: 369_394,
+      sizeUnknown: 0,
+    }
+    assert.equal(previewSizeLabel(preview, false), '360.74 KB')
+    assert.deepEqual(previewSizeNumeric(preview), {
+      value: 360.74,
+      unit: 'KB',
+      decimals: 2,
+    })
+
+    const lxtMissingRoot: ScanBranch = {
+      machine: '东区/3A',
+      status: 'unreachable',
+      unreachableReason: 'share',
+      missingName: 'A-01-B',
+      matchedDirs: 0,
+      images: 0,
+    }
+    assert.deepEqual(branchSummary(lxtMissingRoot), {
+      statusText: 'A-01-B 目录不存在',
+      imagesText: '—',
+    })
   })
 })

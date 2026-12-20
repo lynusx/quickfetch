@@ -5,16 +5,16 @@ import { DEFAULT_PREFERENCES } from '../../shared/ipc'
 import type { ThemeAppearance, UiScale } from '../../shared/ipc'
 
 /**
- * 自定义标题栏高度，必须与渲染层 `.app-topbar` 的 40px 保持一致。
+ * 自定义标题栏高度，必须与渲染层 `--app-topbar-height`（44 DIP）保持一致。
  *
- * 内容整体下移这一高度，窗口顶部只保留系统窗口控件：
+ * 内容整体下移这一高度，窗口顶部承接一体化顶栏与系统窗口控件：
  * macOS 是红绿灯，Windows 是右上角的最小化/最大化/关闭。
  */
-export const WINDOW_CHROME_HEIGHT = 40
+export const WINDOW_CHROME_HEIGHT = 44
 
-/** 应用外壳底色（对应渲染层 --app-shell-bg：浅色 #ffffff / 深色 dark-7 #242424），避免窗口首屏或切主题时闪色 */
-const WINDOW_BG_LIGHT = '#ffffff'
-const WINDOW_BG_DARK = '#242424'
+/** 应用外壳底色（对应渲染层 --app-shell-bg：浅色 #f4f5f7 / 深色 dark-8 #1f1f1f），避免窗口首屏或切主题时闪色 */
+const WINDOW_BG_LIGHT = '#f4f5f7'
+const WINDOW_BG_DARK = '#1f1f1f'
 
 /** Windows 标题栏按钮符号色（对应 Mantine 默认 --mantine-color-text） */
 const OVERLAY_SYMBOL_LIGHT = '#212529'

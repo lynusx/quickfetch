@@ -17,6 +17,7 @@ import {
   setupEntryRoot,
 } from '../services/settings'
 import { checkCategoryNetwork } from '../utils/networkEnv'
+import { triggerDeferredAutoCheckIfNeeded } from '../services/update'
 import { handle } from './handle'
 import { getParentWindow } from './window'
 
@@ -27,12 +28,13 @@ export const registerSettingsIpc = (): void => {
     'pickDirectory',
     async (
       event,
-      options: { title?: string } = {},
+      options: { title?: string; defaultPath?: string } = {},
     ): Promise<DirectoryInfo | null> => {
       const parent = getParentWindow(event.sender)
+      const defaultPath = options.defaultPath?.trim()
       const windowOptions: Electron.OpenDialogOptions = {
         title: options.title ?? '请选择目录',
-        defaultPath: app.getPath('desktop'),
+        defaultPath: defaultPath || app.getPath('desktop'),
         properties: ['openDirectory', 'createDirectory'],
       }
 
@@ -44,7 +46,7 @@ export const registerSettingsIpc = (): void => {
 
       const path = result.filePaths[0]
 
-      return { path, name: basename(path) }
+      return { path, name: basename(path) || path }
     },
   )
 
@@ -86,7 +88,11 @@ export const registerSettingsIpc = (): void => {
     reprobeCategoryShares(category, keys),
   )
 
-  handle('checkNetwork', (_event, category: ScanCategory) =>
-    checkCategoryNetwork(category),
-  )
+  handle('checkNetwork', async (_event, category: ScanCategory) => {
+    const result = await checkCategoryNetwork(category)
+    if (category === 'el' && result.ok) {
+      triggerDeferredAutoCheckIfNeeded()
+    }
+    return result
+  })
 }

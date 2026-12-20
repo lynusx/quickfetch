@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { join, normalize, relative } from 'node:path'
 
 import type {
   AoiImageKind,
@@ -49,6 +49,8 @@ export interface ResolveResult {
    * - denied：没有访问权限
    */
   unreachable?: 'network' | 'share' | 'denied' | 'auth'
+  /** 共享根可读但固定子目录（如 A-01-B / Matting）缺失时的目录名，供界面直接展示 */
+  missingName?: string
 }
 
 /**
@@ -65,6 +67,11 @@ export interface PathShape {
   shiftDir?: (shift: '白班' | '夜班') => string
   /** 日期层与班次层之间的固定层；利珀是「机台名大写」 */
   betweenDateAndShift?: (machine: string) => string[]
+  /**
+   * 日期层与班次层之间的兜底候选（仅在主路径返回 missing 时按顺序尝试）；
+   * 利珀个位机台（如 1C ↔ 01C）用于零笛卡尔积膨胀的补零/去零兼容。
+   */
+  betweenDateAndShiftFallbacks?: (machine: string) => string[][]
   /** 时段层与类型层之间的固定层；利珀是 Fail */
   betweenSlotAndType?: string[]
   /** 类型层之上是否还有等级层（利珀的 A/B/C），等级取值来自参数 */
@@ -114,19 +121,25 @@ const candidateFailureStatuses = (
   candidates: readonly { rootStatus: DirReadStatus; status: DirReadStatus }[],
 ): DirReadStatus[] => {
   const opened = candidates.filter((item) => item.rootStatus === 'ok')
-  return opened.length
-    ? opened.map((item) => item.status)
-    : candidates.map((item) => item.rootStatus)
+  if (!opened.length) return candidates.map((item) => item.rootStatus)
+
+  // 同主机任一共享根已读通 → 仅过滤其余不存在候选的 unreadable（UNKNOWN），
+  // 保留 unreachable（超时）与 denied（权限不足），避免把瞬时超时误写成 share: ''。
+  return [
+    ...opened.map((item) => item.status),
+    ...candidates
+      .filter(
+        (item) => item.rootStatus !== 'ok' && item.rootStatus !== 'unreadable',
+      )
+      .map((item) => item.rootStatus),
+  ]
 }
 
-/** 取绝对路径相对某个前缀的层级，分隔符统一成 / */
+/** 取绝对路径相对某个前缀的层级，分隔符统一成 /；使用 normalize/relative 避免重复或尾随斜杠截断机台名 */
 const tailOf = (base: string, full: string): string[] => {
-  const rest = full
-    .slice(base.length)
-    .split(/[\\/]+/)
-    .filter(Boolean)
-
-  return rest
+  const rel = relative(normalize(base), normalize(full))
+  if (!rel || rel === '.') return []
+  return rel.split(/[\\/]+/).filter((part) => Boolean(part) && part !== '..')
 }
 
 /** EL：单一根目录 + 固定工序层，机台是根目录下的子目录 */
@@ -330,6 +343,7 @@ export const probePlShare = async (
       taskDate: date,
       parseDate: parsePlDate,
       order: index,
+      shortCircuitOnTaskDate: true,
       read,
     })),
   )
@@ -393,6 +407,7 @@ const lxtFailure = (
       : `${host} 上 ${tried} 都没有 ${LXT_FIXED_DIR} 目录`,
     brokenAt: '共享名',
     unreachable: 'share',
+    missingName: LXT_FIXED_DIR,
   }
 }
 
@@ -443,6 +458,7 @@ export const createLxtResolver = (
           reason: `${host} 上 el 与 SaveImages 都没有 ${LXT_FIXED_DIR} 目录；若共享名近期改过，请点「重新探测共享」`,
           brokenAt: '共享名',
           unreachable: 'share',
+          missingName: LXT_FIXED_DIR,
         }
       }
 
@@ -570,8 +586,27 @@ export interface PlResolverOptions {
 }
 
 /**
+ * 个位数字 + 字母机台名双向兼容：
+ * - `1C` → `['1C', '01C']`（快捷方式未补零、目录补零）
+ * - `01C` → `['01C', '1C']`（快捷方式补零、目录未补零）
+ * 其余（如 `10C`）原样返回单元素数组。
+ */
+const singleDigitAliasVariants = (raw: string): string[] => {
+  const trimmed = raw.trim()
+  if (!trimmed) return []
+
+  const unpadded = /^(\d[a-z])$/i.exec(trimmed)
+  if (unpadded) return [trimmed, `0${unpadded[1]}`]
+
+  const padded = /^0(\d[a-z])$/i.exec(trimmed)
+  if (padded) return [trimmed, padded[1]]
+
+  return [trimmed]
+}
+
+/**
  * 线别名 → 标识目录候选，按优先级排序：
- *   3C  → pl-3c、pl-03c    （个位数字可能补了 0）
+ *   3C  → pl-3c、pl-03c    （个位数字双向兼容补零/去零）
  *   10B → pl-10b、东区pl-10b（可能带厂区前缀）
  *
  * 这些候选会全部探测（不再首个命中即返回），顺序用于日期/近况相同时的平局。
@@ -581,7 +616,7 @@ const plShareCandidates = (machineName: string, plant: string): string[] => {
 
   if (!alias) return []
 
-  const aliases = /^\d[a-z]$/.test(alias) ? [alias, `0${alias}`] : [alias]
+  const aliases = singleDigitAliasVariants(alias)
 
   // pl 前缀的两种写法先试完，再试带厂区前缀的：
   // 补零（pl-03c）比「厂区 + 原样名」常见得多，先试能少一次无效读取
@@ -698,6 +733,7 @@ const probePlCandidates = async (
       taskDate,
       parseDate: parsePlDate,
       order: index + 1,
+      shortCircuitOnTaskDate: true,
       read,
     })),
   )
@@ -738,6 +774,7 @@ const plFailure = (
       : `${host} 上没有找到与「${machineName}」匹配的标识目录（${tried}可点「重新探测共享」）`,
     brokenAt: '机台标识',
     unreachable: 'share',
+    missingName: PL_FIXED.matting,
   }
 }
 
@@ -763,10 +800,16 @@ export const createPlResolver = (
       // 现场日期目录是 2026.10.28，参数里传的是 YYYYMMDD
       dateDir: (date) =>
         `${date.slice(0, 4)}.${date.slice(4, 6)}.${date.slice(6, 8)}`,
-      // 日期下面还有一层机台名，是线别名的大写形式
+      // 日期下面还有一层机台名，是线别名的大写形式；个位数字在 missing 时双向兜底 01C ↔ 1C
       betweenDateAndShift: (machine) => [
         splitMachine(machine)[1].toUpperCase(),
       ],
+      betweenDateAndShiftFallbacks: (machine) => {
+        const variants = singleDigitAliasVariants(
+          splitMachine(machine)[1].toUpperCase(),
+        )
+        return variants.slice(1).map((item) => [item])
+      },
       betweenSlotAndType: [PL_FIXED.fail],
       hasLevel: true,
     },
@@ -796,6 +839,7 @@ export const createPlResolver = (
           reason: `${host} 上没有找到与「${name}」匹配的标识目录；若目录近期改过名，请点「重新探测共享」`,
           brokenAt: '机台标识',
           unreachable: 'share',
+          missingName: PL_FIXED.matting,
         }
       }
 

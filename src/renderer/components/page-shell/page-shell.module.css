@@ -1,34 +1,59 @@
-.shell {
-  flex: 1 1 0;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
+.headerLeftInner {
+  max-width: 100%;
 }
 
-.header {
-  flex-shrink: 0;
+.headerInteractive,
+.headerInteractive * {
+  -webkit-app-region: no-drag;
+}
+
+.headerCenterInner {
+  -webkit-app-region: no-drag;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
-  height: var(--app-page-header-height);
-  background-color: var(--app-shell-bg);
+  justify-content: center;
 }
 
-.headerInner {
-  width: 100%;
-  min-width: 0;
+.headerCenterInner * {
+  -webkit-app-region: no-drag;
 }
 
-.surface {
+.headerRightInner {
+  height: 100%;
+  align-items: center;
+}
+
+.headerRightInner:empty {
+  display: none;
+}
+
+.headerRightInner,
+.headerRightInner * {
+  -webkit-app-region: no-drag;
+}
+
+/* 与右侧 Windows 原生窗口控制按钮之间的柔和分界线（叠加容器 4px gap 后左右各 6px 对称留白） */
+.headerRightInner::after {
+  content: '';
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin-left: 2px;
+  margin-right: 6px;
+  flex-shrink: 0;
+  background-color: var(--mantine-color-default-border);
+  pointer-events: none;
+}
+
+.bodyViewport {
   flex: 1 1 0;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background-color: var(--app-content-bg);
-  border-top: 1px solid var(--mantine-color-default-border);
-  border-left: 1px solid var(--mantine-color-default-border);
-  border-top-left-radius: var(--mantine-radius-md);
   overflow: hidden;
 }
 
@@ -40,19 +65,13 @@
 }
 
 .viewport {
-  scroll-padding-top: var(--mantine-spacing-sm);
-  scroll-padding-bottom: var(--mantine-spacing-sm);
+  scroll-padding-top: var(--mantine-spacing-md);
+  scroll-padding-bottom: var(--mantine-spacing-md);
 }
 
 /* 让空态/引导态可以在滚动视口内通过 flex: 1 自然垂直居中，无需硬编码 calc(100vh - ...) */
 .scrollContent {
   min-height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.scrollTransition {
-  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
 }
@@ -81,22 +100,16 @@
   min-height: 0;
 }
 
+.sectionDivider {
+  flex-shrink: 0;
+  align-self: stretch;
+  height: var(--mantine-spacing-xs);
+  margin-inline: calc(-1 * var(--mantine-spacing-md));
+  background-color: var(--app-shell-bg);
+}
+
 .footer {
   flex-shrink: 0;
   width: 100%;
   min-width: 0;
-}
-
-.transitionItem {
-  transition: opacity 140ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-.transitionItem[data-phase='exiting'] {
-  opacity: 0;
-  transition-duration: 90ms;
-  pointer-events: none;
-}
-
-.transitionItem[data-phase='entering'] {
-  animation: app-fade-enter 140ms cubic-bezier(0.2, 0, 0, 1) both;
 }

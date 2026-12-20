@@ -14,11 +14,11 @@ export const getShiftInfo = (timestamp: Date) => {
   const shift: '白班' | '夜班' = isDayShift ? '白班' : '夜班'
 
   // 计算日期（跨天处理）
-  const baseData = new Date(date)
+  const baseDate = new Date(timestamp)
   if (!isDayShift && (hour < 8 || (hour === 8 && minute < 30))) {
-    baseData.setDate(baseData.getDate() - 1) // 跨天处理
+    baseDate.setDate(baseDate.getDate() - 1) // 跨天处理
   }
-  const dateStr = formatDate(baseData)
+  const dateStr = formatDate(baseDate)
 
   // 2. 计算整点数组
   const hoursArray = getShiftHours(shift, hour, minute)
@@ -94,12 +94,28 @@ export const getAllPaddedTimes = (shift: '白班' | '夜班') => {
   return hours.map(padHour)
 }
 
+const KB = 1024
+const MB = 1024 * KB
+const GB = 1024 * MB
+
+/**
+ * 统一文件体积格式化：依次使用 B、KB、MB、GB（KB 及以上固定保留两位小数）。
+ */
 export const formatFileSize = (bytes: number): string => {
-  if (bytes === 0) return '0 Bytes'
-  const k = 1024
-  const sizes = ['Bytes', 'KB', 'MB', 'GB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes >= GB) return `${(bytes / GB).toFixed(2)} GB`
+  if (bytes >= MB) return `${(bytes / MB).toFixed(2)} MB`
+  if (bytes >= KB) return `${(bytes / KB).toFixed(2)} KB`
+  return `${Math.round(bytes)} B`
+}
+
+/** 传输速率格式化：固定两位小数，使用 KB/s、MB/s、GB/s */
+export const formatTransferSpeed = (bytesPerSecond: number): string => {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0)
+    return '0.00 KB/s'
+  if (bytesPerSecond >= GB) return `${(bytesPerSecond / GB).toFixed(2)} GB/s`
+  if (bytesPerSecond >= MB) return `${(bytesPerSecond / MB).toFixed(2)} MB/s`
+  return `${(bytesPerSecond / KB).toFixed(2)} KB/s`
 }
 
 /** 毫秒转可读耗时：<1s 显示毫秒，<1min 保留一位小数秒，再长按分秒展示 */

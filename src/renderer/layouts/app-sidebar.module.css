@@ -1,26 +1,3 @@
-.brandSection {
-  height: var(--app-page-header-height);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  /* 64px 折叠态下 32px BrandMark 居中需 16px 左内边距，全程固定确保图标零水平位移 */
-  padding-inline: 16px;
-  overflow: hidden;
-}
-
-.brandButton {
-  display: inline-flex;
-  flex-shrink: 0;
-  cursor: pointer;
-  user-select: none;
-  border-radius: var(--mantine-radius-md);
-}
-
-.brandButton:focus-visible {
-  outline: 2px solid var(--mantine-primary-color-filled);
-  outline-offset: 2px;
-}
-
 .navGroup {
   position: relative;
 }

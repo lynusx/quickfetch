@@ -43,6 +43,8 @@ interface SettingsState {
   error: string | null
   /** 按品类隔离的入口目录/机台操作错误，避免 EL 报错串到其他品类页面 */
   categoryErrors: Partial<Record<ScanCategory, string | null>>
+  /** 按品类隔离的入口识别/共享探测忙碌态，避免力禧特探测锁定 EL/AOI 或设置页按钮 */
+  categorySaving: Partial<Record<ScanCategory, boolean>>
 }
 
 export interface LoadSettingsOptions {
@@ -109,23 +111,57 @@ const EMPTY_CATEGORY: CategoryConfig<never> = {
   typeGroups: {},
 }
 
-export const selectCategoryConfig =
-  <K extends ScanCategory>(category: K) =>
-  (state: { settings: AppSettings | null }): AppSettings['categories'][K] =>
-    (state.settings?.categories[category] ??
-      EMPTY_CATEGORY) as AppSettings['categories'][K]
+const CATEGORY_CONFIG_SELECTORS: {
+  [K in ScanCategory]: (state: {
+    settings: AppSettings | null
+  }) => AppSettings['categories'][K]
+} = {
+  el: (state) => state.settings?.categories.el ?? EMPTY_CATEGORY,
+  lxt: (state) => state.settings?.categories.lxt ?? EMPTY_CATEGORY,
+  pl: (state) => state.settings?.categories.pl ?? EMPTY_CATEGORY,
+  aoi: (state) => state.settings?.categories.aoi ?? EMPTY_CATEGORY,
+}
 
-export const selectCategoryError =
-  (category: ScanCategory) =>
+export const selectCategoryConfig = <K extends ScanCategory>(
+  category: K,
+): ((state: {
+  settings: AppSettings | null
+}) => AppSettings['categories'][K]) => CATEGORY_CONFIG_SELECTORS[category]
+
+const CATEGORY_ERROR_SELECTORS: Record<
+  ScanCategory,
   (state: {
     categoryErrors: Partial<Record<ScanCategory, string | null>>
-  }): string | null =>
-    state.categoryErrors[category] ?? null
+  }) => string | null
+> = {
+  el: (state) => state.categoryErrors.el ?? null,
+  lxt: (state) => state.categoryErrors.lxt ?? null,
+  pl: (state) => state.categoryErrors.pl ?? null,
+  aoi: (state) => state.categoryErrors.aoi ?? null,
+}
+
+export const selectCategoryError = (category: ScanCategory) =>
+  CATEGORY_ERROR_SELECTORS[category]
+
+const CATEGORY_SAVING_SELECTORS: Record<
+  ScanCategory,
+  (state: { categorySaving: Partial<Record<ScanCategory, boolean>> }) => boolean
+> = {
+  el: (state) => Boolean(state.categorySaving.el),
+  lxt: (state) => Boolean(state.categorySaving.lxt),
+  pl: (state) => Boolean(state.categorySaving.pl),
+  aoi: (state) => Boolean(state.categorySaving.aoi),
+}
+
+export const selectCategorySaving = (category: ScanCategory) =>
+  CATEGORY_SAVING_SELECTORS[category]
+
+const EMPTY_ENV_OVERRIDES: PreferenceKey[] = []
 
 /** 被环境变量接管、设置页里改了也不生效的项 */
 export const selectEnvOverrides = (state: {
   settings: AppSettings | null
-}): PreferenceKey[] => state.settings?.envOverrides ?? []
+}): PreferenceKey[] => state.settings?.envOverrides ?? EMPTY_ENV_OVERRIDES
 
 const sameStringArray = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((item, index) => item === b[index])
@@ -278,6 +314,7 @@ export const createRendererSettingsStore = (
         saving: false,
         error: null,
         categoryErrors: {},
+        categorySaving: {},
 
         load: (options) => {
           const force = options?.force === true
@@ -315,7 +352,7 @@ export const createRendererSettingsStore = (
 
         setupEntry: async (category, entryRoot) => {
           set((state) => ({
-            saving: true,
+            categorySaving: { ...state.categorySaving, [category]: true },
             ...errorPatch(state, null, category),
           }))
           const label =
@@ -333,13 +370,15 @@ export const createRendererSettingsStore = (
             )
             return null
           } finally {
-            set({ saving: false })
+            set((state) => ({
+              categorySaving: { ...state.categorySaving, [category]: false },
+            }))
           }
         },
 
         refreshEntry: async (category) => {
           set((state) => ({
-            saving: true,
+            categorySaving: { ...state.categorySaving, [category]: true },
             ...errorPatch(state, null, category),
           }))
           const hasShares = category === 'lxt' || category === 'pl'
@@ -348,27 +387,25 @@ export const createRendererSettingsStore = (
             : '重新识别机台失败'
 
           try {
+            // 主进程 refreshEntryMachines 对力禧特/利珀已单次原子串联有界并发共享重探
             const result = await api().refreshEntryMachines(category)
             set({ settings: result.settings })
-
-            if (!hasShares) return result
-
-            const reprobed = await api().reprobeShares(category)
-            set({ settings: reprobed })
-            return { ...result, settings: reprobed }
+            return result
           } catch (error) {
             set((state) =>
               errorPatch(state, toErrorMessage(error, label), category),
             )
             return null
           } finally {
-            set({ saving: false })
+            set((state) => ({
+              categorySaving: { ...state.categorySaving, [category]: false },
+            }))
           }
         },
 
         clearEntry: async (category) => {
           set((state) => ({
-            saving: true,
+            categorySaving: { ...state.categorySaving, [category]: true },
             ...errorPatch(state, null, category),
           }))
 
@@ -386,7 +423,9 @@ export const createRendererSettingsStore = (
             )
             return false
           } finally {
-            set({ saving: false })
+            set((state) => ({
+              categorySaving: { ...state.categorySaving, [category]: false },
+            }))
           }
         },
 
@@ -457,7 +496,7 @@ export const createRendererSettingsStore = (
 
         reprobeShares: async (category) => {
           set((state) => ({
-            saving: true,
+            categorySaving: { ...state.categorySaving, [category]: true },
             ...errorPatch(state, null, category),
           }))
           try {
@@ -474,7 +513,9 @@ export const createRendererSettingsStore = (
             )
             return false
           } finally {
-            set({ saving: false })
+            set((state) => ({
+              categorySaving: { ...state.categorySaving, [category]: false },
+            }))
           }
         },
 

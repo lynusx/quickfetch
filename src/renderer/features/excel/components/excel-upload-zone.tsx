@@ -20,12 +20,13 @@ const EXCEL_MIME_TYPES = [MIME_TYPES.xlsx]
  * 整个区域同时支持点击弹窗选文件、拖拽上传与键盘 Enter/Space 触发。
  */
 const ExcelUploadZone = () => {
-  const { uploadError, uploadFile, pickFile } = useExcelUpload()
+  const { isProcess, uploadError, uploadFile, pickFile } = useExcelUpload()
 
   return (
     <Box className={classes.uploadStage}>
       <Stack gap={0} className={classes.uploadCard}>
         <Dropzone
+          loading={isProcess}
           accept={EXCEL_MIME_TYPES}
           multiple={false}
           activateOnClick={false}
@@ -56,7 +57,7 @@ const ExcelUploadZone = () => {
               void uploadFile(first.file)
             }
           }}
-          aria-label="点击或拖拽文件到这里"
+          aria-label="选择或拖入 .xlsx 文件"
         >
           <Center p="xl" style={{ pointerEvents: 'none' }}>
             <Dropzone.Accept>
@@ -64,8 +65,7 @@ const ExcelUploadZone = () => {
                 size="md"
                 variant="light"
                 icon={<Upload strokeWidth={1.5} />}
-                title="释放以上传 Excel 文件"
-                description="仅支持单个 .xlsx 文件，默认打开文件的第一个工作表"
+                title="释放以打开 .xlsx 文件"
               />
             </Dropzone.Accept>
 
@@ -85,8 +85,7 @@ const ExcelUploadZone = () => {
                 size="md"
                 variant="light"
                 icon={<Upload strokeWidth={1.5} />}
-                title="点击或拖拽文件到这里"
-                description="仅支持单个 .xlsx 文件，默认打开文件的第一个工作表"
+                title="选择或拖入 .xlsx 文件"
               />
             </Dropzone.Idle>
           </Center>

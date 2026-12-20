@@ -1,5 +1,4 @@
 import { app } from 'electron'
-import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type {
@@ -8,12 +7,11 @@ import type {
   ExcelHistoryRecord,
   SaveExcelHistoryParams,
 } from '../../../shared/ipc'
+import { normalizeHistoryName } from '../../../shared/historyLimit'
 import {
-  normalizeHistoryLimit,
-  normalizeHistoryName,
-} from '../../../shared/historyLimit'
-import { cleanupTempFiles, writeFileAtomic } from '../../utils/atomicWrite'
-import { toFsPath } from '../../utils/pathx'
+  createFileRecordArchive,
+  isSafeArchiveId,
+} from '../../utils/recordArchive'
 
 const RECORD_VERSION = 1
 
@@ -21,8 +19,15 @@ interface StoredExcelRecord extends ExcelHistoryRecord {
   version: typeof RECORD_VERSION
 }
 
-const isSafeId = (id: string): boolean =>
-  id.length > 0 && !/[\\/]/.test(id) && !id.includes('..')
+/**
+ * 持久化在 `.summary.json` 中的轻量摘要（见 ADR-0006）：
+ * 额外携带 `filter` 与 `sheetNames`，使 `updateFilter` 与 `renameRecord`
+ * 仅原子重写 ~1 KB sidecar，无需触碰 10–40 MB 的 `<id>.json` 主载荷。
+ */
+interface StoredExcelSummary extends ExcelHistoryItem {
+  filter?: ExcelFilterSnapshot
+  sheetNames?: string[]
+}
 
 const normalizeFilter = (
   raw: unknown,
@@ -75,10 +80,10 @@ const isStoredRecord = (value: unknown): value is StoredExcelRecord => {
   )
 }
 
-const isHistoryItem = (value: unknown): value is ExcelHistoryItem => {
+const isStoredSummary = (value: unknown): value is StoredExcelSummary => {
   if (typeof value !== 'object' || value === null) return false
 
-  const item = value as ExcelHistoryItem
+  const item = value as StoredExcelSummary
 
   return (
     typeof item.id === 'string' &&
@@ -90,12 +95,20 @@ const isHistoryItem = (value: unknown): value is ExcelHistoryItem => {
   )
 }
 
-const toItem = (record: StoredExcelRecord): ExcelHistoryItem => {
-  const safeIndex = Math.min(
-    Math.max(0, record.sheets.length - 1),
-    Math.max(0, record.filter.sheetIndex),
-  )
-  const activeSheetName = record.sheets[safeIndex]?.name ?? ''
+const toPublicItem = (summary: StoredExcelSummary): ExcelHistoryItem => ({
+  id: summary.id,
+  fileName: summary.fileName,
+  ...(summary.name ? { name: summary.name } : {}),
+  size: summary.size,
+  sheetCount: summary.sheetCount,
+  activeSheetName: summary.activeSheetName,
+  createdAt: summary.createdAt,
+})
+
+const toStoredSummary = (record: StoredExcelRecord): StoredExcelSummary => {
+  const filter = normalizeFilter(record.filter, record.sheets.length)
+  const sheetNames = record.sheets.map((sheet) => sheet.name)
+  const activeSheetName = sheetNames[filter.sheetIndex] ?? ''
 
   return {
     id: record.id,
@@ -105,21 +118,16 @@ const toItem = (record: StoredExcelRecord): ExcelHistoryItem => {
     sheetCount: record.sheets.length,
     activeSheetName,
     createdAt: record.createdAt,
+    filter,
+    sheetNames,
   }
 }
 
-const toPublicRecord = (record: StoredExcelRecord): ExcelHistoryRecord => ({
-  id: record.id,
-  fileName: record.fileName,
-  ...(record.name ? { name: record.name } : {}),
-  size: record.size,
-  createdAt: record.createdAt,
-  sheets: record.sheets,
-  filter: normalizeFilter(record.filter, record.sheets.length),
-})
-
 export interface ExcelHistoryStore {
-  saveRecord: (params: SaveExcelHistoryParams, limit: number) => Promise<void>
+  saveRecord: (
+    params: SaveExcelHistoryParams,
+    limit: number,
+  ) => Promise<ExcelHistoryItem[]>
   listHistory: () => Promise<ExcelHistoryItem[]>
   readRecord: (id: string) => Promise<ExcelHistoryRecord | null>
   updateFilter: (
@@ -130,106 +138,25 @@ export interface ExcelHistoryStore {
   deleteRecord: (id: string) => Promise<void>
   clearRecords: () => Promise<void>
   trimRecords: (limit: number) => Promise<void>
+  flush: (timeoutMs?: number) => Promise<void>
 }
 
 export const createExcelHistoryStore = (dir: string): ExcelHistoryStore => {
-  const recordPath = (id: string): string => join(dir, `${id}.json`)
-  const summaryPath = (id: string): string => `${recordPath(id)}.summary.json`
-
-  const ensureDir = async (): Promise<void> => {
-    await mkdir(dir, { recursive: true })
-  }
-
-  const cleanupStaleTemps = (): Promise<void> =>
-    cleanupTempFiles(dir, { minAgeMs: 60 * 60 * 1000 })
-
-  const readStoredRecord = async (
-    id: string,
-  ): Promise<StoredExcelRecord | null> => {
-    if (!isSafeId(id)) return null
-    try {
-      const raw = await readFile(toFsPath(recordPath(id)), 'utf-8')
-      const parsed: unknown = JSON.parse(raw)
-      if (!isStoredRecord(parsed)) return null
-      return {
-        ...parsed,
-        filter: normalizeFilter(parsed.filter, parsed.sheets.length),
-      }
-    } catch {
-      return null
-    }
-  }
-
-  const readSummary = async (id: string): Promise<ExcelHistoryItem | null> => {
-    if (!isSafeId(id)) return null
-    try {
-      const raw = await readFile(toFsPath(summaryPath(id)), 'utf-8')
-      const parsed: unknown = JSON.parse(raw)
-      return isHistoryItem(parsed) ? parsed : null
-    } catch {
-      return null
-    }
-  }
-
-  const writeSummarySafe = async (record: StoredExcelRecord): Promise<void> => {
-    try {
-      await writeFileAtomic(
-        summaryPath(record.id),
-        JSON.stringify(toItem(record)),
-      )
-    } catch {
-      // 列表回落到完整记录
-    }
-  }
-
-  const deleteRecord = async (id: string): Promise<void> => {
-    if (!isSafeId(id)) return
-    await rm(toFsPath(recordPath(id)), { force: true })
-    await rm(toFsPath(summaryPath(id)), { force: true })
-    await cleanupTempFiles(dir, { prefix: `${id}.json.` })
-  }
-
-  const listHistory = async (): Promise<ExcelHistoryItem[]> => {
-    await cleanupStaleTemps()
-
-    let names: string[]
-    try {
-      names = await readdir(toFsPath(dir))
-    } catch {
-      return []
-    }
-
-    const items: ExcelHistoryItem[] = []
-
-    for (const name of names) {
-      if (!name.endsWith('.json') || name.endsWith('.summary.json')) continue
-
-      const id = name.slice(0, -5)
-      const summary = await readSummary(id)
-      if (summary) {
-        items.push(summary)
-        continue
-      }
-
-      const record = await readStoredRecord(id)
-      if (record) items.push(toItem(record))
-    }
-
-    items.sort((a, b) => b.createdAt - a.createdAt)
-    return items
-  }
-
-  const trimRecords = async (limit: number): Promise<void> => {
-    const items = await listHistory()
-    const overflow = items.slice(normalizeHistoryLimit(limit))
-    await Promise.all(overflow.map((item) => deleteRecord(item.id)))
-  }
+  const archive = createFileRecordArchive<
+    StoredExcelRecord,
+    StoredExcelSummary
+  >({
+    dir,
+    isRecord: isStoredRecord,
+    isSummary: isStoredSummary,
+    toSummary: toStoredSummary,
+  })
 
   const saveRecord = async (
     params: SaveExcelHistoryParams,
     limit: number,
-  ): Promise<void> => {
-    if (!isSafeId(params.id)) return
+  ): Promise<ExcelHistoryItem[]> => {
+    if (!isSafeArchiveId(params.id)) return listHistory()
 
     const record: StoredExcelRecord = {
       version: RECORD_VERSION,
@@ -241,67 +168,77 @@ export const createExcelHistoryStore = (dir: string): ExcelHistoryStore => {
       filter: normalizeFilter(params.filter, params.sheets.length),
     }
 
-    await ensureDir()
-    await writeFileAtomic(recordPath(record.id), JSON.stringify(record))
-    await writeSummarySafe(record)
-    await trimRecords(limit)
+    await archive.save(record.id, record, toStoredSummary(record))
+    const remaining = await archive.trim(limit)
+    return remaining.map(toPublicItem)
+  }
+
+  const listHistory = async (): Promise<ExcelHistoryItem[]> => {
+    const items = await archive.listSummaries()
+    return items.map(toPublicItem)
   }
 
   const readRecord = async (id: string): Promise<ExcelHistoryRecord | null> => {
-    const record = await readStoredRecord(id)
-    return record ? toPublicRecord(record) : null
+    const [record, summary] = await Promise.all([
+      archive.readRecord(id),
+      archive.readSummary(id),
+    ])
+    if (!record) return null
+
+    // 以轻量 sidecar 中的最新 name / filter 覆盖不可变主载荷（见 ADR-0006）
+    const mergedName = summary ? summary.name : record.name
+    const mergedFilter = normalizeFilter(
+      summary?.filter ?? record.filter,
+      record.sheets.length,
+    )
+
+    return {
+      id: record.id,
+      fileName: record.fileName,
+      ...(mergedName ? { name: mergedName } : {}),
+      size: record.size,
+      createdAt: record.createdAt,
+      sheets: record.sheets,
+      filter: mergedFilter,
+    }
   }
 
   const updateFilter = async (
     id: string,
     filter: ExcelFilterSnapshot,
   ): Promise<ExcelHistoryItem | null> => {
-    const existing = await readStoredRecord(id)
-    if (!existing) return null
-
-    const updated: StoredExcelRecord = {
-      ...existing,
-      filter: normalizeFilter(filter, existing.sheets.length),
-    }
-
-    await writeFileAtomic(recordPath(id), JSON.stringify(updated))
-    await writeSummarySafe(updated)
-    return toItem(updated)
+    const updated = await archive.updateSummary(id, (current) => {
+      const normalized = normalizeFilter(filter, current.sheetCount)
+      const activeSheetName =
+        current.sheetNames?.[normalized.sheetIndex] ?? current.activeSheetName
+      return {
+        ...current,
+        activeSheetName,
+        filter: normalized,
+      }
+    })
+    return updated ? toPublicItem(updated) : null
   }
 
   const renameRecord = async (
     id: string,
     rawName: string,
   ): Promise<boolean> => {
-    const existing = await readStoredRecord(id)
-    if (!existing) return false
-
     const nextName = normalizeHistoryName(rawName)
-    const updated: StoredExcelRecord = { ...existing }
-    if (nextName) {
-      updated.name = nextName
-    } else {
-      delete updated.name
-    }
-
-    await writeFileAtomic(recordPath(id), JSON.stringify(updated))
-    await writeSummarySafe(updated)
-    return true
+    const updated = await archive.updateSummary(id, (current) => {
+      const next: StoredExcelSummary = { ...current }
+      if (nextName) {
+        next.name = nextName
+      } else {
+        delete next.name
+      }
+      return next
+    })
+    return updated !== null
   }
 
-  const clearRecords = async (): Promise<void> => {
-    let names: string[]
-    try {
-      names = await readdir(toFsPath(dir))
-    } catch {
-      return
-    }
-
-    await Promise.all(
-      names
-        .filter((name) => name.endsWith('.json') || name.endsWith('.tmp'))
-        .map((name) => rm(toFsPath(join(dir, name)), { force: true })),
-    )
+  const trimRecords = async (limit: number): Promise<void> => {
+    await archive.trim(limit)
   }
 
   return {
@@ -310,9 +247,10 @@ export const createExcelHistoryStore = (dir: string): ExcelHistoryStore => {
     readRecord,
     updateFilter,
     renameRecord,
-    deleteRecord,
-    clearRecords,
+    deleteRecord: (id) => archive.remove(id),
+    clearRecords: () => archive.clear(),
     trimRecords,
+    flush: (timeoutMs) => archive.flush(timeoutMs),
   }
 }
 

@@ -39,6 +39,24 @@
   justify-content: center;
 }
 
+.resultToolbarGrid.resultToolbarGrid {
+  align-items: center;
+}
+
+.resultToolbarActions {
+  grid-column: -3 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+@container (max-width: 831px) {
+  .resultToolbarActions {
+    grid-column: -2 / -1;
+  }
+}
+
 .tableFrame {
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-sm);
