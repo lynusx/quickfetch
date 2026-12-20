@@ -33,9 +33,7 @@ export const useResolvedAppearance = (
     const startViewTransition = (
       document as Document & {
         startViewTransition?: (
-          arg:
-            | (() => void)
-            | { update: () => void; types?: string[] },
+          arg: (() => void) | { update: () => void; types?: string[] },
         ) => unknown
       }
     ).startViewTransition

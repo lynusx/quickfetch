@@ -111,7 +111,8 @@ export const formatFileSize = (bytes: number): string => {
 
 /** 传输速率格式化：固定两位小数，使用 KB/s、MB/s、GB/s */
 export const formatTransferSpeed = (bytesPerSecond: number): string => {
-  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '0.00 KB/s'
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0)
+    return '0.00 KB/s'
   if (bytesPerSecond >= GB) return `${(bytesPerSecond / GB).toFixed(2)} GB/s`
   if (bytesPerSecond >= MB) return `${(bytesPerSecond / MB).toFixed(2)} MB/s`
   return `${(bytesPerSecond / KB).toFixed(2)} KB/s`

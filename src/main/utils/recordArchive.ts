@@ -139,7 +139,9 @@ export const createFileRecordArchive = <
     }
 
     return names
-      .filter((name) => name.endsWith('.json') && !name.endsWith('.summary.json'))
+      .filter(
+        (name) => name.endsWith('.json') && !name.endsWith('.summary.json'),
+      )
       .map((name) => name.slice(0, -5))
       .filter(isSafeArchiveId)
   }
@@ -164,9 +166,7 @@ export const createFileRecordArchive = <
       ),
     )
 
-    items.sort(
-      (a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id),
-    )
+    items.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
     return items
   }
 

@@ -7,8 +7,7 @@ import { useToast } from '@/hooks/useToast'
 import { formatFileSize } from '@/utils/common'
 
 type ParseOutcome =
-  | { ok: true; file: ExcelFile }
-  | { ok: false; message: string }
+  { ok: true; file: ExcelFile } | { ok: false; message: string }
 
 const XLSX_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

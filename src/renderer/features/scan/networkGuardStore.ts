@@ -3,11 +3,7 @@ import { create } from 'zustand'
 import type { EntrySetupResult, ScanCategory } from '@shared/ipc'
 
 export type CategoryNetworkAction =
-  | 'setup-entry'
-  | 'refresh-entry'
-  | 'scan'
-  | 'copy'
-  | 'reprobe'
+  'setup-entry' | 'refresh-entry' | 'scan' | 'copy' | 'reprobe'
 
 /**
  * ADR-0001 品类 × 动作前置网络守卫策略表（唯一真相）：

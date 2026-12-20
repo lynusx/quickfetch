@@ -5,9 +5,17 @@ import {
   previewSizeLabel,
   previewSizeNumeric,
 } from '../../src/renderer/features/copy/copyReadModel'
-import { formatFileSize, formatTransferSpeed } from '../../src/renderer/utils/common'
+import {
+  formatFileSize,
+  formatTransferSpeed,
+} from '../../src/renderer/utils/common'
 import { branchSummary } from '../../src/renderer/features/scan/components/scanStatus'
-import type { CopyPlanPreview, CopyTask, ScanBranch, ScanTask } from '../../src/shared/ipc'
+import type {
+  CopyPlanPreview,
+  CopyTask,
+  ScanBranch,
+  ScanTask,
+} from '../../src/shared/ipc'
 import { canCopyScanStatus } from '../../src/shared/ipc'
 import { copyStoreOf } from '../../src/renderer/features/copy/copyStore'
 import { describe, it } from 'vitest'

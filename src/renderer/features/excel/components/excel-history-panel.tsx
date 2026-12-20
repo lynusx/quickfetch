@@ -2,10 +2,7 @@ import { useEffect } from 'react'
 import { Group, Stack, Text } from '@mantine/core'
 import { useShallow } from 'zustand/react/shallow'
 
-import {
-  HistoryDrawer,
-  formatHistoryTime,
-} from '@/components/history-drawer'
+import { HistoryDrawer, formatHistoryTime } from '@/components/history-drawer'
 import { useSettingsStore } from '@/features/settings/settingsStore'
 import { useToast } from '@/hooks/useToast'
 import { toErrorMessage } from '@/utils/error'
@@ -91,7 +88,11 @@ const ExcelHistoryPanel = () => {
       return true
     } catch (cause) {
       if (isCurrentOperation(seq)) {
-        showToast('恢复失败', toErrorMessage(cause, '读取解析记录失败'), 'error')
+        showToast(
+          '恢复失败',
+          toErrorMessage(cause, '读取解析记录失败'),
+          'error',
+        )
       }
       return false
     } finally {

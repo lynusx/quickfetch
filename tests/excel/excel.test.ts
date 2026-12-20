@@ -737,7 +737,9 @@ describe('Excel 预览管线与导出', () => {
     const wb = new ExcelJS.Workbook()
     const ws = wb.addWorksheet('Test')
     ws.getCell('A1').value = {
-      text: { richText: [{ text: 'WAFER-' }, { text: '001' }] } as unknown as string,
+      text: {
+        richText: [{ text: 'WAFER-' }, { text: '001' }],
+      } as unknown as string,
       hyperlink: 'https://example.com',
     }
     ws.getCell('B1').value = {
@@ -761,7 +763,11 @@ describe('Excel 预览管线与导出', () => {
     const { deriveExcelPreview } =
       await import('../../src/renderer/features/excel/pipeline')
 
-    const synced: Array<{ id: string; sheetIndex: number; processes?: string[] }> = []
+    const synced: Array<{
+      id: string
+      sheetIndex: number
+      processes?: string[]
+    }> = []
     const store = createExcelSessionStore({
       debounceMs: 0,
       onFilterChanged: (id, filter) => {

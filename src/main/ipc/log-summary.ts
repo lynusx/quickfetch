@@ -254,7 +254,9 @@ export const summarizeIpcResult = <K extends IpcInvokeMethod>(
   result: Awaited<ReturnType<ElectronAPI[K]>>,
 ): Record<string, unknown> | undefined => {
   const summarizer = RESULT_SUMMARIZERS[method] as
-    | ((value: Awaited<ReturnType<ElectronAPI[K]>>) => Record<string, unknown> | undefined)
+    | ((
+        value: Awaited<ReturnType<ElectronAPI[K]>>,
+      ) => Record<string, unknown> | undefined)
     | undefined
   if (!summarizer) return undefined
 

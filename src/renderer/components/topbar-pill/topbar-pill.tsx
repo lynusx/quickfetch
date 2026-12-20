@@ -119,8 +119,7 @@ export const TopbarPill = ({
   }
 
   const activeMenuOpened = !isDisabled && menuOpened
-  const menuTooltipLabel =
-    lockTooltip ?? menu.tooltip ?? '更多操作'
+  const menuTooltipLabel = lockTooltip ?? menu.tooltip ?? '更多操作'
 
   return (
     <Button.Group className={classes.group}>

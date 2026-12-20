@@ -8,7 +8,8 @@
   height: 100%;
   display: grid;
   grid-template-columns:
-    minmax(252px, 1fr) minmax(0, clamp(260px, 42vw, 740px)) minmax(180px, 1fr);
+    minmax(252px, 1fr) minmax(0, clamp(260px, 42vw, 740px))
+    minmax(180px, 1fr);
   align-items: center;
   column-gap: var(--mantine-spacing-xs);
 }

@@ -21,11 +21,7 @@ import {
   Text,
 } from '@mantine/core'
 import { Dropzone, MIME_TYPES } from '@mantine/dropzone'
-import {
-  useDebouncedCallback,
-  useDisclosure,
-  useTimeout,
-} from '@mantine/hooks'
+import { useDebouncedCallback, useDisclosure, useTimeout } from '@mantine/hooks'
 import { useShallow } from 'zustand/react/shallow'
 
 import { PageSectionDivider } from '@/components/page-shell/page-shell'
@@ -241,8 +237,7 @@ const ExcelViewer = () => {
     (lines.size > 0 || defects.size > 0 || processes.length > 0)
 
   const showFilterPanel =
-    sheetCount > 0 &&
-    (sheetCount > 1 || lines.size > 0 || defects.size > 0)
+    sheetCount > 0 && (sheetCount > 1 || lines.size > 0 || defects.size > 0)
 
   return (
     <>

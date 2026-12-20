@@ -124,8 +124,9 @@ const CATEGORY_CONFIG_SELECTORS: {
 
 export const selectCategoryConfig = <K extends ScanCategory>(
   category: K,
-): ((state: { settings: AppSettings | null }) => AppSettings['categories'][K]) =>
-  CATEGORY_CONFIG_SELECTORS[category]
+): ((state: {
+  settings: AppSettings | null
+}) => AppSettings['categories'][K]) => CATEGORY_CONFIG_SELECTORS[category]
 
 const CATEGORY_ERROR_SELECTORS: Record<
   ScanCategory,
@@ -144,9 +145,7 @@ export const selectCategoryError = (category: ScanCategory) =>
 
 const CATEGORY_SAVING_SELECTORS: Record<
   ScanCategory,
-  (state: {
-    categorySaving: Partial<Record<ScanCategory, boolean>>
-  }) => boolean
+  (state: { categorySaving: Partial<Record<ScanCategory, boolean>> }) => boolean
 > = {
   el: (state) => Boolean(state.categorySaving.el),
   lxt: (state) => Boolean(state.categorySaving.lxt),

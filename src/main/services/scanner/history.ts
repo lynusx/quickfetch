@@ -48,7 +48,10 @@ interface HistoryRecord {
 }
 
 const resolveElapsedMs = (record: HistoryRecord): number => {
-  if (typeof record.elapsedMs === 'number' && Number.isFinite(record.elapsedMs)) {
+  if (
+    typeof record.elapsedMs === 'number' &&
+    Number.isFinite(record.elapsedMs)
+  ) {
     return Math.max(0, record.elapsedMs)
   }
   return Math.max(

@@ -160,10 +160,7 @@ export const ScanTaskPanel = ({
   )
 
   const clearButton = (
-    <Tooltip
-      label="复制进行中，请先等待或取消当前复制"
-      disabled={!copyLocked}
-    >
+    <Tooltip label="复制进行中，请先等待或取消当前复制" disabled={!copyLocked}>
       <Button
         type="button"
         size="xs"

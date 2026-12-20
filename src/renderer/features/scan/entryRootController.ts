@@ -3,11 +3,7 @@ import {
   selectCategoryError,
   useSettingsStore,
 } from '@/features/settings/settingsStore'
-import type {
-  DirectoryInfo,
-  EntrySetupResult,
-  ScanCategory,
-} from '@shared/ipc'
+import type { DirectoryInfo, EntrySetupResult, ScanCategory } from '@shared/ipc'
 import { SCAN_CATEGORY_LABEL } from '@shared/scanCategories'
 import {
   formatEntryRefreshToast,
@@ -263,8 +259,6 @@ export const createEntryRootController = (deps: EntryRootControllerDeps) => {
     clearEntryRoot,
   }
 }
-
-export type EntryRootController = ReturnType<typeof createEntryRootController>
 
 /** 渲染层默认单例：绑定真实 Electron IPC、网络守卫与 Zustand stores */
 export const entryRootController = createEntryRootController({

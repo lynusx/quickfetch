@@ -1,14 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { ComponentPropsWithRef, ReactNode } from 'react'
-import {
-  Box,
-  Group,
-  Paper,
-  Stack,
-  Text,
-  ThemeIcon,
-  Title,
-} from '@mantine/core'
+import { Box, Group, Paper, Stack, Text, ThemeIcon, Title } from '@mantine/core'
 import type { BoxProps, PaperProps } from '@mantine/core'
 
 export type PanelVariant = 'card' | 'flat'

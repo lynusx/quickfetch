@@ -167,9 +167,7 @@ const SheetTablePreview = memo(({ sheet }: SheetTablePreviewProps) => {
               variant="subtle"
               color="gray"
               size="compact-xs"
-              onClick={() =>
-                startTransition(() => setRowLimit(totalDataRows))
-              }
+              onClick={() => startTransition(() => setRowLimit(totalDataRows))}
             >
               显示全部
             </Button>

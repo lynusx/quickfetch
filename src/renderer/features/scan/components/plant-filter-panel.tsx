@@ -53,9 +53,7 @@ const PlantFilterPanel = ({ category }: PlantFilterPanelProps) => {
 
   const hasPlants = Boolean(
     categoryConfig.entryRoot &&
-      categoryConfig.machines.some(
-        (item) => !('stale' in item && item.stale),
-      ),
+    categoryConfig.machines.some((item) => !('stale' in item && item.stale)),
   )
 
   return (

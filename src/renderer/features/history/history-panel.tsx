@@ -2,10 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { Group, Stack, Text } from '@mantine/core'
 import { useShallow } from 'zustand/react/shallow'
 
-import {
-  HistoryDrawer,
-  formatHistoryTime,
-} from '@/components/history-drawer'
+import { HistoryDrawer, formatHistoryTime } from '@/components/history-drawer'
 import { formatDuration } from '@/utils/common'
 import { toErrorMessage } from '@/utils/error'
 import {

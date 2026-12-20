@@ -279,7 +279,9 @@ const SettingsPage = () => {
   useEffect(() => {
     if (!requestedSection) return
 
-    document.getElementById(requestedSection)?.scrollIntoView({ block: 'start' })
+    document
+      .getElementById(requestedSection)
+      ?.scrollIntoView({ block: 'start' })
   }, [requestedSection, location.key])
 
   const patch = (next: Partial<AppPreferences>) => {
